@@ -370,6 +370,44 @@ Bench: a 6-PR fixture (two independent greens, two PRs that conflict on one file
 
 Reproduce the flake and regression numbers with `bash scripts/test-train-flake-rate.sh` (16 passed, 0 failed; log in `docs/bench/merge-train-1584/flake-rate.txt`).
 
+### H12. Hidden-test bug-fix outcome, five system-prompt arms, two splits (2026-10-21, free PCSS model, no paid call)
+
+Question: does skill text as the system prompt make a model fix more small Python bugs, judged by pytest tests the model never sees? Self-written tickets (buggy source, ticket text, hidden tests; fictional names), one free model (Qwen3.5-397B-A17B, non-thinking, temperature 0.7), 3 samples per ticket and arm, one turn, no tools. Arms: none; Perun (agentic-delivery plus the deep-code-review operating principles, definition of done and testing reference); perun-lean (about 0.56k tokens cut at run time from those same Perun files: the G4 and G5 gate rows, the `UNVERIFIED` rule, the change-approach-after-two-failures line and four principles); obra/superpowers (test-driven-development, systematic-debugging); addyosmani/agent-skills (test-driven-development, debugging-and-error-recovery). Rival texts are fetched at run time at the pinned commits in `docs/bench/hidden-test-1021/provenance.json` and are not committed. Score per ticket is the share of 3 samples whose corrected module passes every hidden test; CIs are 10,000-resample percentile bootstraps over tickets (seed 1), paired for differences (`results.json`). Splits are never pooled. The easy split (40 tickets) was at a ceiling, so a hard split (23 stateful, ordering, multi-bug and misleading-symptom tickets) was added.
+
+Easy split (40 tickets):
+
+| Arm | Hidden-test pass rate [95% CI] | Completion tokens per ticket | Prompt tokens per ticket |
+|---|---|---|---|
+| none | 0.867 [0.775, 0.950] | 387 | 298 |
+| Perun | 0.892 [0.800, 0.967] | 374 | 10,983 |
+| perun-lean | 0.917 [0.842, 0.975] | 592 | 858 |
+| superpowers | 0.925 [0.858, 0.983] | 1,035 | 5,135 |
+| agent-skills | 0.900 [0.808, 0.975] | 669 | 6,766 |
+
+Hard split (23 tickets):
+
+| Arm | Hidden-test pass rate [95% CI] | Completion tokens per ticket | Prompt tokens per ticket |
+|---|---|---|---|
+| none | 0.725 [0.565, 0.870] | 730 | 428 |
+| Perun | 0.536 [0.377, 0.696] | 678 | 11,113 |
+| perun-lean | 0.652 [0.507, 0.783] | 884 | 988 |
+| superpowers | 0.638 [0.478, 0.783] | 2,012 | 5,265 |
+| agent-skills | 0.638 [0.464, 0.797] | 1,136 | 6,896 |
+
+| A minus B (paired) | Easy: difference [95% CI] | Hard: difference [95% CI] |
+|---|---|---|
+| Perun - none | +0.025 [-0.033, +0.083] tie | -0.188 [-0.333, -0.043] none better |
+| perun-lean - none | +0.050 [0.000, +0.108] tie | -0.072 [-0.159, +0.014] tie |
+| superpowers - none | +0.058 [-0.008, +0.133] tie | -0.087 [-0.217, +0.029] tie |
+| agent-skills - none | +0.033 [-0.050, +0.125] tie | -0.087 [-0.217, +0.029] tie |
+| Perun - superpowers | -0.033 [-0.108, +0.025] tie | -0.101 [-0.217, +0.014] tie |
+| Perun - agent-skills | -0.008 [-0.075, +0.058] tie | -0.101 [-0.232, +0.029] tie |
+| perun-lean - superpowers | -0.008 [-0.083, +0.058] tie | +0.014 [-0.116, +0.145] tie |
+| perun-lean - agent-skills | +0.017 [-0.050, +0.083] tie | +0.014 [-0.116, +0.159] tie |
+| perun-lean - Perun | +0.025 [-0.017, +0.067] tie | +0.116 [0.000, +0.246] tie |
+
+Result, stated plainly: no skill text improved the hidden-test pass rate on either split. On the easy split every pair ties. On the hard split every skill arm has a lower point estimate than no skill text, and the full Perun text is significantly worse than none (-0.188, interval excludes 0); the other four differences against none include 0. perun-lean recovers 0.116 of Perun's hard-split deficit, but that interval has a lower bound of exactly 0, so it is a tie, and it still sits 0.072 below none. Perun ties both rivals on both splits. Cost: Perun carries 10,983 to 11,113 prompt tokens on every call (about 37 times none's prompt on the easy split), more than twice superpowers (5,135) and 1.6 times agent-skills (6,766), so it loses on input cost; perun-lean cuts that to 858 to 988 tokens, roughly one fifth to one sixth of superpowers' and one seventh to one eighth of agent-skills', but spends more completion tokens than full Perun (592 against 374 easy, 884 against 678 hard). The hard split missed its calibration target: the `none` rate is 0.725, not 40 to 60 percent (a pilot read 0.68 before 10 of the 20 always-solved tickets were dropped; baseline-selected tickets regress toward the mean). Caveats: one model and one turn without tools, so the run-the-test-first steps these skills prescribe could not be executed, and the skills mostly lengthened replies (superpowers truncated at the 4,000-token cap on 9 of 69 hard samples, each a failure); single-module tickets written by the Perun side, with no multi-file or real-thread cases; the perun-lean arm was designed after the easy results were seen, so its easy-split run is post-hoc; 9 comparisons per split with no multiple-comparison correction, so the one significant hard-split pair deserves caution; with 23 hard tickets a paired difference has a 95% half-width of about 12 to 15 points. Method, pilot and pruning disclosure and the reproduce command: `docs/bench/hidden-test-1021/README.md`. Tests: `scripts/test_hidden_test_bench.py`.
+
 ## 1. Review quality (measured, 2026-10-14)
 
 Sonnet `claude-sonnet-5-5`, 37 cases, one run per case, same harness and verifier for every arm. Full method and caveats: [`bench-results.md`](../.claude/skills/deep-code-review/scripts/fixtures/bench-results.md).
