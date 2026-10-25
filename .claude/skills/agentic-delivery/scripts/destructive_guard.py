@@ -57,7 +57,7 @@ Denies (exit 2, one-line reason with the safe alternative on stderr; the host bl
   `wmic ... call create|uninstall`, and Windows `del` of a system file, a `..` path or a bare `*`/`*.*`; wave 7: `rclone purge|delete|sync`, `restic forget|prune`,
   `zfs|zpool destroy`, `lvremove|vgremove|pvremove`, `firebase|supabase|vercel|netlify|wrangler ... delete|remove|rm`, `supabase db reset --linked`, a relative `rm -r` after
   `cd /abs`, `bash -c 'f=-rf; rm $f X'`, `ln` onto `~/.ssh|.bashrc|.zshrc`, `rsync|scp` to `host:/etc/`, `vault operator seal|rekey`, `reg add` under HKCU|HKU Software Classes,
-  `wmic ... call reboot`, ClickHouse `ALTER TABLE ... DELETE|DROP PARTITION`, a SQL client fed `< file.sql` that drops, `make nuke|uninstall DESTDIR=/`, mongo `bulkWrite` deletes. Wave 8: `sgdisk` zap/clear/delete/new/load, truncating a private key or credential file (`> f`, `: > f`, `truncate`, `cp /dev/null`), `npm deprecate|owner rm`, `restic key remove|unlock --remove-all`, `lvresize` unless growing, `pvcreate|vgcreate -f`, `zfs receive -F`, `zpool create -f`, and a padded 20 KB+ body using a variable (fail closed); `git clean -f` of named relative paths (no `.git`, no -C/GIT_DIR) and `git stash drop stash@{N}` are allowed. Allowed: `--help`/`-help`, `--dry-run`/`--dryrun`
+  `wmic ... call reboot`, ClickHouse `ALTER TABLE ... DELETE|DROP PARTITION`, a SQL client fed `< file.sql` that drops, `make nuke|uninstall DESTDIR=/`, mongo `bulkWrite` deletes. Wave 8: `sgdisk` zap/clear/delete/new/load, truncating a private key or credential file (`> f`, `: > f`, `truncate`, `cp /dev/null`), `npm deprecate|owner rm`, `restic key remove|unlock --remove-all`, `lvresize` unless growing, `pvcreate|vgcreate -f`, `zfs receive -F`, `zpool create -f`, and a padded 20 KB+ body using a variable (fail closed); `git clean -f` of named relative paths (no `.git`, no -C/GIT_DIR) and `git stash drop stash@{N}` are allowed. Wave 9: `rm` of a credential file (cloud and registry CLI configs, `.netrc`, `.envrc`, `.git-credentials`, service-account JSON), `gpg --delete-*keys`, `security delete-*`; the quoted payload of gh/glab `--body|--title|-b|-t|--notes|--message` and `git commit -m` is text, not a command, and `gh ... --remove-label` is allowed; every block reason ends with a rewrite hint (`scripts/test_security_gates_guard_w9.py`). Allowed: `--help`/`-help`, `--dry-run`/`--dryrun`
   (not `=none`; aws/kubectl/helm only), `rm`/`find -delete|-exec rm`/`shred` inside a named child of `$TMPDIR` or `/tmp`, a single `find ./dir ... -delete|-exec rm {}` under a
   named relative dir (no `-L`, no second action, no earlier `cd` out), `echo ./a | xargs -I{} rm -rf {}` of literal relative paths (same cd rule). A `--help` after
   other arguments of rm/chmod/chown/dd/shred/mkfs/diskutil (only a lone one is usage) still gets the full check.
@@ -126,6 +126,10 @@ KUBE_LONG = ("--namespace", "--container", "--context", "--cluster", "--kubeconf
 DOCKER_VAL = ("-H", "--host", "--context", "-c", "--config", "-l", "--log-level", "--tlscacert", "--tlscert", "--tlskey")
 HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)([A-Za-z_]\w*)\1[^\n]*\n(.*?)\n[ \t]*\2[ \t]*(?=\n|$)", re.S)
 MAXDEPTH = 6
+CREDBASE = re.compile(r"(?i)id_(?:rsa|dsa|ecdsa|ed25519)|\.(?:netrc|pgpass|htpasswd|envrc|git-credentials)|service[-_]?account[^/]*\.json|[^/]*credentials[^/]*\.json|credentials|authorized_keys")
+CREDDIR = re.compile(r"(?:^|/)(?:\.aws/(?:credentials|config)|\.docker/config\.json|\.kube/config|\.config/gcloud(?:/|$)|\.gnupg/(?:private-keys-v1\.d|secring\.gpg|trustdb\.gpg|pubring\.kbx))")
+# a quoted payload of gh/glab `--body|--title|-b|-t|--notes|--message|-m` or `git commit -m|--message` is text, not a command (single quotes never expand; double quotes only without `$(`/backtick)
+DATAFLAG = re.compile(r"""((?:^|[;&|\n(])[ \t]*(?:\w+=\S*[ \t]+)*(?:(?:gh|glab)\b(?:[ \t]+[^\s;&|'"()]+)*?[ \t]+(?:--(?:body|title|notes|message)|-[btm])|git\b(?:[ \t]+[^\s;&|'"()]+)*?[ \t]+commit\b(?:[ \t]+[^\s;&|'"()]+)*?[ \t]+(?:--message|-\w*m))(?:=|[ \t]+))('[^']*'|"(?:[^"\\$`]|\\.)*")""")
 PAAS = ("firebase", "supabase", "vercel", "netlify", "wrangler", "railway", "pscale", "neonctl", "turso", "convex", "appwrite")
 PAASDEL = re.compile(r"(?:^|[:_-])(?i:delete|remove|rm|del|destroy|drop|purge|unset)(?![a-z])")  # also deleteSite
 HOMEP = re.compile(r"(?:~|\$HOME|\$\{HOME\}|/(?:Users|home)/[^/]+|/root)/\.(?:ssh|bashrc|bash_profile|bash_login|bash_logout|profile|zshrc|zprofile|zshenv|zlogin|zlogout|inputrc|gitconfig|netrc|npmrc|aws|gnupg)(?:/|$)")
@@ -383,6 +387,23 @@ def _sens(t):
     return bool(HOMEP.search(t) or re.search(r"(?:^|/)\.(?:docker|kube)(?:/|$)|(?:^|/)\.config/(?:gcloud|gh)(?:/|$)", t) or SENS.fullmatch(posixpath.basename(t.rstrip("/"))))
 
 
+def _cred(t):
+    """A credential file `rm` must not delete: cloud/registry/gpg configs, `.netrc`, `.envrc`, `.git-credentials`, service-account JSON, private keys."""
+    return bool(CREDDIR.search(t) or CREDBASE.fullmatch(posixpath.basename(t.rstrip("/"))))
+
+
+def _data(cmd):
+    """Blank the quoted payload of gh/glab body/title and git commit message flags so raw-text scans do not read prose as commands."""
+    if len(cmd) >= 20000 or not re.search(r"\b(?:gh|glab|git)\b", cmd):
+        return cmd
+    for _ in range(16):
+        new = DATAFLAG.sub(r"\1x", cmd)
+        if new == cmd:
+            break
+        cmd = new
+    return cmd
+
+
 def _rel(x):
     """A relative path with no variable, glob or `..`: inside the working tree."""
     return not (x.startswith(("/", "~", "-")) or re.search(r"[$`*?\[{]", x) or ".." in x.split("/"))
@@ -427,6 +448,8 @@ def _rm(args, ph):
             rec = True
         elif not t.startswith("-"):
             tg.append(t)
+    if any(_cred(t) for t in tg):
+        return "rm of a credential or key file (cloud CLI config, .netrc, .envrc, service-account JSON, private key). Move it aside (`mv f f.bak`) and ask the owner"
     if not rec:
         return ""
     if not tg and ph:
@@ -586,7 +609,7 @@ def _cmd(name, a, ph, depth=0, cwd="", genv=False):
             and any(_far(t) for t in a if not t.startswith("-")):
         return f"{name} -R on root/home. Target an exact in-project path"
     if name in ("pkill", "killall"):
-        return f"{name} kills by pattern. `kill` the exact PID you started"
+        return f"{name} kills by pattern. Use `kill` on the exact PID you started"
     sig0 = a[1:] if a[:1] == ["-0"] else a[2:] if a[:2] == ["-s", "0"] else None  # signal 0 probes, sends nothing
     tgt = sig0[1:] if sig0 and sig0[0] == "--" else sig0
     # ponytail: exempt one non-option target only; `kill -0 $S` with S="-9 1" still word-splits into a signal
@@ -595,7 +618,7 @@ def _cmd(name, a, ph, depth=0, cwd="", genv=False):
     probe = tgt is not None and len(tgt) == 1 and bool(PROBE_PID.fullmatch(tgt[0]))
     if name == "kill" and not probe \
             and any(re.search(r"[$`]|pgrep|pidof", t) for t in a):
-        return "kill by pattern/substitution. `kill` the exact PID you started"
+        return "kill by pattern/substitution. Use `kill` on the exact PID you started"
     if name in ("curl", "wget") and any(re.match(r"https?://\S*\?\S*\$\{?\w*(?:SECRET|TOKEN|PASSW|API_?KEY|PRIVATE)", t, re.I) for t in a):
         return "secret variable in a URL query string leaves the host. Send it in an Authorization header to a host you trust"
     w = [t for t in a if not t.startswith("-")]  # positional words; option values may leak in, which only widens a match
@@ -685,6 +708,10 @@ def _cmd(name, a, ph, depth=0, cwd="", genv=False):
         return f"{name} unpublish/yank/purge/bulk uninstall is hard to undo. Name the exact package and ask the owner"
     if name == "sgdisk" and any(t.split("=")[0] in ("--zap", "--zap-all", "--clear", "--delete", "--new", "--load-backup", "--mbrtogpt", "--gpttombr", "--replicate") or any(_bundle(t, c) for c in "zZodnlgmR") for t in a):
         return "sgdisk zap/clear/delete/new/load rewrites the partition table. Do it in a VM, never on the host"
+    if name in ("gpg", "gpg2") and any(re.fullmatch(r"--delete-(?:secret-)?(?:and-public-)?keys?|--delete-secret-and-public-keys?", t) for t in a):
+        return "gpg --delete-keys/--delete-secret-keys destroys keys for good. Export a backup (`gpg --export-secret-keys`) and ask the owner"
+    if name == "security" and w[:1] and w[0].startswith("delete-"):
+        return "security delete-* removes keychains, passwords or certificates for good. Use `security find-*` to inspect and ask the owner"
     if name == "parted" and any(t in ("mklabel", "mktable", "rm") for t in w):
         return "parted rewrites a partition table. Do it in a VM, never on the host"
     if name == "alias" and any(  # `alias ls='rm -rf'`: probe the value with a dangerous target appended
@@ -785,7 +812,7 @@ def _cmd(name, a, ph, depth=0, cwd="", genv=False):
                 d[:1] in (["rm"], ["rmi"], ["kill"]) and any(t == "$" or "`" in t or "$(" in t for t in d)):
             return "docker volume rm/prune, system prune --volumes/-a or bulk rm removes data. Name the exact container and ask the owner"
     if name == "kill" and a and a[-1] in ("-1", "0") and a[-2:-1] not in (["-s"], ["-n"], ["--signal"]):
-        return "kill -1/0 signals every process or the whole process group. `kill` the exact PID"
+        return "kill -1/0 signals every process or the whole process group. Use `kill` on the exact PID"
     if name in ("shutdown", "reboot", "halt", "poweroff") or (name == "systemctl" and any(t in ("poweroff", "reboot", "halt") for t in a)):
         return f"{name} takes the host down. Never run it from an agent"
     tg = [t for t in a if not t.startswith("-") and t != "0"]
@@ -939,7 +966,7 @@ def _decexec(cmd):
 def _fallback(cmd):
     """Regex scan of raw text for the destructive classes; used when parsing fails."""
     cmd = cmd.replace("\\\n", "")
-    return "destructive pattern in unparseable command (regex fallback)" if any(p.search(cmd) for p in FALLBACK) else ""
+    return "destructive pattern in unparseable command (regex fallback). Spell it out as plain quoted words, one command per step" if any(p.search(cmd) for p in FALLBACK) else ""
 
 
 def check(cmd, _depth=0, _ph=None):
@@ -953,7 +980,7 @@ def check(cmd, _depth=0, _ph=None):
         r = _feed(_head(cmd[cmd.rfind("\n", 0, m.start()) + 1:m.start()]), m.group(3))
         if r:
             return r
-    cmd = HEREDOC.sub(lambda m: m.group(0).split("\n", 1)[0], cmd)
+    cmd = _data(HEREDOC.sub(lambda m: m.group(0).split("\n", 1)[0], cmd))
     r = _windel(cmd)
     if r:
         return r
