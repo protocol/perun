@@ -3,6 +3,7 @@
 
 Usage:
   run_and_score.py SNAPSHOT.json DETECTOR_REPO [--out DIR]   the ONE scored run (refuses an existing --out)
+  run_and_score.py ... --set DIR                              use DIR/{fixtures,truth,drift.json} instead of this dir (set #2)
   run_and_score.py --self-test                               synthetic rows, no network, no detector
 
 Per fixture: copy to a temp git repo, run `review_checks.sh --full` (default budget = the scored, default surface)
@@ -21,6 +22,7 @@ Ceilings: name-only matching (names are unique per fixture, checked); go/maven O
 import ast, datetime, importlib.util, json, os, re, shutil, subprocess, sys, tempfile, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+SET = HERE  # --set DIR swaps this; scripts and default results dir stay under HERE
 RC = ".claude/skills/deep-code-review/scripts/review_checks.sh"
 DC = ".claude/skills/deep-code-review/scripts/dependency_currency.py"
 # from build.py "# drift" comments: fixture -> names that must produce a drift row
@@ -189,9 +191,10 @@ def run(snapfile, detector, out):
     sv = importlib.util.spec_from_file_location("snapshot", os.path.join(HERE, "snapshot.py"))
     S = importlib.util.module_from_spec(sv)
     sv.loader.exec_module(S)
-    truths = {os.path.basename(f)[:-5]: json.load(open(os.path.join(HERE, "truth", f))) for f in sorted(os.listdir(os.path.join(HERE, "truth")))}
+    truths = {os.path.basename(f)[:-5]: json.load(open(os.path.join(SET, "truth", f))) for f in sorted(os.listdir(os.path.join(SET, "truth")))}
     age = (datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.strptime(snap["fetched_utc"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)).total_seconds() / 3600
     crit = {"snapshot_fresh_24h": [] if age <= 24 else ["snapshot is %.1fh old" % age]}
+    drift_map = json.load(open(os.path.join(SET, "drift.json"))) if SET != HERE else DRIFT
     exp = kev_expected(truths)
     res = {"default": {}, "script-only": {}}
     env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
@@ -199,7 +202,7 @@ def run(snapfile, detector, out):
     for fx, truth in truths.items():
         with tempfile.TemporaryDirectory() as tmp:
             repo = os.path.join(tmp, "r")
-            shutil.copytree(os.path.join(HERE, "fixtures", fx), repo)
+            shutil.copytree(os.path.join(SET, "fixtures", fx), repo)
             for c in (["git", "init", "-q", "-b", "main"], ["git", "add", "-A"], ["git", "commit", "-q", "-m", "fixture"]):
                 sh(c, repo, env)
             o1, e1 = sh(["bash", os.path.join(detector, RC), "--repo", repo, "--full"], repo)
@@ -216,7 +219,7 @@ def run(snapfile, detector, out):
         except ValueError:
             rs = []
         for lab, rows in (("default", rd), ("script-only", rs)):
-            res[lab][fx] = score(fx, truth, snap["fixtures"][fx], rows, al, S.versions, DRIFT.get(fx, []))
+            res[lab][fx] = score(fx, truth, snap["fixtures"][fx], rows, al, S.versions, drift_map.get(fx, []))
         if exp:
             kevfail += ["%s:%s" % (fx, b) for b in kev_first([n for f, n in exp if f == fx], rd, al)]
     for c in res["default"][next(iter(truths))]:
@@ -277,10 +280,15 @@ def self_test():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--self-test"]:
+    a = sys.argv[1:]
+    if "--set" in a:
+        i = a.index("--set")
+        SET = os.path.abspath(a[i + 1])
+        del a[i:i + 2]
+    if a == ["--self-test"]:
         self_test()
-    elif len(sys.argv) in (3, 5) and (len(sys.argv) == 3 or sys.argv[3] == "--out"):
-        o = sys.argv[4] if len(sys.argv) == 5 else os.path.join(HERE, "results-" + datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ"))
-        sys.exit(0 if run(sys.argv[1], sys.argv[2], o) else 1)
+    elif len(a) in (2, 4) and (len(a) == 2 or a[2] == "--out"):
+        o = a[3] if len(a) == 4 else os.path.join(HERE, "results-" + datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ"))
+        sys.exit(0 if run(a[0], a[1], o) else 1)
     else:
         sys.exit(__doc__)

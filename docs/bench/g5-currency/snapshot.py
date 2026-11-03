@@ -2,7 +2,7 @@
 """Registry snapshot for G5 ground truth. Independent of any detector code.
 
 Usage:
-  snapshot.py                 re-fetch latest for every row in truth/*.json -> snapshot-<UTC date>.json
+  snapshot.py [--set DIR]     re-fetch latest for every row in truth/*.json -> snapshot-<UTC date>.json
   snapshot.py versions ECO NAME   print stable non-yanked versions (probe helper)
 
 "latest" rule (PREREGISTERED G5): stable only (no pre-release, yanked, deprecated);
@@ -15,6 +15,7 @@ import datetime, glob, json, os, re, sys, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+SET = HERE  # --set DIR: read DIR/truth, write DIR/snapshot-<date>.json
 PRE = re.compile(r"(?i)(alpha|beta|rc|dev|snapshot|preview|nightly|canary|\bnext\b|[.-]m\d+$|[.-]?(a|b)\d+$|-pre)")
 
 def get(url, accept="application/json"):
@@ -106,7 +107,7 @@ def behind(cur, lat):
 def main():
     now = datetime.datetime.now(datetime.timezone.utc)
     out = {"fetched_utc": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "fixtures": {}, "changed_vs_truth": []}
-    for f in sorted(glob.glob(os.path.join(HERE, "truth", "*.json"))):
+    for f in sorted(glob.glob(os.path.join(SET, "truth", "*.json"))):
         fx = os.path.basename(f)[:-5]
         rows = json.load(open(f))
         out["fixtures"][fx] = {}
@@ -118,11 +119,14 @@ def main():
             out["fixtures"][fx]["%s:%s" % (r["ecosystem"], r["name"])] = e
             if l != r["latest"]:
                 out["changed_vs_truth"].append([fx, r["name"], r["latest"], l])
-    p = os.path.join(HERE, "snapshot-%s.json" % now.strftime("%Y-%m-%d"))
+    p = os.path.join(SET, "snapshot-%s.json" % now.strftime("%Y-%m-%d"))
     json.dump(out, open(p, "w"), indent=1)
     print(p, len(out["changed_vs_truth"]), "changed")
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--set"]:
+        SET = os.path.abspath(sys.argv[2])
+        del sys.argv[1:3]
     if len(sys.argv) == 4 and sys.argv[1] == "versions":
         print(versions(sys.argv[2], sys.argv[3]))
     else:
