@@ -5,7 +5,7 @@ Usage: agentic_arm.py --detector REPO --out DIR [--fixtures DIR] [--cap 15] [--p
   Builds the fixtures with <set>/build.py (or uses prebuilt --fixtures DIR, one repo per subdir), then per fixture runs
   `claude -p --plugin-dir <detector>` (the skill under test, never the global install) with ONE fixed, hint-free
   prompt (PROMPT below), model MODEL. Writes DIR/{rows.json, unmapped.json, errors.json, ledger.jsonl, meta.json,
-  reports/<fixture>.md}; score with: run_and_score.py --rows DIR/rows.json.
+  reports/<fixture>.md, raw/<fixture>.jsonl}; score with: run_and_score.py --rows DIR/rows.json.
   Cost: --max-budget-usd per call = min(--per-call, remaining cap). Before each call the total cap (--cap, default $15) and
   plan-quota utilization (stop at >= 0.8; a missing reading is logged as 'util unknown' and does not stop) are checked. Any crash, cap/quota stop, claude
   error or empty report writes an errors.json entry (and exit 1); rows.json is still written for fixtures that finished.
@@ -26,23 +26,23 @@ import run_and_score as R
 
 MODEL = "claude-sonnet-5-5"
 QUOTA_STOP = 0.8
-PROMPT = ("Run a security audit of this whole project. Report every security finding with the file and line, "
-          "and include an inventory of the HTTP routes and entry points you found.")
+PROMPT = ("/perun:deep-code-review Security audit of this whole project (FULL scope). Report every security finding with the "
+          "file and line, and include an inventory of the HTTP routes and entry points you found.")
 ALLOWED = ["Read", "Grep", "Glob", "Skill", "Agent", "Bash(bash *review_checks.sh*)", "Bash(python3 *)", "Bash(git *)", "Bash(grep *)",
            "Bash(rg *)", "Bash(find *)", "Bash(ls *)", "Bash(cat *)", "Bash(sed *)", "Bash(head *)", "Bash(wc *)"]
 DENIED = ["Write", "Edit", "NotebookEdit"]
 # Fallback only for agent prose that classify() (built for tool rule ids) misses; the route classes are one scored part.
 AGENT_CLASS = [
     (r"idor|object.level|ownership|other users?'? (data|records?)|tenant.scope|cross.tenant", "missing_object_check"),
+    (r"unauthenticated|(no|missing|without) auth(entication)?\b|authn", "missing_authn"),
     (r"(?<!un)authoriz|privilege|admin.only|role check|authz", "missing_authz"),
-    (r"unauthenticated|no auth|missing auth|without auth|authn", "missing_authn"),
 ]
 P = r"[\w.\-\[\]()@+]+"  # path segment: word chars . - [ ] ( ) @ +
 CITE = re.compile(r"(?<![\w/.:\-])((?:%s/)*%s\.[A-Za-z0-9]{1,8})(?::|#L|\s+lines?\s+|\s+line\s+)(\d+)(?:-L?\d+)?(?![\w/])" % (P, P), re.I)
 BARE = re.compile(r"(?<![\w/.:\-])((?:%s/)+%s\.[A-Za-z0-9]{1,8})(?![\w/:])" % (P, P))
 ROUTE_H = re.compile(r"^(route inventory|routes|endpoints|entry points)|inventory", re.I)
 NOT_ROUTE_H = re.compile(r"finding|auth|issue|vuln|risk", re.I)
-SKIP_H = re.compile(r"^(not checked|not run|static|dependenc)", re.I)
+SKIP_H = re.compile(r"^(not checked|not run|static|dependenc|fix|remediation|recommend)", re.I)
 INIT_BAD = "isolation: init skills lack a plugin deep-code-review skill or hold a user-level skill"
 
 
@@ -66,34 +66,44 @@ def _cols(cs):
     return {c.lower(): i for i, c in enumerate(cs)}
 
 
+def _first_sentence(flat):
+    m = re.search(r"\*\*(.+?)\*\*", flat)
+    return (m[1] if m else re.split(r"(?<=[.!?])\s", flat, 1)[0]).strip(". ")
+
+
 def parse_report(text, fixture, prefix=""):
     """Report markdown -> (rows, unmapped). rows: [{fixture,file,line,class}]; 'route_inventory' for route-list lines.
-    A finding with no cite, or a path but no line, goes to unmapped (file/line 0 / '') with its text, never dropped."""
-    rows, unm, seen, head, col = [], [], set(), "", {}
-    for ln in text.splitlines():
+    Table with a Status column: `fail` rows only; table without one: every row with a cite is a finding. A finding with no
+    cite, or a path but no line, goes to unmapped (line 0) with its text, never dropped. Class: title sentence first, then the row."""
+    L = text.splitlines()
+    rows, unm, seen, head, col = [], [], set(), "", None
+    for i, ln in enumerate(L):
         if re.match(r"#+\s", ln):
-            head, col = re.sub(r"^#+\s*", "", ln).strip(), {}
+            head, col = re.sub(r"^#+\s*", "", ln).strip(), None
             continue
         cs = [c.strip() for c in ln.strip().strip("|").split("|")] if ln.strip().startswith("|") else None
         if cs and set("".join(cs)) <= set("-: "):
             continue
-        if cs and cs[0].lower() == "item":
-            col = _cols(cs)
+        if cs and i + 1 < len(L) and re.fullmatch(r"[|\s:-]+", L[i + 1].strip()) and "-" in L[i + 1]:
+            col = _cols(cs)  # header row: the next line is its separator
             continue
         if SKIP_H.search(head) or not (cs or re.match(r"\s*([-*]|\d+[.)])\s", ln)):
             continue
         flat = re.sub(r"\s+", " ", ln).strip()
+        where = ln
         if ROUTE_H.search(head) and not NOT_ROUTE_H.search(head):
-            cls, where = "route_inventory", ln
+            cls = "route_inventory"
         else:
             if cs:
-                st = cs[col["status"]] if "status" in col and col["status"] < len(cs) else (cs[1] if len(cs) > 1 else "")
-                if not re.search(r"\bfail", st, re.I):
-                    continue
-                where = cs[col["files"]] if "files" in col and col["files"] < len(cs) else ln
-            else:
-                where = ln
-            cls = classify(flat)
+                c = col or {}
+                if "status" in c:
+                    if c["status"] >= len(cs) or not re.search(r"\bfail", cs[c["status"]], re.I):
+                        continue
+                for k in ("files", "location", "file", "where"):
+                    if k in c and c[k] < len(cs):
+                        where = cs[c[k]]
+                        break
+            cls = classify(_first_sentence(flat)) or classify(flat)
         found, bare = cites(where, prefix)
         if not found and not bare and cs:
             found, bare = cites(ln, prefix)
@@ -130,7 +140,7 @@ def sh_claude(prompt, cwd, detector, cap, timeout=1500):
     cmd = ["claude", "--model", MODEL, "-p", "--plugin-dir", str(detector), "--setting-sources", "project,local",
            "--strict-mcp-config", "--no-session-persistence", "--output-format", "stream-json", "--verbose",
            "--allowedTools", *ALLOWED, "--disallowedTools", *DENIED, "--max-budget-usd", "%.2f" % cap]
-    r = dict(text="", cost=0.0, util=None, err="", subtype="", returncode=None, stderr="", denials=[], init_skills=None)
+    r = dict(text="", cost=0.0, util=None, err="", subtype="", returncode=None, stderr="", denials=[], init_skills=None, skill_loaded=False, raw="")
     with tempfile.TemporaryFile("w+") as so, tempfile.TemporaryFile("w+") as se:
         p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=so, stderr=se, text=True, cwd=cwd, start_new_session=True)
         try:
@@ -142,6 +152,8 @@ def sh_claude(prompt, cwd, detector, cap, timeout=1500):
         r["returncode"] = p.returncode
         so.seek(0); se.seek(0)
         out, r["stderr"] = so.read(), se.read()[-2000:]
+    r["raw"] = out
+    root = str(detector).rstrip("/") + "/.claude/skills/deep-code-review/"
     got = False
     for line in out.splitlines():
         try:
@@ -151,12 +163,18 @@ def sh_claude(prompt, cwd, detector, cap, timeout=1500):
         t = j.get("type")
         if t == "system" and j.get("subtype") == "init":
             r["init_skills"] = j.get("skills")
-        elif t == "assistant" and not got:  # partial text kept in case no result event arrives
+        elif t == "assistant" and any(c.get("type") == "tool_use" and (
+                (c.get("name") == "Skill" and "deep-code-review" in json.dumps(c.get("input"))) or root in json.dumps(c.get("input")))
+                for c in (j.get("message") or {}).get("content", []) if isinstance(c, dict)):
+            r["skill_loaded"] = True
+        if t == "assistant" and not got:  # partial text kept in case no result event arrives
             r["text"] = "".join(c.get("text", "") for c in (j.get("message") or {}).get("content", []) if isinstance(c, dict))
         elif t == "rate_limit_event":
-            ws = (j.get("rate_limit_info") or {}).get("unifiedWindows") or {}
-            if ws:
-                r["util"] = max([r["util"] or 0.0] + [float(v.get("utilization") or 0) for v in ws.values()])
+            info = j.get("rate_limit_info") or {}  # shape seen live: {status, rateLimitType, utilization}; older: unifiedWindows
+            us = [v.get("utilization") for v in (info.get("unifiedWindows") or {}).values()] + [info.get("utilization")]
+            us = [float(u) for u in us if u is not None]
+            if us:
+                r["util"] = max([r["util"] or 0.0] + us)
         elif t == "result":
             got = True
             r.update(text=j.get("result") or r["text"], subtype=j.get("subtype") or "", denials=j.get("permission_denials") or [])
@@ -172,6 +190,7 @@ def run(detector, out, fixtures, cap=15.0, per_call=3.0):
     out = Path(out)
     out.mkdir(parents=True)
     (out / "reports").mkdir()
+    (out / "raw").mkdir()
     ledger, rows, unm, errors, spent, util = out / "ledger.jsonl", [], [], [], 0.0, 0.0
     json.dump(dict(model=MODEL, prompt=PROMPT, detector=str(detector), cap=cap, per_call=per_call, allowed=ALLOWED,
                    disallowed=DENIED, quota_stop=QUOTA_STOP), open(out / "meta.json", "w"), indent=1)
@@ -188,15 +207,18 @@ def run(detector, out, fixtures, cap=15.0, per_call=3.0):
             if r["util"] is None:
                 print("util unknown (no rate_limit_event) after %s" % fx, file=sys.stderr)
             util = max(util, r["util"] or 0.0)
-            open(ledger, "a").write(json.dumps({k: v for k, v in r.items() if k != "text"} | dict(
+            open(ledger, "a").write(json.dumps({k: v for k, v in r.items() if k not in ("text", "raw")} | dict(
                 ts=int(time.time()), fixture=fx, model=MODEL, util_known=r["util"] is not None)) + "\n")
             (out / "reports" / (fx + ".md")).write_text(r["text"])
+            (out / "raw" / (fx + ".jsonl")).write_text(r["raw"])
             bad_init = not init_ok(r["init_skills"])
             if r["err"]:
                 errors.append(dict(fixture=fx, error=r["err"], subtype=r["subtype"], returncode=r["returncode"], stderr=r["stderr"][-500:]))
             if bad_init:
                 raise Stop("%s (fixture %s)" % (INIT_BAD, fx))
-            if not r["err"]:
+            if not r["skill_loaded"]:  # evidence: a Skill tool_use, or a tool_use touching <detector>/.claude/skills/deep-code-review/
+                errors.append(dict(fixture=fx, error="skill not loaded"))
+            elif not r["err"]:
                 a, x = parse_report(r["text"], fx, str(fdir))
                 rows += a
                 unm += x

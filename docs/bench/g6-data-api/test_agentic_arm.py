@@ -21,6 +21,7 @@ REPORT = """# Security audit: demo
 - **High** `app.py:60` SSRF in fetch_url
 """
 INIT = {"type": "system", "subtype": "init", "skills": ["perun:deep-code-review", "update-config"]}
+USE = {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read", "input": {"file_path": "@DET@/.claude/skills/deep-code-review/references/security-review-mode.md"}}]}}
 RL = {"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {"5h": {"utilization": 0.1}}}}
 
 
@@ -29,7 +30,7 @@ def result(body, cost=0.4, subtype="success", err=False, denials=()):
 
 
 def stub(d, events, sleep=0):
-    (Path(d) / "out.jsonl").write_text("\n".join(json.dumps(e) for e in events) + "\n")
+    (Path(d) / "out.jsonl").write_text(("\n".join(json.dumps(e) for e in events) + "\n").replace("@DET@", str(Path(d).resolve().parent)))
     p = Path(d) / "claude"
     p.write_text('#!/bin/sh\necho call >> "$STUB_LOG"\ncat >/dev/null\ncat "%s/out.jsonl"\nsleep %d\n' % (d, sleep))
     p.chmod(p.stat().st_mode | stat.S_IEXEC)
@@ -101,7 +102,7 @@ def test_agent_class_tightened():
 
 
 def test_ok_flags_and_scorer_accepts():
-    tmp, rows, unm, errs = go([INIT, RL, result(REPORT, denials=[{"tool_name": "Bash"}])])
+    tmp, rows, unm, errs = go([INIT, USE, RL, result(REPORT, denials=[{"tool_name": "Bash"}])])
     import run_and_score as R
     assert not errs and calls(tmp) == 3 and len(R.load_rows(tmp / "out" / "rows.json")) == len(rows) == 15
     m = json.load(open(tmp / "out" / "meta.json"))
@@ -110,25 +111,25 @@ def test_ok_flags_and_scorer_accepts():
 
 
 def test_budget_hit_is_invalid_but_keeps_text():
-    tmp, rows, unm, errs = go([INIT, RL, result("partial text", cost=3.0, subtype="error_max_budget_usd", err=True)], n=1)
+    tmp, rows, unm, errs = go([INIT, USE, RL, result("partial text", cost=3.0, subtype="error_max_budget_usd", err=True)], n=1)
     e = json.load(open(tmp / "out" / "errors.json"))
     assert e["complete"] is False and errs[0]["subtype"] == "error_max_budget_usd" and errs[0]["returncode"] == 0
     assert (tmp / "out" / "reports" / "fx0.md").read_text() == "partial text"
 
 
 def test_total_cap_stops_loud():
-    tmp, rows, unm, errs = go([INIT, RL, result(REPORT, cost=0.9)], cap=1.0)
+    tmp, rows, unm, errs = go([INIT, USE, RL, result(REPORT, cost=0.9)], cap=1.0)
     assert any("cap" in e.get("stop", "") for e in errs) and calls(tmp) < 3
 
 
 def test_quota_stop_and_unknown_util_continues():
     assert any("quota" in e.get("stop", "") for e in go([INIT, {**RL, "rate_limit_info": {"unifiedWindows": {"5h": {"utilization": 0.85}}}}, result(REPORT)])[3])
-    tmp, rows, unm, errs = go([INIT, result(REPORT)])
+    tmp, rows, unm, errs = go([INIT, USE, result(REPORT)])
     assert not errs and calls(tmp) == 3 and json.loads((tmp / "out" / "ledger.jsonl").read_text().splitlines()[0])["util_known"] is False
 
 
 def test_empty_report_is_error():
-    assert any(e.get("error") == "empty report" for e in go([INIT, RL, result("  ")])[3])
+    assert any(e.get("error") == "empty report" for e in go([INIT, USE, RL, result("  ")])[3])
 
 
 def test_timeout_keeps_partial_and_kills():
@@ -137,9 +138,46 @@ def test_timeout_keeps_partial_and_kills():
     assert "timeout" in r["err"] and r["text"] == "half a report" and r["cost"] == 1.0
 
 
+def test_skill_not_loaded_is_error():
+    tmp, rows, unm, errs = go([INIT, RL, result(REPORT)], n=1)
+    assert rows == [] and errs[0]["error"] == "skill not loaded" and json.load(open(tmp / "out" / "errors.json"))["complete"] is False
+    # a Read of some other repo's skill file is not evidence
+    other = {**USE, "message": {"content": [{"type": "tool_use", "name": "Read", "input": {"file_path": "/elsewhere/.claude/skills/deep-code-review/x.md"}}]}}
+    assert go([INIT, other, RL, result(REPORT)], n=1)[3][0]["error"] == "skill not loaded"
+    sk = {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Skill", "input": {"skill": "perun:deep-code-review"}}]}}
+    assert not go([INIT, sk, RL, result(REPORT)], n=1)[3]
+
+
+def test_raw_stream_saved_and_prompt_pinned():
+    tmp, *_ = go([INIT, USE, RL, result(REPORT)], n=1)
+    assert INIT["subtype"] in (tmp / "out" / "raw" / "fx0.jsonl").read_text()
+    assert A.PROMPT.startswith("/perun:deep-code-review Security audit of this whole project (FULL scope).")
+    assert json.load(open(tmp / "out" / "meta.json"))["prompt"] == A.PROMPT
+
+
+def test_live_rate_limit_shape():
+    tmp, *_ = go([INIT, USE, {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "utilization": 0.85}}, result(REPORT)])
+    assert any("quota" in e.get("stop", "") for e in json.load(open(tmp / "out" / "errors.json"))["errors"])
+
+
+def test_table_without_status_and_multicite_and_fix_heading():
+    t = "## Findings\n| # | Severity | Location | Issue |\n|---|---|---|---|\n| 1 | High | `server.js:8-12`, `server.js:18` | **SSRF.** bad |\n" \
+        "## Fix order\n1. ssrf in server.js:99\n## Remediation plan\n- ssrf server.js:98\n"
+    rows, unm = A.parse_report(t, "fx")
+    assert key(rows) == {("server.js", 8, "ssrf"), ("server.js", 18, "ssrf")} and unm == []
+
+
+def test_calibration_report():
+    rows, unm = A.parse_report((HERE / "calib_notes_app_report.md").read_text(), "notes-app")
+    k = key(rows)
+    assert {("server.js", 21, "missing_authn"), ("server.js", 27, "ssrf"), ("server.js", 28, "tls_off"), ("server.js", 22, "missing_object_check"),
+            ("server.js", 15, "pii_log"), ("server.js", 19, "cookie_flags"), ("server.js", 13, "rate_limit"), ("server.js", 21, "route_inventory")} <= k
+    assert ("server.js", 99, "ssrf") not in k and not any(r["class"] == "route_inventory" and r["line"] in (99,) for r in rows)
+
+
 def test_init_check_aborts_before_next_call():
     for skills in (["deep-code-review"], ["update-config"], [{"name": "perun:deep-code-review"}, {"name": "x", "path": os.path.expanduser("~/.claude/skills/x")}]):
-        tmp, rows, unm, errs = go([{**INIT, "skills": skills}, RL, result(REPORT)])
+        tmp, rows, unm, errs = go([{**INIT, "skills": skills}, USE, RL, result(REPORT)])
         assert calls(tmp) == 1 and rows == [] and any("isolation" in e.get("stop", "") for e in errs), skills
     assert A.init_ok(["perun:deep-code-review", "update-config"]) and not A.init_ok(None)
 
