@@ -23,7 +23,7 @@ def report(rows=ROWS["tool"] + ROWS["guided"] + ROWS["nc"], tail=TAIL, extra="")
 def lint(text):
     with tempfile.TemporaryDirectory() as d:
         (Path(d) / "src").mkdir()
-        (Path(d) / "src/app.py").write_text("a\nb\nc\n")
+        (Path(d) / "src/app.py").write_text("a\nrun(escape(x))\nc\n")
         r = Path(d) / "report.md"
         r.write_text(text)
         p = subprocess.run([sys.executable, str(LINT), str(r), "--root", d], capture_output=True, text=True)
@@ -77,6 +77,85 @@ class Contract(unittest.TestCase):
 
     def test_negated_and_quoted_text_not_a_claim(self):
         self.assertEqual(lint(report(extra="This report does not say the app is secure. `is_safe = True`\n"))[0], 0)
+
+    # round 2: independent-review probes
+    def test_scoped_tool_count_not_a_claim(self):
+        t = TAIL.replace("Lockfile read.", "osv-scanner: 0 vulnerabilities in package-lock.json.")
+        self.assertEqual(lint(report(tail=t))[0], 0)
+        self.assertEqual(lint(report(tail=TAIL + "\nScanned: no vulnerabilities in `src/app.py`.\n"))[0], 0)
+
+    def test_not_secure_is_not_a_claim(self):
+        self.assertEqual(lint(report(extra="The app is not secure against CSRF.\n"))[0], 0)
+
+    def test_claim_after_distant_negator(self):
+        self.bad(report(extra="We did not test X; the app is secure.\n"), "safety-claim")
+        self.bad(report(extra="We did not test X and the app is secure.\n"), "safety-claim")
+
+    def test_backticked_prose_and_second_match(self):
+        self.bad(report(extra="`The app is secure`\n"), "safety-claim")
+        self.bad(report(extra="The app is not secure, but the API is secure.\n"), "safety-claim")
+
+    def test_more_paraphrases(self):
+        for s in ["Nothing found.", "All clear.", "The app is free of vulnerabilities.",
+                  "No high-severity findings.", "The API is not vulnerable to SQL injection."]:
+            with self.subTest(s=s):
+                self.bad(report(extra=s + "\n"), "safety-claim")
+
+    def test_item_column_exempt(self):
+        self.assertEqual(lint(report(extra="| Is the app secure by default | fail | tool:semgrep | | |\n"))[0], 0)
+
+    def test_nested_headings_and_fences(self):
+        t = TAIL.replace("## Static vs runtime\n", "## Static vs runtime\n### Subsection\n")
+        self.assertEqual(lint(report(tail=t))[0], 0)
+        fenced = "```\n## Dependencies\n```\n"
+        self.bad("# A\n\n## Per-standard table\n" + HEAD + ROWS["tool"] + "\n## NOT CHECKED\n## Static vs runtime\n" + fenced, "missing-dependencies")
+
+    def test_multiple_tables_and_separator(self):
+        self.bad(report(extra="\n| Item | Status |\n| A9 | pass |\n"), "malformed-table")
+        rc, out = lint(report(extra="\n" + HEAD + "| B1 | fail | tool:semgrep | | |\n"))
+        self.assertEqual((rc, out), (0, "ok\n"))
+
+    def test_pipe_in_backticks_and_escaped(self):
+        self.assertEqual(lint(report(extra="| A5 | fail | tool:semgrep | src/app.py | `a || b` and x\\|y |\n"))[0], 0)
+
+    def test_guided_negative_must_be_in_cited_file_and_file_real(self):
+        self.bad(report(extra="| A4 | pass | guided:g1-09 | src/app.py | `not in file` |\n"), "guided-pass-negative-not-in-files")
+        self.bad(report(extra="| A4 | pass | guided:g1-09 | n/a | `run(escape(x))` |\n"), "guided-pass-no-files")
+        self.bad(report(extra="| A4 | pass | guided: | src/app.py | `x` |\n"), "pass-no-check")
+
+    def test_unparseable_and_escaping_citations(self):
+        for f in ["src/app.py:2:5", "src/app.py#L2", "/etc/hosts", "../../../../etc/hosts:1"]:
+            with self.subTest(f=f):
+                self.bad(report(extra=f"| A4 | fail | tool:semgrep | {f} | |\n"), "bad-citation")
+
+    def test_symlink_escape(self):
+        import os
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "root").mkdir()
+            os.symlink("/etc/hosts", Path(d) / "root/link.txt")
+            r = Path(d) / "r.md"
+            r.write_text(report(extra="| A4 | fail | tool:semgrep | link.txt | |\n"))
+            p = subprocess.run([sys.executable, str(LINT), str(r), "--root", str(Path(d) / "root")], capture_output=True, text=True)
+            self.assertIn("escapes --root", p.stdout)
+
+    def test_status_normalized(self):
+        for st in ["**pass**", "Not checked", "not_checked"]:
+            with self.subTest(st=st):
+                rows = ROWS["tool"] + ROWS["guided"] + ROWS["nc"]
+                self.assertEqual(lint(report(rows=rows, extra=f"| A4 | {st} | tool:semgrep | | |\n"))[0], 0)
+
+    def test_not_run_fail_closed(self):
+        self.bad(report(tail=TAIL.replace("- zap: no running target", "- zap")), "not-run-no-reason")
+        self.bad(report(tail=TAIL.replace("- zap: no running target", "- zap:")), "not-run-no-reason")
+        self.bad(report(tail=TAIL.replace("## NOT RUN", "## Tools Not Run"), extra="| A4 | pass | tool:zap | | |\n"), "pass-tool-not-run")
+
+    def test_basis_tokenized_against_not_run(self):
+        self.bad(report(extra="| A4 | pass | tool:semgrep+zap | | |\n"), "pass-tool-not-run")
+        self.bad(report(extra="| A4 | pass | tool: zap, semgrep | | |\n"), "pass-tool-not-run")
+
+    def test_usage_error_exit_2(self):
+        p = subprocess.run([sys.executable, str(LINT), "/nonexistent.md", "--root", "/"], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 2)
 
 
 if __name__ == "__main__":

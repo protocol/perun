@@ -30,7 +30,7 @@ Needs a running system: deployed config, WAF, runtime authz, vault, infra outsid
 ## Rules the linter enforces
 
 - All four sections above exist; every item has a status of `pass`, `fail` or `not-checked`.
-- `pass` needs a check that ran: `tool:<name>` whose tool is not under NOT RUN, or `guided:<id>`. A guided pass also lists the files it examined and a backtick-quoted negative from this project.
+- `pass` needs a check that ran: `tool:<name>` whose tool is not under NOT RUN, or `guided:<id>`. A guided pass also lists the files it examined and a backtick-quoted negative that appears in a cited file. Cited paths resolve inside `--root`, as `path` or `path:line[-line]` only.
 - Every cited `path` or `path:line` exists under `--root`.
 - More than 40% of items `not-checked` without a NOT RUN reason (a `tool:` basis whose tool has a reason under NOT RUN) fails.
 - No safety claim ("no vulnerabilities", "is secure", "safe to deploy" and paraphrases; list in the script's `CLAIMS`). State what was checked, never that the project is safe.
