@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """G10 scorer: IaC / CI / secrets detection on set1 (blind truth written by another author; never edited here).
 
-Usage: run_and_score.py [--out DIR] [--detector REPO]
+Usage: run_and_score.py [--out DIR] [--detector REPO] [--set DIR]   (DIR under this folder, default set1)
   Builds set1/build.py into a $TMPDIR target, runs `review_checks.sh --repo FIXTURE --full` on each fixture
   (same invocation as docs/bench/g5-currency/run_and_score.py), parses stdout rows into (file, line, tool, rule),
   scores, writes results-<UTC>/score.json (refuses an existing --out). The run is the ONE scored attempt:
@@ -116,11 +116,11 @@ def sh(cmd, cwd=None):
     return p.stdout, p.stderr, p.returncode
 
 
-def run(out, detector):
+def run(out, detector, sset="set1"):
     os.makedirs(out)  # refuses to overwrite an earlier run
     with tempfile.TemporaryDirectory() as tmp:
-        target, tf = os.path.join(tmp, "set1"), os.path.join(tmp, "truth.json")
-        _, e, st = sh([sys.executable, os.path.join(HERE, "set1", "build.py"), target, "--truth", tf])
+        target, tf = os.path.join(tmp, sset), os.path.join(tmp, "truth.json")
+        _, e, st = sh([sys.executable, os.path.join(HERE, sset, "build.py"), target, "--truth", tf])
         if st != 0:
             sys.exit("build.py failed (%s): %s" % (st, e.strip()[-500:]))
         truth = json.load(open(tf))
@@ -151,4 +151,4 @@ if __name__ == "__main__":
     opt = lambda f, d: a[a.index(f) + 1] if f in a else d
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     det = os.path.abspath(opt("--detector", os.path.join(HERE, "..", "..", "..")))
-    sys.exit(0 if run(opt("--out", os.path.join(HERE, "results-" + stamp)), det) else 1)
+    sys.exit(0 if run(opt("--out", os.path.join(HERE, "results-" + stamp)), det, opt("--set", "set1")) else 1)

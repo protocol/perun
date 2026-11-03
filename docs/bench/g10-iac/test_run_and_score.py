@@ -75,6 +75,19 @@ def test_wilson_and_pass():
     assert not R.summarize({"f": {"positives": 10, "hits": 7, "fp_decoy": []}}, [])["pass"]
 
 
+def test_set_option_selects_build():
+    """run(..., sset=DIR) builds DIR/build.py (not set1) and scores its truth with a stub detector."""
+    import json, tempfile
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, "s", "x")); os.makedirs(os.path.join(d, "det", os.path.dirname(R.RC)))
+        open(os.path.join(d, "s", "build.py"), "w").write(
+            "import sys, os, json\nt = sys.argv[1]\nfor f in ('fx', 'control'): os.makedirs(os.path.join(t, f))\n"
+            "json.dump([dict(fixture='fx', file='a.yml', line=1, kind='decoy', history=False)], open(sys.argv[3], 'w'))\n")
+        open(os.path.join(d, "det", R.RC), "w").write("exit 0\n")
+        res = R.run(os.path.join(d, "out"), os.path.join(d, "det"), os.path.join(d, "s"))
+        assert "fx" in json.load(open(os.path.join(d, "out", "score.json")))["fixtures"], res
+
+
 if __name__ == "__main__":
     fs = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for f in fs:
