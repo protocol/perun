@@ -8,6 +8,7 @@ Usage:
 "latest" rule (PREREGISTERED G5): stable only (no pre-release, yanked, deprecated);
 runtimes: newest cycle that is LTS (when the product has LTS) and not EOL, else newest cycle;
 Go major-version module paths are separate modules (the proxy list is per path).
+Pre-release: npm/cargo/composer treat any "-" suffix as pre-release (numeric "5.0.0-2" included).
 Ceiling: version ordering is numeric-tuple only (no semver prerelease tie-breaks); retracted Go
 versions are not filtered.
 """
@@ -34,14 +35,16 @@ def gj(url):
 def key(v):
     return tuple(int(x) for x in re.findall(r"\d+", v.split("-")[0].lstrip("vV")))
 
-def stable(vs):
-    return sorted((v for v in vs if not PRE.search(v)), key=key)
+def stable(vs, eco=None):
+    """npm/cargo/composer: any '-' suffix is a pre-release (covers numeric "5.0.0-2"); others use PRE only."""
+    dash = eco in ("npm", "cargo", "composer")
+    return sorted((v for v in vs if not PRE.search(v) and not (dash and "-" in v)), key=key)
 
 def versions(eco, name):
     """All stable, non-yanked, non-deprecated versions, ascending."""
     if eco == "npm":
         d = json.loads(get("https://registry.npmjs.org/" + name, "application/vnd.npm.install-v1+json"))
-        return stable(v for v, m in d["versions"].items() if not m.get("deprecated"))
+        return stable((v for v, m in d["versions"].items() if not m.get("deprecated")), eco)
     if eco == "pip":
         d = gj("https://pypi.org/pypi/%s/json" % name)
         return stable(v for v, fs in d["releases"].items() if fs and not all(f.get("yanked") for f in fs))
@@ -54,10 +57,10 @@ def versions(eco, name):
         return stable(v.text for v in x.iter("version"))
     if eco == "cargo":
         d = gj("https://crates.io/api/v1/crates/%s/versions" % name)
-        return stable(v["num"] for v in d["versions"] if not v["yanked"])
+        return stable((v["num"] for v in d["versions"] if not v["yanked"]), eco)
     if eco == "composer":
         d = gj("https://repo.packagist.org/p2/%s.json" % name)["packages"][name]
-        return stable(v["version"] for v in d if not v.get("abandoned") and "dev" not in v["version"])
+        return stable((v["version"] for v in d if not v.get("abandoned") and "dev" not in v["version"]), eco)
     raise ValueError(eco)
 
 def eol_cycles(product):
