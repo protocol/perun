@@ -48,8 +48,8 @@ EXPECT = {
     **{(c, k): n for c in NEW for k, n in (("positive", 12), ("decoy", 8))},
 }
 GIT_ENV = {
-    "GIT_AUTHOR_NAME": "Remi Antczak",
-    "GIT_AUTHOR_EMAIL": "140408771+remigiusz-antczak@users.noreply.github.com",
+    "GIT_AUTHOR_NAME": "Bench Author",
+    "GIT_AUTHOR_EMAIL": "bench@example.com",
     "GIT_AUTHOR_DATE": "2026-11-03T00:00:00+00:00",
 }
 GIT_ENV.update(
