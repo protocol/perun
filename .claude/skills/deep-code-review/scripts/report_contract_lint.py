@@ -28,7 +28,7 @@ RISK = r"(vulnerabilit\w*|weakness\w*|flaws?|findings?|issues?|risks?|problems?)
 CLAIMS = [
     r"\b(no|zero|0|without any)\s+([\w-]+\s+){0,3}" + RISK + r"\b",
     r"\bno\s+" + RISK + r"\s+(were\s+|was\s+)?(found|identified|detected|discovered|present)\b",
-    r"\b(is|are|was|were|looks|appears|remains|seems|deemed|considered)\s+(?!not\b)([\w-]+\s+)?(secure|safe|hardened|bulletproof|production[- ]ready|invulnerable|vulnerability[- ]free)\b",
+    r"\b(is|are|was|were|looks|appears|remains|seems|deemed|considered)\b[\s,]+(?:(?!not\b)[\w'-]+[\s,]+){0,5}?(secure|safe|hardened|bulletproof|production[- ]ready|invulnerable|vulnerability[- ]free)\b",
     r"\b(vulnerability|exploit|bug|risk)[- ]free\b",
     r"\b(attack|hack)[- ]proof\b|\bbulletproof\b|\brock[- ]solid\b|\bimpenetrable\b",
     r"\b(safe|ready|cleared?|good) (to|for) (deploy|ship|release|launch|merge|production|use)\b",
@@ -193,29 +193,36 @@ def lint(path, root):
             unchecked += 1
     if rows and unchecked / len(rows) > 0.4:
         add(0, "too-many-not-checked", f"{unchecked}/{len(rows)} items not checked without a NOT RUN reason (>40%)")
-    for i, l in enumerate(live):
-        if not l.strip() or re.match(r"#+\s", l) or SEP.fullmatch(l.strip()):
+    # claim scan units: a table row (Item column exempt) or a paragraph (lines joined)
+    units, para = [], []
+    for i, l in enumerate(live + [""]):
+        plain = l.strip() and not re.match(r"#+\s", l) and not l.lstrip().startswith("|") and not SEP.fullmatch(l.strip())
+        if plain:
+            para.append((i, l.strip()))
             continue
+        if para:
+            units.append((para[0][0], " ".join(t for _, t in para), [t for _, t in para]))
+            para = []
         if i in in_table:
-            cs = cells(l)
-            txt = " | ".join(cs[1:])  # Item column (first) exempt
-        else:
-            txt = l
-            for tok in CODE.findall(l):
-                t = tok.strip()
-                if PROSE_PATH.fullmatch(t) and re.search(r"[/:#]", t) and not re.search(r"\s", t):
-                    if err := resolve(t, root)[3]:
-                        add(i, "bad-citation", err)
-        prose = CODE.sub(r"\1", txt)
-        for n, sent in enumerate(re.split(r"(?<=[.;!?])\s+|\s+\|\s+", prose)):
+            units.append((i, " | ".join(cells(l)[1:]), []))
+    for i, txt, lines in units:
+        for t in (tok.strip() for l in lines for tok in CODE.findall(l)):
+            if PROSE_PATH.fullmatch(t) and re.search(r"[/:#]", t) and not re.search(r"\s", t):
+                if err := resolve(t, root)[3]:
+                    add(i, "bad-citation", err)
+        prose = re.sub(r"(?<!\w)[*_~]+|[*_~]+(?!\w)", "", CODE.sub(r"\1", txt))
+        for sent in re.split(r"(?<=[.;!?])\s+|\s+\|\s+", " ".join(prose.split())):
             for k, rx in enumerate(CLAIMS):
                 for m in re.finditer(rx, sent, re.I):
                     if NEGATOR.search(sent[:m.start()].lower()):
                         continue
                     if k < 2:  # a tool result scoped by tool-name prefix or "in <path>"
-                        pre = re.match(r"\s*[-*]?\s*`?([\w.-]+)`?\s*:", sent)
-                        if (pre and pre.group(1).lower() in tools) or re.search(r"\bin\s+[\w./-]+\.\w{1,8}\b", sent[m.end():]):
+                        pre = re.match(r"\s*[-*]?\s*`?([\w.-]+)`?\s*[:(]", sent)
+                        if (pre and pre.group(1).lower() in tools) or re.search(r"\bin\s+[\w./-]+(\.\w{1,8}\b|/)", sent[m.end():]):
                             continue
+                    cookie = re.search(r"\bcookies?\b|httponly|samesite", sent, re.I)
+                    if re.search(r"\bSecure\b", m.group(0)) and cookie or re.match(r"\s+(flag|attribute)\b", sent[m.end():], re.I):
+                        continue  # cookie attribute, not a claim
                     add(i, "safety-claim", f"safety claim {m.group(0)!r}")
     return out
 

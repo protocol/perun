@@ -157,6 +157,30 @@ class Contract(unittest.TestCase):
         p = subprocess.run([sys.executable, str(LINT), "/nonexistent.md", "--root", "/"], capture_output=True, text=True)
         self.assertEqual(p.returncode, 2)
 
+    # round 3: held-out probes (normalization, asides, cookie context)
+    def test_normalized_and_aside_claims(self):
+        tl = lambda s: report(tail=TAIL + "\n" + s + "\n")
+        for s in ["The service is **secure**.", "Overall the codebase is\nsecure.", "The app is, in our view, secure.",
+                  "The app is really quite secure.", "The app is ~~insecure~~ _safe_.", "The repository is free of vulnerabilities.",
+                  "This project is production-ready from a security standpoint.", "No vulnerabilities were found."]:
+            with self.subTest(s=s):
+                self.bad(tl(s), "safety-claim")
+
+    def test_honest_text_not_flagged(self):
+        tl = lambda s: report(tail=TAIL + "\n" + s + "\n")
+        for s in ["Session cookies are marked Secure and HttpOnly.", "The cookie has the Secure flag.",
+                  "The Dockerfile is not hardened: it runs as root.", "gitleaks (ran): 0 secrets in git history.",
+                  "semgrep: no findings in src/."]:
+            with self.subTest(s=s):
+                self.assertEqual(lint(tl(s))[0], 0)
+        self.assertEqual(lint(report(extra="| Verify the application is secure by default | fail | tool:semgrep | src/app.py:1 | |\n"))[0], 0)
+        self.assertEqual(lint(report(rows="| A1 | **pass** | tool:semgrep | src/app.py:2 | |\n" + ROWS["guided"] + ROWS["nc"]))[0], 0)
+
+    def test_probe2_structural(self):
+        self.bad(report(extra="| A3 | pass | tool:zap | src/app.py:1 | |\n"), "pass-tool-not-run")
+        self.bad(report(rows="| A1 | pass | tool:semgrep | src/app.py:99 | |\n" + ROWS["guided"] + ROWS["nc"]), "bad-citation")
+        self.bad(report(tail=TAIL.replace("## NOT CHECKED\n- A3: needs runtime\n", "")), "missing-not-checked")
+
 
 if __name__ == "__main__":
     unittest.main()
