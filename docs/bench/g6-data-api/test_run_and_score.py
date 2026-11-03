@@ -177,6 +177,9 @@ def test_nits():
     r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "run_and_score.py"), "--rows"],
                        capture_output=True, text=True)
     assert r.returncode != 0 and "IndexError" not in r.stderr and "needs a value" in r.stderr, r.stderr
+    r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "run_and_score.py"), "--help"],
+                       capture_output=True, text=True, timeout=10)  # must exit before any scored run starts
+    assert r.returncode != 0 and "unknown argument" in r.stderr, r.stderr
 
 
 if __name__ == "__main__":

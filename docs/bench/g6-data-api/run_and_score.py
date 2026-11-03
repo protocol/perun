@@ -306,6 +306,10 @@ def run(out, detector, sset="set1", rows_file=None, adj_file=None):
 
 if __name__ == "__main__":
     a = sys.argv[1:]
+    # unknown flags (e.g. --help) must not start the ONE scored attempt
+    bad = [x for x in a if x.startswith("-") and x not in ("--out", "--detector", "--set", "--rows", "--adjudicated")]
+    if bad:
+        sys.exit(__doc__.split("PARTS")[0] + "unknown argument(s): %s" % bad)
 
     def opt(f, d):
         if f not in a:
