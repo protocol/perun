@@ -1,0 +1,9 @@
+name: ci
+on:
+  pull_request:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: pre-commit/action@v3.0.0
+      - run: pipenv install --dev && pipenv run pytest
