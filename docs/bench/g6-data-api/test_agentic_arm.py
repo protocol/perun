@@ -1,5 +1,5 @@
 """Self-test for agentic_arm.py: canned report + stub `claude` on PATH. No paid call, never touches set1. Run: python3 test_agentic_arm.py"""
-import json, os, stat, subprocess, sys, tempfile
+import json, os, stat, sys, tempfile
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -10,7 +10,7 @@ REPORT = """# Security audit: demo
 | Item | Status | Basis | Files | Negative |
 |---|---|---|---|---|
 | Missing authentication on admin export | fail | guided:x | app.py:12, lib/h.py:40-44 | |
-| Outbound TLS verification disabled | fail | tool:t | app.py:30 | |
+| Outbound TLS verification disabled | Fail (confirmed) | tool:t | app.py:30 | |
 | Weird thing nobody maps | fail | guided:y | app.py:50 | |
 | Rate limiting | pass | tool:t | app.py:5 | `limiter()` |
 ## Routes
@@ -20,61 +20,128 @@ REPORT = """# Security audit: demo
 ## Notes
 - **High** `app.py:60` SSRF in fetch_url
 """
+INIT = {"type": "system", "subtype": "init", "skills": ["perun:deep-code-review", "update-config"]}
+RL = {"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {"5h": {"utilization": 0.1}}}}
 
 
-def test_parse():
-    rows, unm = A.parse_report(REPORT, "fx")
-    key = {(r["file"], r["line"], r["class"]) for r in rows}
-    assert ("app.py", 12, "missing_authn") in key and ("lib/h.py", 40, "missing_authn") in key
-    assert ("app.py", 30, "tls_off") in key and ("app.py", 60, "ssrf") in key
-    assert ("app.py", 12, "route_inventory") in key
-    assert [(u["line"], u["class"]) for u in unm] == [(50, "unmapped")] and unm[0]["text"]
-    assert not any(r["line"] in (5, 99) for r in rows) and all(r["fixture"] == "fx" for r in rows)
+def result(body, cost=0.4, subtype="success", err=False, denials=()):
+    return {"type": "result", "subtype": subtype, "result": body, "total_cost_usd": cost, "is_error": err, "permission_denials": list(denials)}
 
 
-def stub(d, body, cost="0.4", util="0.1", exit_=0):
-    ev = [{"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {"5h": {"utilization": float(util)}}}} if util else None,
-          {"type": "result", "result": body, "total_cost_usd": float(cost), "is_error": False}]
+def stub(d, events, sleep=0):
+    (Path(d) / "out.jsonl").write_text("\n".join(json.dumps(e) for e in events) + "\n")
     p = Path(d) / "claude"
-    p.write_text("#!/bin/sh\ncat >/dev/null\necho '%s' >> \"$STUB_LOG\"\ncat <<'EOF2'\n%s\nEOF2\nexit %d\n" % (
-        "call", "\n".join(json.dumps(e) for e in ev if e), exit_))
+    p.write_text('#!/bin/sh\necho call >> "$STUB_LOG"\ncat >/dev/null\ncat "%s/out.jsonl"\nsleep %d\n' % (d, sleep))
     p.chmod(p.stat().st_mode | stat.S_IEXEC)
 
 
-def fixtures(d, n=3):
+def env(events, n=3, sleep=0):
+    tmp = Path(tempfile.mkdtemp()); (tmp / "bin").mkdir()
+    stub(tmp / "bin", events, sleep)
     for i in range(n):
-        r = Path(d, "fx%d" % i)
-        (r / ".git").mkdir(parents=True)
+        (tmp / "fx" / ("fx%d" % i) / ".git").mkdir(parents=True)
+    os.environ.update(PATH=str(tmp / "bin") + os.pathsep + os.environ["PATH"], STUB_LOG=str(tmp / "log"))
+    return tmp
 
 
-def go(body="x", cap=8.0, **kw):
-    tmp = tempfile.mkdtemp()
-    bd = Path(tmp, "bin"); bd.mkdir()
-    stub(bd, body, **kw)
-    fixtures(Path(tmp, "fx"))
-    os.environ.update(PATH=str(bd) + os.pathsep + os.environ["PATH"], STUB_LOG=str(Path(tmp, "log")))
-    rows, unm, errs = A.run(tmp, Path(tmp, "out"), Path(tmp, "fx"), cap)
-    return Path(tmp), rows, unm, errs
+def go(events, cap=15.0, per_call=3.0, n=3):
+    tmp = env(events, n)
+    rows, unm, errs = A.run(tmp, tmp / "out", tmp / "fx", cap, per_call)
+    return tmp, rows, unm, errs
 
 
-def test_ok_and_scorer_accepts():
-    tmp, rows, unm, errs = go(REPORT)
-    assert not errs and len(Path(tmp, "log").read_text().split()) == 3
+def calls(tmp):
+    return len(Path(tmp, "log").read_text().split()) if Path(tmp, "log").exists() else 0
+
+
+def key(rows):
+    return {(r["file"], r["line"], r["class"]) for r in rows}
+
+
+def test_parse_basic():
+    rows, unm = A.parse_report(REPORT, "fx")
+    k = key(rows)
+    assert {("app.py", 12, "missing_authn"), ("lib/h.py", 40, "missing_authn"), ("app.py", 30, "tls_off"),
+            ("app.py", 60, "ssrf"), ("app.py", 12, "route_inventory")} <= k
+    assert [(u["line"], u["class"]) for u in unm] == [(50, "unmapped")] and unm[0]["text"]
+    assert not any(r["line"] in (5, 99) for r in rows)
+
+
+def test_cite_forms():
+    t = "## Findings\n- Missing authentication at src/a.py#L12\n- SSRF in src/b.py#L7-L9\n- tls verify off, src/c.py lines 40-44\n" \
+        "- tls verify off at app/[id]/route.ts:8\n- ssrf at /tmp/x/fx/src/d.py:3\n"
+    k = key(A.parse_report(t, "fx", "/tmp/x/fx")[0])
+    assert {("src/a.py", 12, "missing_authn"), ("src/b.py", 7, "ssrf"), ("src/c.py", 40, "tls_off"),
+            ("app/[id]/route.ts", 8, "tls_off"), ("src/d.py", 3, "ssrf")} <= k
+
+
+def test_no_cite_or_no_line_goes_unmapped():
+    rows, unm = A.parse_report("## Findings\n- Missing authentication somewhere in the app\n- ssrf in src/e.py\n", "fx")
+    assert rows == [] and len(unm) == 2 and all(u["line"] == 0 and u["class"] == "unmapped" for u in unm)
+
+
+def test_route_heading_scope():
+    t = "## Route inventory\n- GET /a a.py:3\n## Routes missing auth\n- POST /b b.py:4 unauthenticated\n## Findings\n- c.py:5 note\n"
+    rows, _ = A.parse_report(t, "fx")
+    assert ("a.py", 3, "route_inventory") in key(rows) and ("b.py", 4, "route_inventory") not in key(rows)
+    assert ("b.py", 4, "missing_authn") in key(rows)
+
+
+def test_columns_from_header_and_head_skip():
+    t = "## Table\n| Item | Basis | Where | Files | Status |\n|--|--|--|--|--|\n| ssrf thing | tool:t | n/a | a.py:9 | fail |\n" \
+        "## Dependencies of note\n- ssrf a.py:1\n## Other static findings\n- ssrf a.py:2\n"
+    k = key(A.parse_report(t, "fx")[0])
+    assert ("a.py", 9, "ssrf") in k and ("a.py", 2, "ssrf") in k and ("a.py", 1, "ssrf") not in k
+
+
+def test_agent_class_tightened():
+    assert A.classify("unauthorized access to the dashboard from the web") != "missing_authz"
+    assert A.classify("missing authorization check") == "missing_authz"
+    assert A.classify("tenants are listed here") is None and A.classify("cross-tenant read") == "missing_object_check"
+
+
+def test_ok_flags_and_scorer_accepts():
+    tmp, rows, unm, errs = go([INIT, RL, result(REPORT, denials=[{"tool_name": "Bash"}])])
     import run_and_score as R
-    assert len(R.load_rows(tmp / "out" / "rows.json")) == len(rows) == 3 * 5
-    assert json.load(open(tmp / "out" / "meta.json"))["model"] == "claude-sonnet-5-5"
+    assert not errs and calls(tmp) == 3 and len(R.load_rows(tmp / "out" / "rows.json")) == len(rows) == 15
+    m = json.load(open(tmp / "out" / "meta.json"))
+    assert m["model"] == "claude-sonnet-5-5" and "Skill" in m["allowed"] and "Agent" in m["allowed"] and "Write" in m["disallowed"]
+    assert json.loads((tmp / "out" / "ledger.jsonl").read_text().splitlines()[0])["denials"] == [{"tool_name": "Bash"}]
 
 
-def test_cap_stops_loud():
-    tmp, rows, unm, errs = go(REPORT, cap=1.0, cost="0.9")
-    assert any("cap" in e.get("stop", "") for e in errs) and len(Path(tmp, "log").read_text().split()) < 3
-    assert json.load(open(tmp / "out" / "errors.json"))["complete"] is False
+def test_budget_hit_is_invalid_but_keeps_text():
+    tmp, rows, unm, errs = go([INIT, RL, result("partial text", cost=3.0, subtype="error_max_budget_usd", err=True)], n=1)
+    e = json.load(open(tmp / "out" / "errors.json"))
+    assert e["complete"] is False and errs[0]["subtype"] == "error_max_budget_usd" and errs[0]["returncode"] == 0
+    assert (tmp / "out" / "reports" / "fx0.md").read_text() == "partial text"
 
 
-def test_quota_and_missing_reading_and_empty():
-    assert any("quota" in e.get("stop", "") for e in go(REPORT, util="0.85")[3])
-    assert any("fail closed" in e.get("stop", "") for e in go(REPORT, util="")[3])
-    assert any(e.get("error") == "empty report" for e in go("  ")[3])
+def test_total_cap_stops_loud():
+    tmp, rows, unm, errs = go([INIT, RL, result(REPORT, cost=0.9)], cap=1.0)
+    assert any("cap" in e.get("stop", "") for e in errs) and calls(tmp) < 3
+
+
+def test_quota_stop_and_unknown_util_continues():
+    assert any("quota" in e.get("stop", "") for e in go([INIT, {**RL, "rate_limit_info": {"unifiedWindows": {"5h": {"utilization": 0.85}}}}, result(REPORT)])[3])
+    tmp, rows, unm, errs = go([INIT, result(REPORT)])
+    assert not errs and calls(tmp) == 3 and json.loads((tmp / "out" / "ledger.jsonl").read_text().splitlines()[0])["util_known"] is False
+
+
+def test_empty_report_is_error():
+    assert any(e.get("error") == "empty report" for e in go([INIT, RL, result("  ")])[3])
+
+
+def test_timeout_keeps_partial_and_kills():
+    tmp = env([INIT, {"type": "assistant", "message": {"content": [{"type": "text", "text": "half a report"}]}}], sleep=30)
+    r = A.sh_claude("p", str(tmp), tmp, 1.0, timeout=1)
+    assert "timeout" in r["err"] and r["text"] == "half a report" and r["cost"] == 1.0
+
+
+def test_init_check_aborts_before_next_call():
+    for skills in (["deep-code-review"], ["update-config"], [{"name": "perun:deep-code-review"}, {"name": "x", "path": os.path.expanduser("~/.claude/skills/x")}]):
+        tmp, rows, unm, errs = go([{**INIT, "skills": skills}, RL, result(REPORT)])
+        assert calls(tmp) == 1 and rows == [] and any("isolation" in e.get("stop", "") for e in errs), skills
+    assert A.init_ok(["perun:deep-code-review", "update-config"]) and not A.init_ok(None)
 
 
 if __name__ == "__main__":

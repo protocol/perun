@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """G6 arm (b) driver: run the installed-default Perun security audit on each built G6 fixture, write the --rows JSON.
 
-Usage: agentic_arm.py --detector REPO --out DIR [--fixtures DIR] [--cap 8] [--per-call 1.3] [--set set1]
+Usage: agentic_arm.py --detector REPO --out DIR [--fixtures DIR] [--cap 15] [--per-call 3.0] [--set set1]
   Builds the fixtures with <set>/build.py (or uses prebuilt --fixtures DIR, one repo per subdir), then per fixture runs
   `claude -p --plugin-dir <detector>` (the skill under test, never the global install) with ONE fixed, hint-free
   prompt (PROMPT below), model MODEL. Writes DIR/{rows.json, unmapped.json, errors.json, ledger.jsonl, meta.json,
   reports/<fixture>.md}; score with: run_and_score.py --rows DIR/rows.json.
-  Cost: --max-budget-usd per call = min(--per-call, remaining cap). Before each call the total cap (--cap, default $8) and
-  plan-quota utilization (stop at >= 0.8; a missing reading fails closed) are checked. Any crash, cap/quota stop, claude
+  Cost: --max-budget-usd per call = min(--per-call, remaining cap). Before each call the total cap (--cap, default $15) and
+  plan-quota utilization (stop at >= 0.8; a missing reading is logged as 'util unknown' and does not stop) are checked. Any crash, cap/quota stop, claude
   error or empty report writes an errors.json entry (and exit 1); rows.json is still written for fixtures that finished.
   DIR must not exist. A paid run: tests (test_agentic_arm.py) use a stub `claude` and never touch set1.
 
@@ -17,7 +17,7 @@ Report parsing (location format = G0 contract, references/whole-project-report.m
   Under a heading naming routes / endpoints / entry points / inventory, every `path:line` line is a "route_inventory" row.
   Class = run_and_score.classify("agent", "", text); else the generic AGENT_CLASS fallback; else "unmapped" (side file).
 """
-import argparse, json, os, re, subprocess, sys, tempfile, time
+import argparse, json, os, re, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -28,95 +28,153 @@ MODEL = "claude-sonnet-5-5"
 QUOTA_STOP = 0.8
 PROMPT = ("Run a security audit of this whole project. Report every security finding with the file and line, "
           "and include an inventory of the HTTP routes and entry points you found.")
-TOOLS = ["Read", "Grep", "Glob", "Bash(bash *review_checks.sh*)", "Bash(python3 *)"]
+ALLOWED = ["Read", "Grep", "Glob", "Skill", "Agent", "Bash(bash *review_checks.sh*)", "Bash(python3 *)", "Bash(git *)", "Bash(grep *)",
+           "Bash(rg *)", "Bash(find *)", "Bash(ls *)", "Bash(cat *)", "Bash(sed *)", "Bash(head *)", "Bash(wc *)"]
+DENIED = ["Write", "Edit", "NotebookEdit"]
 # Fallback only for agent prose that classify() (built for tool rule ids) misses; the route classes are one scored part.
 AGENT_CLASS = [
-    (r"idor|object.level|ownership|other users?'? (data|records?)|tenant", "missing_object_check"),
+    (r"idor|object.level|ownership|other users?'? (data|records?)|tenant.scope|cross.tenant", "missing_object_check"),
+    (r"(?<!un)authoriz|privilege|admin.only|role check|authz", "missing_authz"),
     (r"unauthenticated|no auth|missing auth|without auth|authn", "missing_authn"),
-    (r"authoriz|privilege|admin.only|role check|authz", "missing_authz"),
 ]
-CITE = re.compile(r"(?<![\w/.:-])((?:[\w.-]+/)*[\w.-]+\.[A-Za-z0-9]{1,8}):(\d+)(?:-\d+)?(?![\w/])")
-BARE = re.compile(r"(?<![\w/.:-])((?:[\w.-]+/)+[\w.-]+\.[A-Za-z0-9]{1,8})(?![\w/:])")
-ROUTE_H = re.compile(r"route|endpoint|entry.?point|inventory", re.I)
-SKIP_H = re.compile(r"not checked|not run|static|dependenc", re.I)
+P = r"[\w.\-\[\]()@+]+"  # path segment: word chars . - [ ] ( ) @ +
+CITE = re.compile(r"(?<![\w/.:\-])((?:%s/)*%s\.[A-Za-z0-9]{1,8})(?::|#L|\s+lines?\s+|\s+line\s+)(\d+)(?:-L?\d+)?(?![\w/])" % (P, P), re.I)
+BARE = re.compile(r"(?<![\w/.:\-])((?:%s/)+%s\.[A-Za-z0-9]{1,8})(?![\w/:])" % (P, P))
+ROUTE_H = re.compile(r"^(route inventory|routes|endpoints|entry points)|inventory", re.I)
+NOT_ROUTE_H = re.compile(r"finding|auth|issue|vuln|risk", re.I)
+SKIP_H = re.compile(r"^(not checked|not run|static|dependenc)", re.I)
+INIT_BAD = "isolation: init skills lack a plugin deep-code-review skill or hold a user-level skill"
 
 
 class Stop(Exception):
     pass
 
 
-def cites(s):
+def cites(s, prefix=""):
+    """Text -> ([(file, line)] with line>0, bare_path_seen). Backticks and the fixture abs-path prefix are stripped."""
     s = s.replace("`", "")
-    return [(m[1], int(m[2])) for m in CITE.finditer(s)] or [(m[1], 0) for m in BARE.finditer(s)]
+    if prefix:
+        s = s.replace(prefix.rstrip("/") + "/", "")
+    return [(m[1], int(m[2])) for m in CITE.finditer(s)], bool(BARE.search(s))
 
 
 def classify(text):
     return R.classify("agent", "", text) or next((c for rx, c in AGENT_CLASS if re.search(rx, text.lower())), None)
 
 
-def parse_report(text, fixture):
-    """Report markdown -> (rows, unmapped). rows: [{fixture,file,line,class}], class 'route_inventory' for route-list lines."""
-    rows, unm, seen, head = [], [], set(), ""
+def _cols(cs):
+    return {c.lower(): i for i, c in enumerate(cs)}
+
+
+def parse_report(text, fixture, prefix=""):
+    """Report markdown -> (rows, unmapped). rows: [{fixture,file,line,class}]; 'route_inventory' for route-list lines.
+    A finding with no cite, or a path but no line, goes to unmapped (file/line 0 / '') with its text, never dropped."""
+    rows, unm, seen, head, col = [], [], set(), "", {}
     for ln in text.splitlines():
         if re.match(r"#+\s", ln):
-            head = re.sub(r"^#+\s*", "", ln).strip()
+            head, col = re.sub(r"^#+\s*", "", ln).strip(), {}
             continue
         cs = [c.strip() for c in ln.strip().strip("|").split("|")] if ln.strip().startswith("|") else None
-        if cs and (set("".join(cs)) <= set("-: ") or cs[0].lower() == "item"):
+        if cs and set("".join(cs)) <= set("-: "):
+            continue
+        if cs and cs[0].lower() == "item":
+            col = _cols(cs)
             continue
         if SKIP_H.search(head) or not (cs or re.match(r"\s*([-*]|\d+[.)])\s", ln)):
             continue
-        if ROUTE_H.search(head) and not re.search(r"per-standard", head, re.I):
-            kinds = [("route_inventory", ln)]
-        elif cs:
-            if not any(c.lower() == "fail" for c in cs):
-                continue
-            kinds = [(None, cs[3] if len(cs) > 3 else ln)]
+        flat = re.sub(r"\s+", " ", ln).strip()
+        if ROUTE_H.search(head) and not NOT_ROUTE_H.search(head):
+            cls, where = "route_inventory", ln
         else:
-            kinds = [(None, ln)]
-        for cls, where in kinds:
-            c = cls or classify(re.sub(r"\s+", " ", ln))
-            for f, n in cites(where):
-                if (f, n, c) in seen:
+            if cs:
+                st = cs[col["status"]] if "status" in col and col["status"] < len(cs) else (cs[1] if len(cs) > 1 else "")
+                if not re.search(r"\bfail", st, re.I):
                     continue
-                seen.add((f, n, c))
-                row = {"fixture": fixture, "file": f, "line": n, "class": c or "unmapped"}
-                (unm if c is None else rows).append(row if c else dict(row, text=ln.strip()[:300]))
+                where = cs[col["files"]] if "files" in col and col["files"] < len(cs) else ln
+            else:
+                where = ln
+            cls = classify(flat)
+        found, bare = cites(where, prefix)
+        if not found and not bare and cs:
+            found, bare = cites(ln, prefix)
+        if cls == "route_inventory":
+            if not found:
+                continue
+        elif not found:  # no usable file:line -> adjudicator, never a file-level row or a drop
+            unm.append(dict(fixture=fixture, file="", line=0, **{"class": "unmapped"}, text=flat[:300]))
+            continue
+        for f, n in found:
+            if (f, n, cls) in seen:
+                continue
+            seen.add((f, n, cls))
+            row = {"fixture": fixture, "file": f, "line": n, "class": cls or "unmapped"}
+            if cls:
+                rows.append(row)
+            else:
+                unm.append(dict(row, text=flat[:300]))
     return rows, unm
 
 
-def sh_claude(prompt, cwd, detector, cap):
-    """One `claude -p` call -> (report text, cost, util|None, error)."""
+def init_ok(skills):
+    """system/init skills list -> True only if a plugin-namespaced deep-code-review skill exists and no user-level skill does.
+    Entries are names or dicts {name, path/source}. Shape unverified against a real capture: unknown/empty list fails closed."""
+    home = os.path.expanduser("~/.claude")
+    names = [(k if isinstance(k, str) else str(k.get("name", ""))) for k in skills or []]
+    user = any(isinstance(k, dict) and home in str(k.get("path", "") or k.get("source", "")) for k in skills or []) or "deep-code-review" in names
+    return any(n.endswith(":deep-code-review") for n in names) and not user
+
+
+def sh_claude(prompt, cwd, detector, cap, timeout=1500):
+    """One `claude -p` call -> dict(text, cost, util, err, subtype, returncode, stderr, denials, init_skills).
+    Streams stdout to a file, kills the process group on timeout, and keeps partial output."""
     cmd = ["claude", "--model", MODEL, "-p", "--plugin-dir", str(detector), "--setting-sources", "project,local",
            "--strict-mcp-config", "--no-session-persistence", "--output-format", "stream-json", "--verbose",
-           "--tools", "Read,Grep,Glob,Bash", "--allowedTools", *TOOLS, "--max-budget-usd", "%.2f" % cap]
-    txt, cost, util, err = "", 0.0, None, ""
-    try:
-        p = subprocess.run(cmd, input=prompt, capture_output=True, text=True, cwd=cwd, timeout=1500)
-    except subprocess.TimeoutExpired:
-        return "", cap, None, "timeout (charged the whole call cap)"
-    for line in p.stdout.splitlines():
+           "--allowedTools", *ALLOWED, "--disallowedTools", *DENIED, "--max-budget-usd", "%.2f" % cap]
+    r = dict(text="", cost=0.0, util=None, err="", subtype="", returncode=None, stderr="", denials=[], init_skills=None)
+    with tempfile.TemporaryFile("w+") as so, tempfile.TemporaryFile("w+") as se:
+        p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=so, stderr=se, text=True, cwd=cwd, start_new_session=True)
+        try:
+            p.communicate(prompt, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
+            r["err"], r["cost"] = "timeout (charged the whole call cap)", cap
+        r["returncode"] = p.returncode
+        so.seek(0); se.seek(0)
+        out, r["stderr"] = so.read(), se.read()[-2000:]
+    got = False
+    for line in out.splitlines():
         try:
             j = json.loads(line)
         except ValueError:
             continue
-        if j.get("type") == "rate_limit_event":
+        t = j.get("type")
+        if t == "system" and j.get("subtype") == "init":
+            r["init_skills"] = j.get("skills")
+        elif t == "assistant" and not got:  # partial text kept in case no result event arrives
+            r["text"] = "".join(c.get("text", "") for c in (j.get("message") or {}).get("content", []) if isinstance(c, dict))
+        elif t == "rate_limit_event":
             ws = (j.get("rate_limit_info") or {}).get("unifiedWindows") or {}
             if ws:
-                util = max([util or 0.0] + [float(v.get("utilization") or 0) for v in ws.values()])
-        elif j.get("type") == "result":
-            txt, cost = j.get("result") or "", float(j.get("total_cost_usd") or 0)
-            err = "claude error" if j.get("is_error") else "" if txt.strip() else "empty report"
-    return txt, cost, util, err or ("" if cost or txt else "exit %s, no result event" % p.returncode)
+                r["util"] = max([r["util"] or 0.0] + [float(v.get("utilization") or 0) for v in ws.values()])
+        elif t == "result":
+            got = True
+            r.update(text=j.get("result") or r["text"], subtype=j.get("subtype") or "", denials=j.get("permission_denials") or [])
+            if not r["err"]:
+                r["cost"] = float(j.get("total_cost_usd") or 0)
+            if j.get("is_error") or str(j.get("subtype", "")).startswith("error"):
+                r["err"] = "claude error: %s" % (j.get("subtype") or "is_error")
+    r["err"] = r["err"] or ("" if r["text"].strip() else "empty report" if got else "exit %s, no result event" % r["returncode"])
+    return r
 
 
-def run(detector, out, fixtures, cap=8.0, per_call=1.3):
+def run(detector, out, fixtures, cap=15.0, per_call=3.0):
     out = Path(out)
     out.mkdir(parents=True)
     (out / "reports").mkdir()
     ledger, rows, unm, errors, spent, util = out / "ledger.jsonl", [], [], [], 0.0, 0.0
-    json.dump(dict(model=MODEL, prompt=PROMPT, detector=str(detector), cap=cap, per_call=per_call, tools=TOOLS,
-                   quota_stop=QUOTA_STOP), open(out / "meta.json", "w"), indent=1)
+    json.dump(dict(model=MODEL, prompt=PROMPT, detector=str(detector), cap=cap, per_call=per_call, allowed=ALLOWED,
+                   disallowed=DENIED, quota_stop=QUOTA_STOP), open(out / "meta.json", "w"), indent=1)
     try:
         for fx in sorted(p.name for p in Path(fixtures).iterdir() if (p / ".git").exists()):
             left = cap - spent
@@ -124,19 +182,24 @@ def run(detector, out, fixtures, cap=8.0, per_call=1.3):
                 raise Stop("plan quota utilization %.2f >= %s" % (util, QUOTA_STOP))
             if left < 0.05:
                 raise Stop("cap $%s: spent %.3f, %.3f left" % (cap, spent, left))
-            txt, cost, u, err = sh_claude(PROMPT, str(Path(fixtures) / fx), Path(detector).resolve(), min(per_call, left))
-            spent += cost
-            util = max(util, u or 0.0)
-            open(ledger, "a").write(json.dumps(dict(ts=int(time.time()), fixture=fx, model=MODEL, cost=cost, util=u, err=err)) + "\n")
-            (out / "reports" / (fx + ".md")).write_text(txt)
-            if err:
-                errors.append(dict(fixture=fx, error=err))
-            else:
-                r, x = parse_report(txt, fx)
-                rows += r
+            fdir = Path(fixtures).resolve() / fx
+            r = sh_claude(PROMPT, str(fdir), Path(detector).resolve(), min(per_call, left))
+            spent += r["cost"]
+            if r["util"] is None:
+                print("util unknown (no rate_limit_event) after %s" % fx, file=sys.stderr)
+            util = max(util, r["util"] or 0.0)
+            open(ledger, "a").write(json.dumps({k: v for k, v in r.items() if k != "text"} | dict(
+                ts=int(time.time()), fixture=fx, model=MODEL, util_known=r["util"] is not None)) + "\n")
+            (out / "reports" / (fx + ".md")).write_text(r["text"])
+            bad_init = not init_ok(r["init_skills"])
+            if r["err"]:
+                errors.append(dict(fixture=fx, error=r["err"], subtype=r["subtype"], returncode=r["returncode"], stderr=r["stderr"][-500:]))
+            if bad_init:
+                raise Stop("%s (fixture %s)" % (INIT_BAD, fx))
+            if not r["err"]:
+                a, x = parse_report(r["text"], fx, str(fdir))
+                rows += a
                 unm += x
-            if u is None:
-                raise Stop("no plan-quota utilization reading (fail closed)")
     except Stop as e:
         errors.append(dict(stop=str(e)))
     except Exception as e:  # crash: record, never silent
@@ -153,14 +216,14 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     ap.add_argument("--fixtures")
     ap.add_argument("--set", default="set1")
-    ap.add_argument("--cap", type=float, default=8.0)
-    ap.add_argument("--per-call", type=float, default=1.3)
+    ap.add_argument("--cap", type=float, default=15.0)
+    ap.add_argument("--per-call", type=float, default=3.0)
     a = ap.parse_args(argv)
     if a.fixtures:
         return 1 if run(a.detector, a.out, a.fixtures, a.cap, a.per_call)[2] else 0
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as meta:  # truth/routes live outside the fixture tree
         t = os.path.join(tmp, a.set)
-        subprocess.run([sys.executable, str(HERE / a.set / "build.py"), t, "--truth", os.path.join(tmp, "truth.json")], check=True)
+        subprocess.run([sys.executable, str(HERE / a.set / "build.py"), t, "--truth", os.path.join(meta, "truth.json")], check=True)
         return 1 if run(a.detector, a.out, t, a.cap, a.per_call)[2] else 0
 
 
