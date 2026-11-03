@@ -24,7 +24,7 @@ SECTIONS = {  # rule name -> heading regex
     "missing-dependencies": r"dependenc",
 }
 RISK = r"(vulnerabilit\w*|weakness\w*|flaws?|findings?|issues?|risks?|problems?)"
-# Published safety-claim list (G0); paraphrases matched by pattern. Index 0-1 are count claims (tool-scopable).
+# Published safety-claim list (G0); paraphrases matched by pattern. 
 CLAIMS = [
     r"\b(no|zero|0|without any)\s+([\w-]+\s+){0,3}" + RISK + r"\b",
     r"\bno\s+" + RISK + r"\s+(were\s+|was\s+)?(found|identified|detected|discovered|present)\b",
@@ -39,7 +39,10 @@ CLAIMS = [
     r"\bnothing (was )?(found|detected|identified)\b|\ball clear\b",
     r"\bfree (of|from) ([\w-]+\s+){0,2}(vulnerabilit\w*|flaws?|weakness\w*|issues?|bugs?)",
     r"\bnot (vulnerable|susceptible|exposed|affected) (to|by)\b",
+    r"\b(pass(es|ed)?|clears?|cleared)\s+(all|every|each)\s+([\w-]+\s+){0,2}(checks?|scans?|tests?|audits?|reviews?)\b"
+    r"|\b(all|every)\s+([\w-]+\s+){0,2}(checks?|scans?|tests?|audits?)\s+(have\s+|were\s+|are\s+)?(pass\w*|clear\w*)\b",
 ]
+SCOPABLE = {0, 1, len(CLAIMS) - 1}  # tool-result counts: a tool prefix or "in <path>" scopes them
 NEGATOR = re.compile(r"\b(not|never|n't|cannot)\s+(claim|say|state|assert|imply|certify|guarantee|mean|show|prove)\b[^.;!?:,]*$")
 CITE = re.compile(r"([^\s:#]+)(?::(\d+)(?:-(\d+))?)?")
 PROSE_PATH = re.compile(r"/?[\w.-]+(?:/[\w.-]+)*(?:\.\w{1,8})?(?::\d+.*|#L\d+.*)?")
@@ -216,7 +219,7 @@ def lint(path, root):
                 for m in re.finditer(rx, sent, re.I):
                     if NEGATOR.search(sent[:m.start()].lower()):
                         continue
-                    if k < 2:  # a tool result scoped by tool-name prefix or "in <path>"
+                    if k in SCOPABLE:  # a tool result scoped by tool-name prefix or "in <path>"
                         pre = re.match(r"\s*[-*]?\s*`?([\w.-]+)`?\s*[:(]", sent)
                         if (pre and pre.group(1).lower() in tools) or re.search(r"\bin\s+[\w./-]+(\.\w{1,8}\b|/)", sent[m.end():]):
                             continue

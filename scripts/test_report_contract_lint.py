@@ -181,6 +181,13 @@ class Contract(unittest.TestCase):
         self.bad(report(rows="| A1 | pass | tool:semgrep | src/app.py:99 | |\n" + ROWS["guided"] + ROWS["nc"]), "bad-citation")
         self.bad(report(tail=TAIL.replace("## NOT CHECKED\n- A3: needs runtime\n", "")), "missing-not-checked")
 
+    # round 4
+    def test_passes_all_checks_claim(self):
+        for s in ["The codebase passes all security checks.", "Every security scan passed.", "The app cleared all tests."]:
+            with self.subTest(s=s):
+                self.bad(report(extra=s + "\n"), "safety-claim")
+        self.assertEqual(lint(report(extra="semgrep: 12 checks passed in src/.\n"))[0], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
