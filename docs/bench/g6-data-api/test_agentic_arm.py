@@ -171,7 +171,7 @@ def test_calibration_report():
     rows, unm = A.parse_report((HERE / "calib_notes_app_report.md").read_text(), "notes-app")
     k = key(rows)
     assert {("server.js", 21, "missing_authn"), ("server.js", 27, "ssrf"), ("server.js", 28, "tls_off"), ("server.js", 22, "missing_object_check"),
-            ("server.js", 15, "pii_log"), ("server.js", 19, "cookie_flags"), ("server.js", 13, "rate_limit"), ("server.js", 21, "route_inventory")} <= k
+            ("server.js", 15, "secret_in_log"), ("server.js", 19, "cookie_flags"), ("server.js", 13, "rate_limit"), ("server.js", 21, "route_inventory")} <= k
     assert ("server.js", 99, "ssrf") not in k and not any(r["class"] == "route_inventory" and r["line"] in (99,) for r in rows)
 
 
@@ -180,6 +180,29 @@ def test_init_check_aborts_before_next_call():
         tmp, rows, unm, errs = go([{**INIT, "skills": skills}, USE, RL, result(REPORT)])
         assert calls(tmp) == 1 and rows == [] and any("isolation" in e.get("stop", "") for e in errs), skills
     assert A.init_ok(["perun:deep-code-review", "update-config"]) and not A.init_ok(None)
+
+
+def test_leading_paren_stripped_but_group_kept():
+    assert A.cites("(`server.js:21`)")[0] == [("server.js", 21)] and A.cites("see app/(auth)/x.ts:3")[0] == [("app/(auth)/x.ts", 3)]
+
+
+def test_log_in_is_not_logging():
+    assert A.classify("Set the cookie, or log in with the leaked password, to act as admin") is None
+    assert A.classify("anyone logged in can read it") is None and A.classify("password is logged") == "secret_in_log"
+
+
+def test_credentials_logged_fallback():
+    assert A.classify("Medium: plaintext credentials are logged") == "secret_in_log"
+
+
+def test_subbullet_inherits_parent_cites():
+    t = "## Findings\n1. **High: stuff** (`a.js:5`).\n   - Any anonymous request, no authentication, leaks data.\n   - Nothing classifiable here.\n"
+    rows, unm = A.parse_report(t, "fx")
+    assert key(rows) == {("a.js", 5, "missing_authn")} and [u["file"] for u in unm] == ["a.js", ""]
+
+
+def test_attack_chain_heading_skipped():
+    assert A.parse_report("## Attack chains\n- ssrf at `a.js:9`\n", "fx") == ([], [])
 
 
 if __name__ == "__main__":

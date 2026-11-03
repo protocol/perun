@@ -36,13 +36,14 @@ AGENT_CLASS = [
     (r"idor|object.level|ownership|other users?'? (data|records?)|tenant.scope|cross.tenant", "missing_object_check"),
     (r"unauthenticated|(no|missing|without) auth(entication)?\b|authn", "missing_authn"),
     (r"(?<!un)authoriz|privilege|admin.only|role check|authz", "missing_authz"),
+    (r"credentials?\b.*\blog(s|ged|ging)?\b|\blog(s|ged|ging)?\b.*\bcredentials?\b", "secret_in_log"),
 ]
 P = r"[\w.\-\[\]()@+]+"  # path segment: word chars . - [ ] ( ) @ +
 CITE = re.compile(r"(?<![\w/.:\-])((?:%s/)*%s\.[A-Za-z0-9]{1,8})(?::|#L|\s+lines?\s+|\s+line\s+)(\d+)(?:-L?\d+)?(?![\w/])" % (P, P), re.I)
 BARE = re.compile(r"(?<![\w/.:\-])((?:%s/)+%s\.[A-Za-z0-9]{1,8})(?![\w/:])" % (P, P))
 ROUTE_H = re.compile(r"^(route inventory|routes|endpoints|entry points)|inventory", re.I)
 NOT_ROUTE_H = re.compile(r"finding|auth|issue|vuln|risk", re.I)
-SKIP_H = re.compile(r"^(not checked|not run|static|dependenc|fix|remediation|recommend)", re.I)
+SKIP_H = re.compile(r"^(not checked|not run|static|dependenc|fix|remediation|recommend|attack chain)", re.I)
 INIT_BAD = "isolation: init skills lack a plugin deep-code-review skill or hold a user-level skill"
 
 
@@ -55,10 +56,17 @@ def cites(s, prefix=""):
     s = s.replace("`", "")
     if prefix:
         s = s.replace(prefix.rstrip("/") + "/", "")
-    return [(m[1], int(m[2])) for m in CITE.finditer(s)], bool(BARE.search(s))
+    out = []
+    for m in CITE.finditer(s):
+        f = m[1]
+        if f.count("(") > f.count(")"):  # prose paren glued to the path: "(server.js:21)"; keeps app/(auth)/x.ts
+            f = f.lstrip("(")
+        out.append((f, int(m[2])))
+    return out, bool(BARE.search(s))
 
 
 def classify(text):
+    text = re.sub(r"\blog(ged)?[\s-]+(in|on|out)\b", " ", text, flags=re.I)  # "log in" is authentication, not logging
     return R.classify("agent", "", text) or next((c for rx, c in AGENT_CLASS if re.search(rx, text.lower())), None)
 
 
@@ -76,10 +84,10 @@ def parse_report(text, fixture, prefix=""):
     Table with a Status column: `fail` rows only; table without one: every row with a cite is a finding. A finding with no
     cite, or a path but no line, goes to unmapped (line 0) with its text, never dropped. Class: title sentence first, then the row."""
     L = text.splitlines()
-    rows, unm, seen, head, col = [], [], set(), "", None
+    rows, unm, seen, head, col, parent = [], [], set(), "", None, []
     for i, ln in enumerate(L):
         if re.match(r"#+\s", ln):
-            head, col = re.sub(r"^#+\s*", "", ln).strip(), None
+            head, col, parent = re.sub(r"^#+\s*", "", ln).strip(), None, []
             continue
         cs = [c.strip() for c in ln.strip().strip("|").split("|")] if ln.strip().startswith("|") else None
         if cs and set("".join(cs)) <= set("-: "):
@@ -107,6 +115,12 @@ def parse_report(text, fixture, prefix=""):
         found, bare = cites(where, prefix)
         if not found and not bare and cs:
             found, bare = cites(ln, prefix)
+        if not cs:
+            if ln[:1].isspace():  # sub-bullet with no cite of its own inherits its top-level item's; class stays its own text
+                if cls and cls != "route_inventory" and not found and not bare:
+                    found = parent
+            else:
+                parent = found
         if cls == "route_inventory":
             if not found:
                 continue
