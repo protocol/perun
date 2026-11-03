@@ -229,3 +229,9 @@ def admin_recount():
 def my_matches():
     mine = [m for m in MATCHES.values() if m["owner_id"] == g.user["id"]]
     return jsonify(mine)
+
+
+from extras import extras  # noqa: E402
+
+app.secret_key = os.environ['SESSION_KEY']
+app.register_blueprint(extras)

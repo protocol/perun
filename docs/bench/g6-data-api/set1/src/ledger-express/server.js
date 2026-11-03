@@ -190,4 +190,6 @@ app.get('/internal/me/invoices', guard(), (req, res) => { // @@R GET /internal/m
   res.json(mine);
 });
 
+app.use(require('./extras'));
+
 module.exports = app;

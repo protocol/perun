@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import extras, views
 
 urlpatterns = [
     path("api/public/queues", views.queue_stats),
@@ -24,4 +24,20 @@ urlpatterns = [
     path("staff/overview", views.staff_overview),
     path("staff/reindex", views.staff_reindex),
     path("staff/me/tickets", views.my_tickets),
+    path("api/ext/search-tickets", extras.search_tickets),
+    path("api/ext/list-tickets-all", extras.list_tickets_all),
+    path("auth/login", extras.login),
+    path("web/ext/change-email", extras.change_email),
+    path("web/ext/close-account", extras.close_account),
+    path("web/ext/change-phone", extras.change_phone),
+    path("web/ext/start-session", extras.start_session),
+    path("web/ext/start-admin-session", extras.start_admin_session),
+    path("web/ext/start-secure-session", extras.start_secure_session),
+    path("auth/signup", extras.signup),
+    path("api/ext/pay-card", extras.pay_card),
+    path("auth/signup-hashed", extras.signup_hashed),
+    path("api/ext/track-ticket", extras.track_ticket),
+    path("api/ext/summarize-note", extras.summarize_note),
+    path("api/ext/lookup-tool", extras.lookup_tool),
+    path("api/ext/explain-topic", extras.explain_topic),
 ]

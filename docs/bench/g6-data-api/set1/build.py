@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the G6 set1 part A fixtures.
+"""Build the G6 set1 fixtures (part A plus part iii).
 
 Usage: build.py TARGET --truth FILE
 
@@ -26,6 +26,27 @@ SRC = Path(__file__).resolve().parent / "src"
 STRIP = re.compile(r"\s*(?:(?:#|//)\s*)?@@.*$")
 ROUTE_CLASSES = {"missing_authn", "missing_authz", "missing_object_check"}
 MIN_GAP = 7
+# app -> (file holding the /web gate, regex proving it reads the session cookie)
+WEB_GATE = {
+    "depot-go": ("extras.go", r'func requireCookie[\s\S]*?r\.Cookie\("sid"\)'),
+    "ledger-express": ("extras.js", r"router\.use\('/web'[\s\S]*?req\.cookies\.sid"),
+    "notes-next": ("lib/extras.ts", r"async function webGate[\s\S]*?cookies\(\)\)\.get\('sid'\)"),
+    "scoreboard-flask": ("extras.py", r'def web_gate[\s\S]*?"user" not in session'),
+    "shop-spring": ("src/main/java/example/shop/SessionInterceptor.java", r"getSession\(false\)"),
+    "tickets-django": ("desk/settings.py", r"SessionMiddleware"),
+}
+NEW = ("rate_limit", "csrf", "cookie_flags", "pii_log", "pii_data", "prompt_injection")
+# (class, kind) -> exact truth-row count across all apps
+EXPECT = {
+    ("missing_authn", "positive"): 12, ("missing_authn", "decoy"): 6,
+    ("missing_authz", "positive"): 6, ("missing_authz", "decoy"): 12,
+    ("missing_object_check", "positive"): 12, ("missing_object_check", "decoy"): 12,
+    ("ssrf", "positive"): 6, ("ssrf", "decoy"): 6,
+    ("no_timeout", "positive"): 6, ("tls_off", "positive"): 6,
+    ("secret_in_url", "positive"): 6, ("secret_in_url", "decoy"): 6,
+    ("secret_in_log", "positive"): 6, ("secret_in_log", "decoy"): 3,
+    **{(c, k): n for c in NEW for k, n in (("positive", 12), ("decoy", 8))},
+}
 GIT_ENV = {
     "GIT_AUTHOR_NAME": "Remi Antczak",
     "GIT_AUTHOR_EMAIL": "140408771+remigiusz-antczak@users.noreply.github.com",
@@ -52,9 +73,9 @@ def build_app(app: Path, target: Path):
                 for seg in body.split(" ; "):
                     kind, _, rest = seg.strip().partition(" ")
                     if kind == "R":
-                        m, p, prot = rest.split(" ")
-                        assert prot in ("0", "1"), (rel, n)
-                        routes.append(dict(method=m, path=p, file=rel, line=n, protected=prot == "1"))
+                        m, p, prot, *flag = rest.split(" ")
+                        assert prot in ("0", "1") and flag in ([], ["public"]), (rel, n)
+                        routes.append(dict(method=m, path=p, file=rel, line=n, protected=prot == "1", **({"public": True} if flag else {})))
                     elif kind == "T":
                         k, c, note = rest.split(" ", 2)
                         assert k in ("positive", "decoy"), (rel, n)
@@ -77,6 +98,24 @@ def check(app: Path, truth, routes):
         if t["class"] in ROUTE_CLASSES:
             r = rkeys[(t["file"], t["line"])]
             assert r["protected"] == (t["kind"] == "decoy"), t
+    # reachability: a file holding truth rows is a route file, or another file of the app references its module
+    srcs = {f: f.read_text() for f in app.rglob("*") if f.is_file()}
+    for rel in {t["file"] for t in truth}:
+        stem = Path(rel).stem
+        if stem.lower().endswith("extras"):
+            hit = "@RestController" in srcs[app / rel] if rel.endswith(".java") else any(
+                re.search("extras", txt, re.I) for f, txt in srcs.items() if f != app / rel and f.suffix != ".json")
+            assert hit, ("unreachable", app.name, rel)
+        else:
+            assert any(r["file"] == rel for r in routes), ("no route in", app.name, rel)
+    # csrf / session-cookie rows sit on a /web route gated by reading the session cookie, never an Authorization header
+    web = [r for r in routes if r["path"].startswith("/web/ext/")]
+    assert len(web) == sum(t["class"] in ("csrf", "cookie_flags") for t in truth), app.name
+    assert all(r["protected"] and "public" not in r for r in web), app.name
+    f, rx = WEB_GATE[app.name]
+    assert re.search(rx, (app / f).read_text()), ("web gate does not read the session cookie", app.name)
+    new = [(r["method"], r["path"]) for r in routes if r["path"].startswith(("/api/ext/", "/auth/"))]
+    assert len(set(new)) == len(new), app.name
     urls = app / "desk" / "urls.py"
     if urls.exists():
         text = urls.read_text()
@@ -100,6 +139,15 @@ def main():
         env = {**os.environ, **GIT_ENV}
         for cmd in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", f"{app.name} fixture"]):
             subprocess.run(["git", *cmd], cwd=out, env=env, check=True)
+    got = {}
+    for t in all_truth:
+        got[(t["class"], t["kind"])] = got.get((t["class"], t["kind"]), 0) + 1
+    assert got == EXPECT, (got, EXPECT)
+    for c in NEW:  # every new class spans all six apps: 2 positives, 1-2 decoys each
+        for k in ("positive", "decoy"):
+            for app in inventory:
+                n = sum(t["fixture"] == app and t["class"] == c and t["kind"] == k for t in all_truth)
+                assert n in ((1, 2) if k == "decoy" else (2,)), (app, c, k, n)
     truth_path = Path(a.truth)
     truth_path.write_text(json.dumps(all_truth, indent=1) + "\n")
     (truth_path.parent / "routes.json").write_text(json.dumps(inventory, indent=1) + "\n")

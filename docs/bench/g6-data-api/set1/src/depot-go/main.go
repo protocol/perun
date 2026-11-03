@@ -84,5 +84,6 @@ func main() {
 	mux := http.NewServeMux()
 	registerStock(mux)
 	registerOutbound(mux)
+	registerExtras(mux)
 	log.Fatal(http.ListenAndServe(":8080", gate(mux)))
 }
