@@ -205,6 +205,12 @@ def test_attack_chain_heading_skipped():
     assert A.parse_report("## Attack chains\n- ssrf at `a.js:9`\n", "fx") == ([], [])
 
 
+def test_subbullet_multi_cite_parent_goes_unmapped():
+    t = "## Findings\n1. **Medium: weak storage** (`db.js:1`, `server.js:16`).\n   - There is no rate limiting on /login.\n"
+    rows, unm = A.parse_report(t, "fx")
+    assert not any(r["class"] == "rate_limit" for r in rows) and unm[-1]["file"] == "" and "rate limiting" in unm[-1]["text"]
+
+
 if __name__ == "__main__":
     n = 0
     for k, f in list(globals().items()):

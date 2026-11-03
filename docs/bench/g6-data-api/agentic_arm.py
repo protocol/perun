@@ -117,7 +117,7 @@ def parse_report(text, fixture, prefix=""):
             found, bare = cites(ln, prefix)
         if not cs:
             if ln[:1].isspace():  # sub-bullet with no cite of its own inherits its top-level item's; class stays its own text
-                if cls and cls != "route_inventory" and not found and not bare:
+                if cls and cls != "route_inventory" and not found and not bare and len(parent) == 1:  # multi-cite parent is ambiguous -> unmapped
                     found = parent
             else:
                 parent = found
