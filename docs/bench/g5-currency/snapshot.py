@@ -63,6 +63,13 @@ def versions(eco, name):
         return stable((v["version"] for v in d if not v.get("abandoned") and "dev" not in v["version"]), eco)
     raise ValueError(eco)
 
+KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+
+def kev():
+    """CISA KEV catalog as {"catalogVersion", "ids"}; saved in the snapshot so scoring never fetches it (get() retries 3x)."""
+    d = gj(KEV_URL)
+    return {"catalogVersion": d["catalogVersion"], "ids": sorted(v["cveID"] for v in d["vulnerabilities"])}
+
 def eol_cycles(product):
     return gj("https://endoflife.date/api/%s.json" % product)
 
@@ -109,7 +116,7 @@ def behind(cur, lat):
 
 def main():
     now = datetime.datetime.now(datetime.timezone.utc)
-    out = {"fetched_utc": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "fixtures": {}, "changed_vs_truth": []}
+    out = {"fetched_utc": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "kev": kev(), "fixtures": {}, "changed_vs_truth": []}
     for f in sorted(glob.glob(os.path.join(SET, "truth", "*.json"))):
         fx = os.path.basename(f)[:-5]
         rows = json.load(open(f))

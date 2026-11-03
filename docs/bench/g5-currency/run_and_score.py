@@ -16,11 +16,10 @@ Rules (default surface):
   * a decoy with an outdated|drift|eol row is a false flag; not-checked / NOT RUN / no row is a miss.
   * eol true needs an eol row; vendored needs a vendored row; expected drift rows are DRIFT below (build.py "# drift").
   * every hit's upgrade target must resolve (registry: in snapshot.versions; runtime/action: matches snapshot latest).
-  * KEV-first: OSV + CISA KEV queried independently; "not exercised" when no truth row is KEV-listed or lookup fails.
+  * KEV-first: OSV x the KEV ids saved in the snapshot (snapshot.py kev(); no live KEV fetch at score time); "not exercised" when no truth row is KEV-listed, the snapshot has no KEV, or lookup fails.
 Ceilings: name-only matching (names are unique per fixture, checked); go/maven OSV queries use the same name forms as truth.
 """
 import ast, datetime, importlib.util, json, os, re, shutil, subprocess, sys, tempfile, urllib.request
-from http.client import IncompleteRead
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SET = HERE  # --set DIR swaps this; scripts and default results dir stay under HERE
@@ -34,7 +33,6 @@ RUNTIME_LABELS = {".nvmrc": "nodejs", ".node-version": "nodejs", ".python-versio
                   "go directive": "go"}  # asserted present in detector source by aliases()
 KIND = {"docker": "runtime", "eol": "runtime", "actions": "action"}
 OSV_ECO = {"npm": "npm", "pip": "PyPI", "go": "Go", "maven": "Maven", "gradle": "Maven", "cargo": "crates.io", "composer": "Packagist"}
-KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 HIT_RULES = {"kev", "vulnerable", "eol", "outdated"}
 
 
@@ -144,20 +142,13 @@ def http(url, data=None):
         return json.loads(r.read())
 
 
-def kev_ids():
-    """CISA KEV cveID set; retries 3x on a truncated body (IncompleteRead) or network error (OSError), then re-raises."""
-    for i in range(3):
-        try:
-            return {v["cveID"] for v in http(KEV_URL)["vulnerabilities"]}
-        except (IncompleteRead, OSError):
-            if i == 2:
-                raise
-
-
-def kev_expected(truths):
-    """Independent OSV + CISA KEV: set of (fixture, name) whose truth current version has a KEV-listed CVE. None on lookup failure."""
+def kev_expected(truths, kev):
+    """OSV x snapshot KEV ids (no live KEV fetch): set of (fixture, name) whose truth current version has a KEV-listed CVE. None when the snapshot has no KEV or the OSV lookup fails."""
+    if not kev:
+        print("snapshot has no KEV ids", file=sys.stderr)
+        return None
+    kev = set(kev)
     try:
-        kev = kev_ids()
         exp = set()
         for fx, rows in truths.items():
             reg = [t for t in rows if t["ecosystem"] in OSV_ECO and not t.get("vendored")]
@@ -206,7 +197,7 @@ def run(snapfile, detector, out):
     age = (datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.strptime(snap["fetched_utc"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)).total_seconds() / 3600
     crit = {"snapshot_fresh_24h": [] if age <= 24 else ["snapshot is %.1fh old" % age]}
     drift_map = json.load(open(os.path.join(SET, "drift.json"))) if SET != HERE else DRIFT
-    exp = kev_expected(truths)
+    exp = kev_expected(truths, snap.get("kev", {}).get("ids"))
     res = {"default": {}, "script-only": {}}
     env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
     kevfail = []

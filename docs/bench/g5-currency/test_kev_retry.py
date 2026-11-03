@@ -1,30 +1,28 @@
 #!/usr/bin/env python3
-"""Self-test: the CISA KEV fetch retries 3x on IncompleteRead/OSError, then gives up (kev_expected -> None)."""
-import http.client, run_and_score as R
+"""Self-test: snapshot.kev() retries the CISA KEV fetch 3x on IncompleteRead/OSError, then raises."""
+import http.client, io, json, urllib.request, snapshot as S
 
 def flaky(errs):
     calls = []
-    def fake(url, data=None):
-        calls.append(url)
+    def fake(req, timeout=None):
+        calls.append(req.full_url)
         if len(calls) <= errs:
             raise http.client.IncompleteRead(b"x") if len(calls) % 2 else OSError("reset")
-        return {"vulnerabilities": [{"cveID": "CVE-1"}]}
+        return io.BytesIO(json.dumps({"catalogVersion": "v1", "vulnerabilities": [{"cveID": "CVE-1"}]}).encode())
     return fake, calls
 
 def test():
-    real = R.http
+    real = urllib.request.urlopen
     try:
-        R.http, calls = flaky(2)
-        assert R.kev_ids() == {"CVE-1"} and len(calls) == 3
-        R.http, calls = flaky(3)
+        urllib.request.urlopen, calls = flaky(2)
+        assert S.kev() == {"catalogVersion": "v1", "ids": ["CVE-1"]} and len(calls) == 3
+        urllib.request.urlopen, calls = flaky(3)
         try:
-            R.kev_ids(); assert False, "should raise"
+            S.kev(); assert False, "should raise"
         except (http.client.IncompleteRead, OSError):
             assert len(calls) == 3
-        R.http, calls = flaky(9)
-        assert R.kev_expected({}) is None and len(calls) == 3
     finally:
-        R.http = real
+        urllib.request.urlopen = real
 
 if __name__ == "__main__":
     test(); print("ok")
