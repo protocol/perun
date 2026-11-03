@@ -20,6 +20,7 @@ Rules (default surface):
 Ceilings: name-only matching (names are unique per fixture, checked); go/maven OSV queries use the same name forms as truth.
 """
 import ast, datetime, importlib.util, json, os, re, shutil, subprocess, sys, tempfile, urllib.request
+from http.client import IncompleteRead
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SET = HERE  # --set DIR swaps this; scripts and default results dir stay under HERE
@@ -143,10 +144,20 @@ def http(url, data=None):
         return json.loads(r.read())
 
 
+def kev_ids():
+    """CISA KEV cveID set; retries 3x on a truncated body (IncompleteRead) or network error (OSError), then re-raises."""
+    for i in range(3):
+        try:
+            return {v["cveID"] for v in http(KEV_URL)["vulnerabilities"]}
+        except (IncompleteRead, OSError):
+            if i == 2:
+                raise
+
+
 def kev_expected(truths):
     """Independent OSV + CISA KEV: set of (fixture, name) whose truth current version has a KEV-listed CVE. None on lookup failure."""
     try:
-        kev = {v["cveID"] for v in http(KEV_URL)["vulnerabilities"]}
+        kev = kev_ids()
         exp = set()
         for fx, rows in truths.items():
             reg = [t for t in rows if t["ecosystem"] in OSV_ECO and not t.get("vendored")]
