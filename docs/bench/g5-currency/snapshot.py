@@ -12,7 +12,7 @@ Pre-release: npm/cargo/composer treat any "-" suffix as pre-release (numeric "5.
 Ceiling: version ordering is numeric-tuple only (no semver prerelease tie-breaks); retracted Go
 versions are not filtered.
 """
-import datetime, glob, json, os, re, sys, urllib.parse, urllib.request
+import datetime, glob, json, os, re, subprocess, sys, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -40,6 +40,13 @@ def stable(vs, eco=None):
     dash = eco in ("npm", "cargo", "composer")
     return sorted((v for v in vs if not PRE.search(v) and not (dash and "-" in v)), key=key)
 
+def ls_tags(repo):
+    """All tag names of github.com/repo via `git ls-remote --tags` (no 100-tag API page cap); ^{} peels dropped."""
+    out = subprocess.run(["git", "-c", "credential.helper=", "ls-remote", "--tags", "https://github.com/" + repo], capture_output=True, text=True, check=True, timeout=60,
+                         env=dict(os.environ, GIT_TERMINAL_PROMPT="0")).stdout
+    return [t for ln in out.splitlines() if (t := ln.partition("refs/tags/")[2]) and not t.endswith("^{}")]
+
+
 def versions(eco, name):
     """All stable, non-yanked, non-deprecated versions, ascending."""
     if eco == "npm":
@@ -50,7 +57,7 @@ def versions(eco, name):
         return stable(v for v, fs in d["releases"].items() if fs and not all(f.get("yanked") for f in fs))
     if eco == "go":
         esc = re.sub(r"[A-Z]", lambda m: "!" + m.group().lower(), name)
-        return stable(v for v in get("https://proxy.golang.org/%s/@v/list" % esc).split() if "+incompatible" not in v)  # @latest semantics: +incompatible never wins once the module has a go.mod (set-7 truth error)
+        return stable(get("https://proxy.golang.org/%s/@v/list" % esc).split())  # the full list, +incompatible included; latest() uses the proxy's @latest instead
     if eco in ("maven", "gradle"):
         g, a = name.split(":")
         x = ET.fromstring(get("https://repo1.maven.org/maven2/%s/%s/maven-metadata.xml" % (g.replace(".", "/"), a)))
@@ -103,8 +110,8 @@ def latest(row):
         return v
     if eco == "actions":
         tag = gj("https://api.github.com/repos/%s/releases/latest" % name)["tag_name"].lstrip("v")
-        if re.fullmatch(r"\d+", tag):  # floating bare-major release (set-7 truth error): the highest point tag is latest; ponytail: first 100 tags only
-            tag = stable(t["name"].lstrip("v") for t in gj("https://api.github.com/repos/%s/tags?per_page=100" % name))[-1]
+        if re.fullmatch(r"\d+", tag):  # floating bare-major release (set-7 truth error): the highest point tag is latest, from the full tag list
+            tag = stable(ls_tags(name))[-1].lstrip("v")
         return tag
     if eco == "go":  # the proxy's own answer is authoritative
         esc = re.sub(r"[A-Z]", lambda m: "!" + m.group().lower(), name)
