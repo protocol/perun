@@ -152,14 +152,15 @@ def parse_report_v2(text, fixture, prefix=""):
     A label outside LABEL_CLASS goes to out_of_vocab (not scored); a vocab item with no label or no path:line goes to unmapped
     (line 0). Sub-bullets and other sections are ignored. Route-inventory rows come from parse_report unchanged."""
     rows = [r for r in parse_report(text, fixture, prefix)[0] if r["class"] == "route_inventory"]
-    unm, oov, seen, inside = [], [], set(), 0  # inside: level of the open Findings heading; ends at a heading of equal/higher level
+    unm, oov, seen, inside, skip = [], [], set(), 0, False  # inside: level of the open Findings heading; ends at a heading of equal/higher level
     for ln in text.splitlines():
         h = re.match(r"(#+)\s+(.*)", ln)
         if h:
             if not inside or len(h[1]) <= inside:
                 inside = len(h[1]) if re.match(r"findings", h[2], re.I) else 0
+            skip = bool(inside and len(h[1]) > inside and re.search(r"attack|chain", h[2], re.I))  # chain bullets are not claims
             continue
-        m = ITEM.match(ln) if inside else None
+        m = ITEM.match(ln) if inside and not skip else None
         if not m:
             continue
         label, body = (m[1] or "").strip().lower(), re.sub(r"\s+", " ", m[2]).strip()

@@ -278,6 +278,12 @@ def test_v2_findings_runs_through_subheadings():
     assert key(A.parse_report_v2(t, "fx")[0]) == {("a.py", 3, "ssrf")}
 
 
+def test_v2_skips_attack_path_subsection():
+    t = "## Findings\n### Attack paths\n- ssrf then pivot to db\n### Flat list\n- [ssrf] a.py:3 high: x\n"
+    rows, unm, oov = A.parse_report_v2(t, "fx")
+    assert key(rows) == {("a.py", 3, "ssrf")} and not unm and not oov
+
+
 if __name__ == "__main__":
     n = 0
     for k, f in list(globals().items()):
