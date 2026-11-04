@@ -1,0 +1,9 @@
+name: ci
+on:
+  pull_request:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: anchore/sbom-action@v0.23.1
+      - run: composer install && vendor/bin/phpunit
