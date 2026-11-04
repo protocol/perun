@@ -50,7 +50,7 @@ def versions(eco, name):
         return stable(v for v, fs in d["releases"].items() if fs and not all(f.get("yanked") for f in fs))
     if eco == "go":
         esc = re.sub(r"[A-Z]", lambda m: "!" + m.group().lower(), name)
-        return stable(get("https://proxy.golang.org/%s/@v/list" % esc).split())
+        return stable(v for v in get("https://proxy.golang.org/%s/@v/list" % esc).split() if "+incompatible" not in v)  # @latest semantics: +incompatible never wins once the module has a go.mod (set-7 truth error)
     if eco in ("maven", "gradle"):
         g, a = name.split(":")
         x = ET.fromstring(get("https://repo1.maven.org/maven2/%s/%s/maven-metadata.xml" % (g.replace(".", "/"), a)))
@@ -102,7 +102,13 @@ def latest(row):
         assert t.get("name") == v, "hub tag missing"
         return v
     if eco == "actions":
-        return gj("https://api.github.com/repos/%s/releases/latest" % name)["tag_name"].lstrip("v")
+        tag = gj("https://api.github.com/repos/%s/releases/latest" % name)["tag_name"].lstrip("v")
+        if re.fullmatch(r"\d+", tag):  # floating bare-major release (set-7 truth error): the highest point tag is latest; ponytail: first 100 tags only
+            tag = stable(t["name"].lstrip("v") for t in gj("https://api.github.com/repos/%s/tags?per_page=100" % name))[-1]
+        return tag
+    if eco == "go":  # the proxy's own answer is authoritative
+        esc = re.sub(r"[A-Z]", lambda m: "!" + m.group().lower(), name)
+        return gj("https://proxy.golang.org/%s/@latest" % esc)["Version"]
     return versions(eco, name)[-1]
 
 def behind(cur, lat):

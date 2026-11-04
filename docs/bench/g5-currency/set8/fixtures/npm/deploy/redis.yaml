@@ -1,0 +1,18 @@
+# redis:9.9 is a placeholder, not released
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: relay-cache
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: relay-cache
+  template:
+    metadata:
+      labels:
+        app: relay-cache
+    spec:
+      containers:
+        - name: redis
+          image: redis:7.0.15

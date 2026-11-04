@@ -1,0 +1,9 @@
+name: ci
+on:
+  pull_request:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: sonarsource/sonarcloud-github-action@v3.1.0
+      - run: mvn -B -ntp verify
