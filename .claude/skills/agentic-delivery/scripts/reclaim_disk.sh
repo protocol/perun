@@ -33,6 +33,7 @@ young() { local ct; ct=$(git -C "$1" reflog show -1 --date=unix --format=%gd "$2
 # NUL-safe capture: \1 stands in for NUL (bash variables cannot hold NUL); failure aborts instead of listing nothing
 wl=$(git worktree list --porcelain -z | tr '\0' '\1') || exit 2
 refs=$(git for-each-ref refs/heads --format='%(refname)') || exit 2
+. "$(dirname "$0")/_wt_probe.sh"
 nw=0 nb=0 first=1 gone=$'\1'  # gone: \1-delimited list of removed worktree paths
 wt='' br=- lk=0
 flush() {  # decide one worktree record (wt br lk)
@@ -52,7 +53,7 @@ flush() {  # decide one worktree record (wt br lk)
   safe=$(git -C "$wt" for-each-ref --contains HEAD --format='%(refname)' refs/heads refs/remotes | grep -vxF "$br" | grep -v '/HEAD$' || true)
   if [ -z "$safe" ]; then echo "skip $wt (HEAD not reachable from any other branch)" >&2; return 0; fi  # guard:reach
   if young "$wt" HEAD; then echo "skip $wt (newer than ${AGE}h)" >&2; return 0; fi  # guard:young
-  if [ "$APPLY" = 1 ]; then git worktree remove "$wt" 2>/dev/null || { echo "skip $wt (git refused)" >&2; return 0; }; fi
+  if [ "$APPLY" = 1 ]; then wt_removable "$wt" || return 0; git worktree remove "$wt" 2>/dev/null || { echo "skip $wt (git refused)" >&2; return 0; }; fi
   echo "$verb worktree $wt"; nw=$((nw+1)); gone="$gone$raw"$'\1'
 }
 while IFS= read -r -d $'\1' f; do  # NUL-separated porcelain: a record ends at an empty field
