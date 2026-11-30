@@ -646,6 +646,7 @@ class Train:
         heads = {str(p["number"]): p["headRefOid"] for p in prs}
         parked = {n: p for n, p in self.state.get("parked", {}).items() if heads.get(n) == p["head"]}
         self.state["parked"] = parked  # a new head is new information: it un-parks
+        self.held_prs = [{"number": p["number"]} for p in prs if self._held(p).startswith("held (")]  # for screen_held
         members, slot = [], None  # slot: the one PARTIAL-PASS member this train may carry (#1778)
         for pr in sorted(prs, key=lambda p: p["number"]):
             rcpt = pp.load(pr["number"], pr["headRefOid"], self.a.partial_dir)
@@ -992,6 +993,7 @@ class Train:
         if self.red_base(self.base_sha, members, lane=True) and not (self.a.admit_red and (members := self.admit_red(members))):
             return HALT
         members = self.screen(members)  # a recorded, unlanded keystone parks its copies (#1142)
+        members = self.screen_held(members)  # a member carrying a held PR's work waits for it (#2546)
         parked_any = False
         while (members := self.undrop(members)):
             self.check_stale()  # cycle start, before the union gate: a gate already running (and its bisect) drains on this version
@@ -1282,22 +1284,55 @@ class Train:
             raise ForgeError(f"cannot test {tree[:7]} for the keystone change (rc={rc})")
         return rc == 0
 
-    def carries(self, rec, head):
-        """'' when `head` holds no copy of keystone `rec`, else the park reason.
+    def carries(self, rec, head, held=False):
+        """'' when `head` holds no copy of PR `rec` (a keystone record, or with `held` a held PR's), else the park reason.
 
-        A shared patch-id is a cherry-pick; a keystone diff that reverse-applies
-        to the sibling's tree is a squashed or amended copy; any other edit to a
-        keystone file may be a partial copy and waits for the keystone as well.
+        A shared patch-id is a cherry-pick (a merged branch, even one merged at an older head, shares its commits' ids); a
+        diff that reverse-applies to the sibling's tree is a squashed or amended copy; any other edit to a keystone file
+        may be a partial copy and waits for the keystone as well. With `held` a file overlap alone is not a park (a hold
+        can last long) and the reason names the two ways out.
         """
         n = rec["pr"]
+        out = (f"; ways out: land #{n} first once its hold lifts, or rebuild the branch from {self.a.base} without its commits"
+               if held else "; rebase onto the base after it lands")
+        what = f"held PR #{n}" if held else f"keystone #{n}"
         if set(rec["patch_ids"]) & self.patch_ids(head):
-            return f"carries a cherry-pick of keystone #{n}; rebase onto the base after it lands"
+            return f"carries a cherry-pick of {what}{out}"
         touched = sorted(set(self.changed(self.base_sha, head)) & set(rec["files"]))
         if not touched:
             return ""
         if self.contains(rec["patch"], head):
-            return f"carries a copy of keystone #{n}; drop it and rebase after it lands"
-        return f"touches keystone #{n} file {clean(touched[0], 60)} (possible partial copy); rebase after it lands"
+            return f"carries a copy of {what}" + (out if held else "; drop it and rebase after it lands")
+        return "" if held else f"touches keystone #{n} file {clean(touched[0], 60)} (possible partial copy); rebase after it lands"
+
+    def screen_held(self, members):
+        """Skip members that carry the work of an open hold-labelled PR (#2546), each with a reason naming that PR.
+
+        Runs the keystone `carries` screen against every held PR that `eligible` listed, on the fetched heads, so a branch
+        that merged a held branch, only an older head of it, cherry-picked it or squashed it is caught where an ancestor
+        test would miss it. Not latched like `park`: it re-reads the held list every verify, so the member passes as soon
+        as the held PR lands or its hold lifts, or on a new head rebuilt without the held commits. A held head that cannot
+        be fetched raises ForgeError (fail closed): one unfetchable held PR stops the whole train. Limit: runs at `verify` only, so a hold
+        added after verify is not seen by `merge` (its per-member `still_ready` checks the member's own label); re-verify after labelling."""
+        held = getattr(self, "held_prs", [])
+        if not held or not members:
+            return members
+        recs = []
+        for h in held:
+            ref = f"refs/merge-train/{self.run_id}/held-{h['number']:d}"
+            self.refs.add(ref)
+            self.run(["git", "fetch", "--quiet", "--no-tags", self.a.remote, f"+refs/pull/{h['number']:d}/head:{ref}"])
+            sha = self.run(["git", "rev-parse", ref])[1].strip()
+            recs.append({"pr": h["number"], "files": self.changed(self.base_sha, sha), "patch_ids": sorted(self.patch_ids(sha)),
+                         "patch": self.diff_patch(self.base_sha, sha)})
+        kept = []
+        for m in members:
+            why = next((w for r in recs if (w := self.carries(r, m["head"], held=True))), "")
+            if why:
+                self.say(f"SKIP #{m['number']} {why}")
+            else:
+                kept.append(m)
+        return kept
 
     def screen(self, members):
         """Park members carrying a copy of the recorded keystone until that keystone lands.

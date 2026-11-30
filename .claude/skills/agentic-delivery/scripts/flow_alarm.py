@@ -4,7 +4,7 @@
 
   flow_alarm.py                      PreToolUse(Bash) hook (stdin JSON): STOP STARTING. Denies (exit 2) `gh pr create` while
                                      ready-but-unmerged PRs >= PERUN_STOP_STARTING_READY (default 5): waiting work is queue, and
-                                     a new PR only lengthens it. Override for priority work: `# priority: <reason>` in the command.
+                                     a new PR only lengthens it; a held PR counts as parked, like a draft (one with a policy hold label, default do-not-merge, or into a base other than the landing branch is parked work, not queue, so it is not counted). Override for priority work: `# priority: <reason>` in the command.
                                      Gated by the command's text: one without `gh pr create` in it (any case; also read with its
                                      quotes and backslashes removed) passes. One with it, in code, in a comment or in a heredoc
                                      body, is denied unless every command in it is a known text tool (echo, grep, git log, cat ...;
@@ -175,13 +175,53 @@ def gh_json(*a, timeout=60, cwd=None):
     return json.loads(r.stdout or "[]")
 
 
-def ready(pr):
-    """Not a draft, with at least one check, every one passed. The train's own progress marker is not a check (`landing_watchdog._stage`,
-    the rule `green` uses): `merge_train.py stage` posts it pending on each PR it queued, so counting it would hide the very queue counted here."""
+def _hold():
+    """Hold labels, lower-cased: policy `hold_labels` (the list merge_train.py skips on), default do-not-merge when the policy is unreadable."""
+    try:
+        import perun_policy
+        return {h.strip().casefold() for h in perun_policy.load()["hold_labels"]}
+    except Exception:
+        return {"do-not-merge"}
+
+
+def parked(pr, base=None):
+    """'held' for a PR carrying a hold label, 'off-base' when `base` (the landing branch) is known and the PR's base is another branch
+    (a release PR), else ''. Parked work never drains through the merge queue, so it is not queue."""
+    if _hold() & {str(lb.get("name", "")).strip().casefold() for lb in pr.get("labels") or []}:
+        return "held"
+    return "off-base" if base and pr.get("baseRefName") not in (None, base) else ""
+
+
+def _green(pr):
     from landing_watchdog import _stage  # lazy: only a gated `gh pr create` and `symptom` reach here
     ch = [c for c in pr.get("statusCheckRollup") or [] if not _stage(c)]
     return (not pr.get("isDraft") and bool(ch)
             and all((c.get("conclusion") or c.get("state") or "").upper() in OK for c in ch))
+
+
+def ready(pr, base=None):
+    """Queue work: not a draft, with at least one check, every one passed, and not parked (`parked`: a hold label, or a base other than
+    `base`, the landing branch; None skips that test). The train's own progress marker is not a check (`landing_watchdog._stage`,
+    the rule `green` uses): `merge_train.py stage` posts it pending on each PR it queued, so counting it would hide the very queue counted here."""
+    return _green(pr) and not parked(pr, base)
+
+
+def _landing(cwd):
+    """The landing branch: env PERUN_LANDING_BRANCH, else policy `landing_branch`, else origin/HEAD (bounded git, as `_compare`); None when
+    unknown: parked-by-base is then not judged."""
+    try:
+        from landing_watchdog import _policy_branch
+        return ((os.environ.get("PERUN_LANDING_BRANCH") or "").strip() or _policy_branch()
+                or _git(cwd, "symbolic-ref", "refs/remotes/origin/HEAD").rstrip("\n").removeprefix("refs/remotes/origin/"))
+    except Exception:
+        return None
+
+
+def _numbers(prs, base):
+    """'queue #1 #2; parked (not counted) #3 #4' for the green PRs in `prs`, for the deny message."""
+    q = " ".join(f"#{p.get('number', '?')}" for p in prs if ready(p, base))
+    k = " ".join(f"#{p.get('number', '?')}" for p in prs if _green(p) and parked(p, base))
+    return f"queue {q or 'none'}; parked (not counted) {k or 'none'}"
 
 
 def open_prs(timeout=60, lanes=False, wide=False):
@@ -192,13 +232,13 @@ def open_prs(timeout=60, lanes=False, wide=False):
     second read asks for both (`wide` and `lanes`) and the recount takes that list. A repo with more than 500 open PRs is counted on the
     newest 500."""
     return gh_json("pr", "list", "--state", "open", "--limit", "500" if lanes or wide else "100", "--json",
-                   "isDraft,statusCheckRollup,headRefName" + (",files,changedFiles" if lanes else ""), timeout=timeout)
+                   "number,labels,baseRefName,isDraft,statusCheckRollup,headRefName" + (",files,changedFiles" if lanes else ""), timeout=timeout)
 
 
-def open_ready(timeout=60):
+def open_ready(timeout=60, base=None):
     """How many open PRs are ready (the count `symptom` reports), on a read of up to 500: not a hook, so its 60 s timeout stands. The read
     has no fallback: a failed read or the timeout raises, and `symptom` exits 2 (fail closed, as documented)."""
-    return sum(map(ready, open_prs(timeout, wide=True)))
+    return sum(ready(p, base) for p in open_prs(timeout, wide=True))
 
 
 def _holds(text):
@@ -558,7 +598,7 @@ def _left(t0):
     return 15 - (time.monotonic() - t0)
 
 
-def _lane_ready(cwd, spec, cap, t0, judged, listed=None):
+def _lane_ready(cwd, spec, cap, t0, judged, listed=None, base=None):
     """(lane, k) for the per-lane cap (see the module docstring): the lane of the PR `judged` (a `_judged` result, None: not judged)
     describes, from GitHub's compare, and the ready open PRs in it, counted only when the recount's own ready total is at least `cap`,
     so that it confirms the read that put the queue at the cap; None for what could not be told. `listed`: the open PRs, with their
@@ -575,8 +615,8 @@ def _lane_ready(cwd, spec, cap, t0, judged, listed=None):
         if lane and (listed is not None or left >= 2):
             prs = open_prs(left, lanes=True) if listed is None else listed
             # ponytail: one page, and at the limit the list may be cut: page it if a repo holds that many open PRs
-            if len(prs) < 500 and sum(map(ready, prs)) >= cap:
-                k = sum(ready(p) and _counts(p, lane, lanes) for p in prs)
+            if len(prs) < 500 and sum(ready(p, base) for p in prs) >= cap:
+                k = sum(ready(p, base) and _counts(p, lane, lanes) for p in prs)
     except Exception:  # every failure keeps the deny
         pass
     return lane, k
@@ -594,7 +634,8 @@ def hook(now=None):
         if data.get("tool_name", "Bash") != "Bash" or not gated(cmd) or "# priority:" in cmd:
             return 0
         prs, cap = open_prs(10), int(os.environ.get("PERUN_STOP_STARTING_READY", "5"))
-        n = sum(map(ready, prs))
+        base = _landing(data.get("cwd") or None)
+        n = sum(ready(p, base) for p in prs)
     except subprocess.TimeoutExpired:
         print("flow_alarm: gh timed out (10s); stop-starting check skipped this call", file=sys.stderr)
         return 0
@@ -604,7 +645,7 @@ def hook(now=None):
     if len(prs) >= 100 and n < cap and (left := _left(t0)) >= 2:  # a full first page may hide ready PRs behind it: read up to 500
         try:  # replaces list and count together; with lanes the read also lists the files, and the per-lane recount takes that list
             wide = open_prs(left, lanes=bool(spec), wide=True)
-            prs, n, listed = wide, sum(map(ready, wide)), wide if spec else None
+            prs, n, listed = wide, sum(ready(p, base) for p in wide), wide if spec else None
         except Exception:  # any failure or timeout keeps the first read's list and count (its verdict), and says so
             print("flow_alarm: queue read past 100 PRs failed; counted on the newest 100", file=sys.stderr)
     if n < cap:
@@ -616,7 +657,7 @@ def hook(now=None):
             judged = _judged(cmd, cwd)
         except Exception:
             judged = None
-        lane, k = _lane_ready(cwd, spec, cap, t0, judged, listed)
+        lane, k = _lane_ready(cwd, spec, cap, t0, judged, listed, base)
         if k is not None and k < cap:
             return 0
     try:
@@ -637,8 +678,12 @@ def hook(now=None):
     except ValueError:  # a cap that is not a number: say nothing about it
         hint = ""
     where = f"Lane `{lane}`: {k} ready (cap {cap} per lane). " if lane and k is not None else ""
+    try:
+        nums = "Counted " + _numbers(prs, base) + "."
+    except Exception:
+        nums = ""
     print(f"Blocked `gh pr create`: {n} ready-but-unmerged PRs (cap {cap}). {where}Waiting work is queue; help it land "
-          f"(review, merge, unblock) before starting more. {hint}Priority work: add `# priority: <reason>` to the command.",
+          f"(review, merge, unblock) before starting more. {hint}Priority work: add `# priority: <reason>` to the command. {nums}",
           file=sys.stderr)
     return 2
 
@@ -646,7 +691,7 @@ def hook(now=None):
 def symptom(argv, now):
     hrs = float(argv[argv.index("--hours") + 1]) if "--hours" in argv else 2.0
     try:
-        n = open_ready()
+        n = open_ready(base=_landing(None))
         last = gh_json("pr", "list", "--state", "merged", "--limit", "1", "--json", "mergedAt")
         red = ts(argv[argv.index("--red-since") + 1]) if "--red-since" in argv else None
     except (RuntimeError, OSError, ValueError, IndexError, subprocess.TimeoutExpired) as e:
