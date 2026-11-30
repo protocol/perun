@@ -5,6 +5,7 @@
 set -uo pipefail
 LP="${LP:-$(cd "$(dirname "$0")/.." && pwd)/.claude/skills/agentic-delivery/scripts/lane_patch.py}"
 T="$(mktemp -d "${TMPDIR:-/tmp}/lanepatch.XXXXXX")" || exit 1; O="$T/out"; mkdir "$O"
+trap 'cd /; rm -r -- "$T"' EXIT
 pass=0; total=0
 g() { git -c user.name=t -c user.email=t@example.com "$@"; }
 chk() { python3 "$LP" check "$@" 2>&1; }
