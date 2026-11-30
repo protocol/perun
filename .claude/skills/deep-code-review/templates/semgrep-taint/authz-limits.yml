@@ -1,0 +1,341 @@
+# Bundled CWE-639 (authorization bypass through a user-controlled key; OWASP API1:2023, BOLA) and CWE-770 (allocation of resources without
+# limits; OWASP API4:2023) rules, one per ecosystem, kept in their own file so the per-language rule files stay untouched.
+# Precision first: a rule reports only when the missing guard is provable inside one function.
+# idor-no-identity: a request id reaches a by-id lookup, update or delete in a handler that never reads the caller's identity. JS: req.user,
+# req.session, req.auth, res.locals.user or a session / current-user call (getSession, getServerSession, currentUser, requireUser, auth, ...).
+# Python: current_user, request.user, g.user, session[...], get_jwt_identity(), or a Depends() on a user / auth / token dependency. A lookup
+# that carries a second key (an owner or tenant column next to the id) is not a by-id sink. A handler that reads the identity counts as
+# checked even if it never compares it: the rule finds the handler that cannot check. ponytail: a route middleware named role / admin /
+# permission / authorize / owner / policy / ability counts as the check; ownership enforced in any other middleware, a base class or a framework policy is not followed, so such a handler reports (confidence MEDIUM); confirm before filing.
+# unbounded-size: a request number reaches an allocation (Buffer.alloc, new Array, repeat, bytearray, list or str times n), a loop bound or
+# a page size (limit, take, pageSize, per_page) with no clamp. Math.min, min, clamp, or an earlier `if` that compares the same variable to a
+# bound (also a chained 1 <= n <= 50) clears it; a lower-bound-only check clears it too (a miss, not noise). ponytail: a clamp inside a
+# helper is not followed, and a request number that is not a Number/int (a string length) is not a bound.
+rules:
+- id: perun.js.idor-no-identity
+  mode: taint
+  languages: [javascript, typescript]
+  severity: WARNING
+  message: A request id reaches a by-id lookup, update or delete in a handler that never reads the caller's identity (req.user, req.session, a session call), so any caller can read or change any record (BOLA, CWE-639). Add the owner to the filter, or compare the record's owner with the caller before using it.
+  metadata:
+    cwe: "CWE-639"
+    owasp: "API1:2023"
+    confidence: MEDIUM
+  pattern-sources:
+  - pattern-either:
+    - pattern: req.params.$P
+    - pattern: req.query.$P
+    - pattern: req.body.$P
+    - pattern: req.params
+    - pattern: req.query
+    - pattern: req.body
+  pattern-sinks:
+  - patterns:
+    - pattern-either:
+      - pattern: $M.findByPk($S, ...)
+      - pattern: $M.findById($S, ...)
+      - pattern: $M.findByIdAndUpdate($S, ...)
+      - pattern: $M.findByIdAndDelete($S, ...)
+      - pattern: $M.findByIdAndRemove($S, ...)
+      - pattern: |
+          $M.findOne({ where: { id: $S } })
+      - pattern: |
+          $M.findUnique({ where: { id: $S } })
+      - pattern: |
+          $M.findFirst({ where: { id: $S } })
+      - pattern: |
+          $M.destroy({ where: { id: $S } })
+      - pattern: |
+          $M.delete({ where: { id: $S } })
+      - pattern: |
+          $M.update($D, { where: { id: $S } })
+      - pattern: |
+          $M.update({ where: { id: $S }, ... })
+      - pattern: |
+          $M.findOne({ _id: $S })
+      - pattern: |
+          $M.deleteOne({ _id: $S })
+    - pattern-not: |
+        $M.$F({ where: { id: $S, $K: $V } })
+    - pattern-not: |
+        $M.$F($D, { where: { id: $S, $K: $V } })
+    - pattern-not: |
+        $M.$F({ _id: $S, $K: $V })
+    - pattern-not-inside:
+        patterns:
+        - pattern-either:
+          - pattern: |
+              function $N(...) {
+                ...
+                <... $X ...>
+                ...
+              }
+          - pattern: |
+              async function $N(...) {
+                ...
+                <... $X ...>
+                ...
+              }
+          - pattern: |
+              $A.$H(..., function (...) {
+                ...
+                <... $X ...>
+                ...
+              })
+          - pattern: |
+              $A.$H(..., async function (...) {
+                ...
+                <... $X ...>
+                ...
+              })
+          - pattern: |
+              (...) => {
+                ...
+                <... $X ...>
+                ...
+              }
+          - pattern: |
+              async (...) => {
+                ...
+                <... $X ...>
+                ...
+              }
+        - metavariable-regex:
+            metavariable: $X
+            regex: (?s)^((req|request|ctx)\.(user|session|auth|userId|account|principal|currentUser)|res\.locals\.(user|userId|auth)|(getSession|getServerSession|currentUser|getCurrentUser|requireUser|requireAuth|getAuth|auth)\(.*\))(\..*)?$
+    - pattern-not-inside:
+        patterns:
+        - pattern: $A.$H($P, ..., $R(...), ...)
+        - metavariable-regex:
+            metavariable: $R
+            regex: (?i).*(role|admin|permission|authoriz|owner|policy|ability).*
+    - focus-metavariable: $S
+- id: perun.py.idor-no-identity
+  mode: taint
+  languages: [python]
+  severity: WARNING
+  message: A request id reaches a by-id lookup, update or delete in a handler that never reads the caller's identity (current_user, request.user, g.user, a user dependency), so any caller can read or change any record (BOLA, CWE-639). Add the owner to the filter, or compare the record's owner with the caller before using it.
+  metadata:
+    cwe: "CWE-639"
+    owasp: "API1:2023"
+    confidence: MEDIUM
+  pattern-sources:
+  - patterns:
+    - pattern-either:
+      - pattern-inside: |
+          @$APP.$M(...)
+          def $F(..., $ID, ...):
+              ...
+      - pattern-inside: |
+          @$APP.$M(...)
+          async def $F(..., $ID, ...):
+              ...
+      - pattern-inside: |
+          def $F(request, ..., $ID, ...):
+              ...
+    - pattern: $ID
+    - focus-metavariable: $ID
+  - pattern-either:
+    - pattern: request.args.get(...)
+    - pattern: request.args[...]
+    - pattern: request.GET.get(...)
+    - pattern: request.GET[...]
+    - pattern: request.form.get(...)
+    - pattern: request.form[...]
+    - pattern: request.json[...]
+  pattern-sinks:
+  - patterns:
+    - pattern-either:
+      - pattern: $M.query.get($S)
+      - pattern: $M.query.get_or_404($S)
+      - pattern: $M.query.filter_by(id=$S)
+      - pattern: $M.objects.get(pk=$S)
+      - pattern: $M.objects.get(id=$S)
+      - pattern: $M.objects.filter(pk=$S)
+      - pattern: get_object_or_404($M, pk=$S)
+      - pattern: get_object_or_404($M, id=$S)
+      - patterns:
+        - pattern: $DB.get($M, $S)
+        - metavariable-regex:
+            metavariable: $DB
+            regex: (?i).*(db|session)
+    - pattern-not-inside:
+        patterns:
+        - pattern-either:
+          - pattern: |
+              def $F(...):
+                  ...
+                  <... $X ...>
+                  ...
+          - pattern: |
+              async def $F(...):
+                  ...
+                  <... $X ...>
+                  ...
+        - metavariable-regex:
+            metavariable: $X
+            regex: (?s)^(current_user|request\.user|g\.user|g\.current_user|get_jwt_identity\(\)|get_jwt\(\)|get_current_user\(.*\)|session\[.*\])(\..*)?$
+    - pattern-not-inside:
+        patterns:
+        - pattern-either:
+          - pattern: |
+              @$R
+              def $F(...):
+                  ...
+          - pattern: |
+              @$R(...)
+              def $F(...):
+                  ...
+          - pattern: |
+              @$R
+              async def $F(...):
+                  ...
+          - pattern: |
+              @$R(...)
+              async def $F(...):
+                  ...
+        - metavariable-regex:
+            metavariable: $R
+            regex: (?i).*(role|admin|permission|owner|policy).*
+    - pattern-not-inside:
+        patterns:
+        - pattern-either:
+          - pattern: |
+              def $F(..., $P = Depends($D), ...):
+                  ...
+          - pattern: |
+              async def $F(..., $P = Depends($D), ...):
+                  ...
+          - pattern: |
+              def $F(..., $P: $T = Depends($D), ...):
+                  ...
+          - pattern: |
+              async def $F(..., $P: $T = Depends($D), ...):
+                  ...
+        - metavariable-regex:
+            metavariable: $D
+            regex: (?i).*(user|auth|principal|token|owner|account|permission|admin|role).*
+    - focus-metavariable: $S
+- id: perun.js.unbounded-size
+  mode: taint
+  languages: [javascript, typescript]
+  severity: WARNING
+  message: A request number reaches an allocation, a loop bound or a page size with no clamp (CWE-770), so one request can exhaust memory or CPU. Clamp it first (Math.min(n, MAX)) or reject a value above the bound.
+  metadata:
+    cwe: "CWE-770"
+    owasp: "API4:2023"
+    confidence: MEDIUM
+  pattern-sources:
+  - pattern-either:
+    - pattern: req.query.$P
+    - pattern: req.body.$P
+    - pattern: req.params.$P
+  pattern-sinks:
+  - patterns:
+    - pattern-either:
+      - pattern: Buffer.alloc($S, ...)
+      - pattern: Buffer.allocUnsafe($S)
+      - pattern: new Array($S)
+      - pattern: Array($S)
+      - pattern: $X.repeat($S)
+      - pattern: new Uint8Array($S)
+      - pattern: new ArrayBuffer($S)
+      - pattern: $X.limit($S)
+      - pattern: |
+          for (...; $I < $S; ...) $BODY
+      - pattern: |
+          for (...; $I <= $S; ...) $BODY
+      - pattern: |
+          $F(..., { ..., limit: $S, ... }, ...)
+      - pattern: |
+          $F(..., { ..., take: $S, ... }, ...)
+      - pattern: |
+          $F(..., { ..., pageSize: $S, ... }, ...)
+    - pattern-not-inside: |
+        if (<... $S > $N ...>) { ... }
+        ...
+    - pattern-not-inside: |
+        if (<... $S >= $N ...>) { ... }
+        ...
+    - pattern-not-inside: |
+        if (<... $S <= $N ...>) { ... }
+        ...
+    - pattern-not-inside: |
+        if (<... $S < $N ...>) { ... }
+        ...
+    - pattern-not-inside: |
+        if (<... $S > $N ...>) $BODY
+        ...
+    - focus-metavariable: $S
+  pattern-sanitizers:
+  - pattern-either:
+    - pattern: Math.min(...)
+    - pattern: min(...)
+    - pattern: clamp(...)
+    - pattern: $L.clamp(...)
+- id: perun.py.unbounded-size
+  mode: taint
+  languages: [python]
+  severity: WARNING
+  message: A request number reaches an allocation, a loop bound or a page size with no clamp (CWE-770), so one request can exhaust memory or CPU. Clamp it first (min(n, MAX)) or reject a value above the bound.
+  metadata:
+    cwe: "CWE-770"
+    owasp: "API4:2023"
+    confidence: MEDIUM
+  pattern-sources:
+  - pattern-either:
+    - pattern: request.args.get(...)
+    - pattern: request.args[...]
+    - pattern: request.form.get(...)
+    - pattern: request.form[...]
+    - pattern: request.json[...]
+    - pattern: request.json.get(...)
+    - pattern: request.GET.get(...)
+    - pattern: request.GET[...]
+    - pattern: request.POST.get(...)
+  pattern-sinks:
+  - patterns:
+    - pattern-either:
+      - pattern: range($S)
+      - pattern: range($A, $S)
+      - pattern: bytearray($S)
+      - pattern: os.urandom($S)
+      - pattern: '[...] * $S'
+      - pattern: '"..." * $S'
+      - pattern: $X.limit($S)
+      - pattern: $X.paginate(..., per_page=$S, ...)
+      - pattern: $F(..., page_size=$S, ...)
+      - pattern: $F(..., limit=$S, ...)
+    - pattern-not-inside: |
+        if <... $S > $N ...>:
+            ...
+        ...
+    - pattern-not-inside: |
+        if <... $S >= $N ...>:
+            ...
+        ...
+    - pattern-not-inside: |
+        if <... $N <= $S ...>:
+            ...
+        ...
+    - pattern-not-inside: |
+        if <... $S <= $N ...>:
+            ...
+        ...
+    - pattern-not-inside: |
+        if <... $S < $N ...>:
+            ...
+        ...
+    - pattern-not-inside: |
+        if <... $A <= $S <= $B ...>:
+            ...
+        ...
+    - pattern-not-inside: |
+        if <... $A < $S < $B ...>:
+            ...
+        ...
+    - focus-metavariable: $S
+  pattern-sanitizers:
+  - pattern-either:
+    - pattern: min(...)
+    - pattern: clamp(...)
