@@ -80,12 +80,14 @@ PIN_WARN = ("WARN: CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1 pins every subagent to a h
 
 
 def _flatten_commands(hook_entries: list) -> list:
-    """Every `command` string nested under one hook-event's entry list."""
+    """Every `command` string nested under one hook-event's entry list. Skips, never raises on, a
+    non-dict entry, a non-list `hooks` field, a non-dict hook, or a non-string command."""
     out = []
-    for entry in hook_entries or []:
-        for h in (entry or {}).get("hooks", []) or []:
-            cmd = h.get("command")
-            if cmd:
+    for entry in hook_entries if isinstance(hook_entries, list) else []:
+        hooks = entry.get("hooks") if isinstance(entry, dict) else None
+        for h in hooks if isinstance(hooks, list) else []:
+            cmd = h.get("command") if isinstance(h, dict) else None
+            if cmd and isinstance(cmd, str):
                 out.append(cmd)
     return out
 
@@ -197,6 +199,27 @@ def check_scripts(skill_root: str) -> dict:
         "weekly-receipt": ("PRESENT" if os.path.isfile(os.path.join(pacer_sibling_dir, "scripts", "weekly_receipt.py"))
                            else "MISSING") if os.path.isdir(pacer_sibling_dir) else pacer_status,
     }
+
+
+def duplicate_hook_line(settings_path: str) -> str | None:
+    """`hook-duplicates:` line: RED when one event holds two entries with the same matcher and the same
+    command once quotes are dropped and the project path is normalised (a hook that runs twice per firing); `none` when clean; None when the
+    file is absent or unreadable (nothing to say). Read-only."""
+    try:
+        with open(settings_path, encoding="utf-8") as fh:
+            hooks = json.load(fh).get("hooks", {})
+    except (OSError, ValueError, AttributeError):
+        return None
+    seen, dups = set(), []
+    for ev, groups in (hooks.items() if isinstance(hooks, dict) else []):
+        for g in groups if isinstance(groups, list) else []:
+            for c in _flatten_commands([g] if isinstance(g, dict) else []):
+                key = (ev, str(g.get("matcher", "")), re.sub(r"[^ =]*\.claude/", ".claude/", c.replace('"', "")))
+                if key in seen:
+                    dups.append(f"{ev}: {key[2][:80]}")
+                seen.add(key)
+    return ("hook-duplicates: RED " + str(len(dups)) + " hook(s) registered twice under one event and matcher "
+            "(each runs twice per firing): " + "; ".join(dups) + " -- delete the extra copy") if dups else "hook-duplicates: none"
 
 
 def report(settings_path: str, skill_root: str) -> dict:
@@ -333,6 +356,9 @@ def main(argv: list | None = None) -> int:
         rep.update(host_safety.report(args.project, tsv))
     for item, status in sorted(rep.items()):
         print(f"{item}: {status}")
+    dup = duplicate_hook_line(args.settings)
+    if dup:
+        print(dup)
     try:
         sys.path.insert(0, os.path.join(args.skill_root, "scripts"))
         import host_probe

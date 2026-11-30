@@ -46,8 +46,8 @@ default for this lane, not a suggestion.
 - Run a gate from its HEAD script, never a stale worktree copy: `lkg.py record` refuses a `scripts/run-ci-tests.sh` that differs from HEAD's blob, and `lkg.py check` rejects a receipt without that provenance.
 - No "done" without evidence: a test id, an exact sha, or a file path — never a bare assertion.
 - Parked/handback claim: `python3 .claude/skills/agentic-delivery/scripts/lane_guard.py handback --sha <sha> --base <dispatch-base> --branch <branch> --cite <path> --artifact-root <dir>` (one `--cite` per committed evidence file; absolute artifacts must sit under `--artifact-root`). A refusal means not parked.
-- Deployed/served claim: `python3 .claude/skills/agentic-delivery/scripts/surface_check.py served --url <url> --expect-sha <sha> ...`.
-- CI-checks claim: `python3 .claude/skills/agentic-delivery/scripts/surface_check.py checks --gh-repo <owner/name> --sha <sha> ...`.
+- Handing back a patch file: pin the base at lane start (`python3 .claude/skills/agentic-delivery/scripts/lane_patch.py base`, save the sha) and cut with `lane_patch.py cut <base> > $TMPDIR/out.patch` (outside the worktree, or the empty output file is added to the patch) (`git add -N` new files, then `git diff <base>`); never `git diff` a remote ref that a fetch can move, since it adds the reverse of every PR merged since. `lane_patch.py check out.patch <base> <ref> [--scope <path>...]` applies the patch to a throwaway index of `<base>` and exits 1 if it does not apply (a moved-base reversal) or touches a path outside scope.
+- Deployed/served claim: `python3 .claude/skills/agentic-delivery/scripts/surface_check.py served --url <url> --expect-sha <sha> ...`. CI-checks claim: `python3 .claude/skills/agentic-delivery/scripts/surface_check.py checks --gh-repo <owner/name> --sha <sha> ...`.
 - Design port: `python3 .claude/skills/deep-code-review/scripts/parity_differ.py --design <design-file> --app <app-file>` — report the inventory MATCH/gap it prints, never a size measured by hand. Use the `<design-lane>` agent type, if this host defines one, for design ports.
 
 ## Stop conditions

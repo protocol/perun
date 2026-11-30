@@ -340,6 +340,16 @@ From `SKILL.md` **Failure** — the converse of *a running lane is not a finishe
   once, then stop — the "event-driven, not polled" discipline applied by a lane
   to itself.
 
+## A patch cut against a moved ref carries the reverse of work merged since — pin the base at lane start
+
+A lane that cannot push hands back a patch. `git diff <ref>` at the end of its run, with `<ref>` a remote branch
+a fetch moved while the lane worked, holds the lane's change **plus the reverse of every commit that landed
+after it started**; the patch still applies cleanly and silently reverts that work (seen: 3 of 7 patches in one
+run, one would have deleted a just-added test). Drift of 1 to 2 commits fires none of the long-open-PR signals.
+Record `git rev-parse HEAD` at lane start, cut with `git diff <pinned base>` after `git add -N` on new files (write the patch outside the worktree), and
+run `lane_patch.py check <patch> <base> <ref>` before review (it applies the patch to a throwaway index of the base; a patch that does not apply, which is what a reversal of later work looks like, or that touches a path outside scope exits 1).
+Does not apply to lanes that hand back a commit or branch: a rebase surfaces the drift as a conflict.
+
 ## An open-ended brief gives the judge nothing to judge — timebox it and require an interim checkpoint
 
 The section above says how to **judge** a lane once you're looking at it — from its actual product, never the
