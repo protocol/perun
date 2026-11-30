@@ -13,9 +13,13 @@ created 0700; default $TMPDIR/org-leak-sweep). Org listing uses curl + `gh auth 
 --token-env) against api.github.com, public repos only; mirrors live under <out>/mirrors and are deleted after scanning.
 Edge cases: empty org = header-only TSV; gitleaks missing = exit 3 (never a clean result); a repo that fails to clone or
 scan is an `ERROR` row and exit 1 at the end. Exit 0 = swept, no hits; 1 = hits or errors; 2 = usage; 3 = tool missing.
+The org listing stops after 60 s per page (curl --max-time, exit 28: not clean); a clone past 600 s is that repo's ERROR row and git never prompts on the terminal.
 Side effects: network (listing and clones) only in --org mode; writes only under --out.
 """
 import argparse, csv, json, os, re, shutil, subprocess, sys, tempfile
+
+
+CLONE_TIMEOUT = 600  # seconds for one mirror clone; the shared run() has no default timeout, scans run long
 
 
 def run(cmd, **kw):
@@ -29,7 +33,7 @@ def list_repos(org, token):
         cfg = ""
         if token:  # via stdin config so the token never shows in argv
             cfg = 'header = "Authorization: Bearer ' + token.replace("\\", "\\\\").replace('"', '\\"') + '"\n'
-        r = run(["curl", "-fsS", "-H", "Accept: application/vnd.github+json", "--config", "-", url], input=cfg)
+        r = run(["curl", "-fsS", "-H", "Accept: application/vnd.github+json", "--config", "-", "--max-time", "60", url], input=cfg)
         if r.returncode:
             sys.exit(f"org_leak_sweep: listing failed (curl exit {r.returncode}); not clean")
         batch = json.loads(r.stdout)
@@ -163,7 +167,11 @@ def main():
             try:
                 shutil.rmtree(mirror, ignore_errors=True)
                 os.makedirs(os.path.dirname(mirror), exist_ok=True)
-                if run(["git", "clone", "--mirror", "-q", "--", url, mirror]).returncode:
+                try:  # ponytail: the timeout kills the direct git only; a git-remote-https grandchild may outlive it
+                    cloned = run(["git", "clone", "--mirror", "-q", "--", url, mirror], timeout=CLONE_TIMEOUT, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+                except subprocess.TimeoutExpired:
+                    raise RuntimeError("clone timed out") from None  # the TimeoutExpired text carries argv
+                if cloned.returncode:
                     raise RuntimeError("clone failed")
                 with tempfile.TemporaryDirectory(dir=out) as tmp:
                     rows = gitleaks_rows(mirror, tmp) + banlist_rows(mirror, pats)

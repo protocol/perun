@@ -77,6 +77,31 @@ def main():
         check(r.returncode == 2, "missing banlist must fail closed")
         r = sh(sys.executable, S, "--local", repo, "--banlist", ban, "--out", os.path.join(repo, "o"))
         check(r.returncode == 2, "--out inside work tree must be refused")
+        # a stalled mirror clone (fake git sleeps on `clone` only) ends at CLONE_TIMEOUT as an ERROR row; ORG_LEAK_PY tests another copy
+        import contextlib, importlib.util, io, time
+        spec = importlib.util.spec_from_file_location("org_leak_sweep_t", os.environ.get("ORG_LEAK_PY") or S)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        real_git = shutil.which("git")
+        os.makedirs(os.path.join(t, "bin"))
+        with open(os.path.join(t, "bin", "git"), "w") as fh:
+            fh.write(f'#!/bin/sh\n[ "$1" = clone ] && exec sleep 5\nexec {real_git} "$@"\n')
+        os.chmod(os.path.join(t, "bin", "git"), 0o755)
+        out2, real_path, real_argv = os.path.join(t, "out2"), os.environ["PATH"], sys.argv
+        m.list_repos, m.CLONE_TIMEOUT = (lambda org, tok: [("r", "https://example.com/acme/r.git")]), 1
+        os.environ["PATH"] = os.path.join(t, "bin") + os.pathsep + real_path
+        sys.argv = ["org_leak_sweep.py", "--org", "acme", "--token-env", "NOPE", "--no-banlist", "--out", out2]
+        t0 = time.time()
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = m.main()
+        finally:
+            os.environ["PATH"], sys.argv = real_path, real_argv
+        secs = time.time() - t0
+        with open(os.path.join(out2, "leaks.tsv")) as fh:
+            tsv = fh.read()
+        check(secs < 4, f"a stalled mirror clone ends at CLONE_TIMEOUT, not after the 5 s sleep: {secs:.1f}s")
+        check(rc == 1 and tsv.splitlines()[1:] == ["r\t\t\tERROR:RuntimeError"], f"one ERROR row, exit 1: rc={rc} {tsv!r}")
     print(f"Tests: {ok}/{ok}")
     return 0
 

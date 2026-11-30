@@ -4,8 +4,8 @@ REVIEW_SCORECARD (other variables pass through); an empty repo is skipped withou
 same-named repos (two local paths, or two orgs) keep separate state and each reports its own findings; a repo's rows reach stdout before save() records them as seen (a block-buffered stdout is flushed
 first); the hub's "set REVIEW_TEST_CMD to run it" rows (repo-local tsc, eslint-security, psalm, ansible-lint, checkov, tflint) are
 non-blocking ENV gaps whose texts match review_checks.sh. AUDIT_SWEEP_PY=<path> tests another copy (used to prove the cases fail
-before the change). No network; temp dirs are removed."""
-import contextlib, importlib.util, io, os, subprocess, sys, tempfile
+before the change). A stalled --org clone (fake `git` that sleeps) ends at CLONE_TIMEOUT as an ERROR row without argv, exit 1, state untouched; a hung hub ends at SCAN_TIMEOUT the same way. No network; temp dirs are removed."""
+import contextlib, importlib.util, io, json, os, subprocess, sys, tempfile, time
 
 D = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".claude", "skills", "deep-code-review", "scripts")
 S = os.environ.get("AUDIT_SWEEP_PY") or os.path.join(D, "audit_sweep.py")
@@ -189,8 +189,62 @@ def test_same_name_repos_apart(t):
     check(got == [["o1/acme", "first"], ["o2/acme", "first"]], f"two orgs with one repo name keep separate state: {got}")
 
 
+def run_main(argv, **patch):
+    """a.main() with `patch` attributes of audit_sweep and argv swapped in, restored afterwards: (rc, stdout, seconds)."""
+    saved = {k: getattr(a, k, None) for k in patch}
+    real_argv, out, t0 = sys.argv, io.StringIO(), time.time()
+    for k, v in patch.items():
+        setattr(a, k, v)
+    sys.argv = ["audit_sweep.py", *argv]
+    try:
+        with contextlib.redirect_stdout(out):
+            rc = a.main()
+    finally:
+        sys.argv = real_argv
+        for k, v in saved.items():
+            setattr(a, k, v)
+    return rc, out.getvalue(), time.time() - t0
+
+
+def test_clone_timeout(t):
+    os.makedirs(os.path.join(t, "bin"))
+    with open(os.path.join(t, "bin", "git"), "w") as fh:
+        fh.write("#!/bin/sh\nexec sleep 5\n")
+    os.chmod(os.path.join(t, "bin", "git"), 0o755)
+    state = os.path.join(t, "s.json")
+    seed = '{"known": {"sha": "abc"}}'
+    with open(state, "w") as fh:
+        fh.write(seed)
+    real_path = os.environ["PATH"]
+    os.environ["PATH"] = os.path.join(t, "bin") + os.pathsep + real_path
+    url = "https://example.com/acme/r.git"
+    try:
+        rc, out, secs = run_main(["--org", "acme", "--token-env", "NOPE", "--state", state], list_repos=lambda org, tok: [("r", url)], CLONE_TIMEOUT=1)
+    finally:
+        os.environ["PATH"] = real_path
+    check(secs < 4, f"a stalled clone ends at CLONE_TIMEOUT, not after the 5 s sleep: {secs:.1f}s")
+    rows = [l.split("\t") for l in out.splitlines()[1:]]
+    check(len(rows) == 1 and rows[0][:2] == ["acme/r", "ERROR"] and rows[0][3] == "RuntimeError: clone timed out", f"one ERROR row: {rows}")
+    check(not any(x in out for x in (url, "audit-sweep-", "sleep", "git ")), f"the row carries no argv, URL or temp dir: {out!r}")
+    check(rc == 1, f"exit 1: rc={rc}")
+    with open(state) as fh:
+        check(json.load(fh) == json.loads(seed), "state untouched")  # parsed, not bytes: save() rewrites the file with the same entries
+
+
+def test_scan_timeout(t):
+    p, wrap = repo(t), os.path.join(t, "checks.sh")
+    with open(wrap, "w") as fh:
+        fh.write("exec sleep 5\n")
+    rc, out, secs = run_main(["--local", p, "--state", os.path.join(t, "s.json")], CHECKS=wrap, SCAN_TIMEOUT=1)
+    check(secs < 4, f"a hung hub ends at SCAN_TIMEOUT, not after the 5 s sleep: {secs:.1f}s")
+    rows = [l.split("\t") for l in out.splitlines()[1:]]
+    check(len(rows) == 1 and rows[0][1] == "ERROR" and rows[0][3] == "RuntimeError: scanner timed out", f"one ERROR row: {rows}")
+    check(rc == 1, f"exit 1: rc={rc}")
+    check(not os.path.exists(os.path.join(t, "s.json")) or not json.load(open(os.path.join(t, "s.json"))), "state untouched")
+
+
 for f in (test_scanner_env_scrubbed, test_rows_flushed_before_save, test_project_code_rows_are_env_gaps, test_permanent_rows_are_env_gaps,
-          test_periodic_full, test_empty_repo_skipped, test_same_name_repos_apart):
+          test_periodic_full, test_empty_repo_skipped, test_same_name_repos_apart, test_clone_timeout, test_scan_timeout):
     with tempfile.TemporaryDirectory() as t:
         f(t)
 print(f"Tests: {ok}/{ok}")
