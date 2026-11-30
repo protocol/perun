@@ -429,6 +429,7 @@ def run(a, st=None) -> dict:
             rec["voided_objections"] += [x for x in d["attacks"] if x not in good]
             if good:
                 final[i] = d["verdict"]
+                answers[i]["moved"] = {"raw": raw.strip(), "would": d["would_change_it"]}
     tally = {v: final.count(v) for v in VERDICTS}
     top = max(tally.values())
     tied = [v for v in VERDICTS if tally[v] == top]
@@ -450,11 +451,16 @@ def run(a, st=None) -> dict:
     if a.origin == "owner-request" and verdict == "HOLD":
         verdict = "REVISE"  # schema: owner-request + HOLD is illegal
         basis += "; owner-request cannot HOLD, so HOLD becomes REVISE"
+    if a.delegated and verdict == "PASS_TO_USER":
+        verdict = "REVISE"  # the operator delegated every decision: the agent may not park work on the user
+        basis += "; delegated: PASS_TO_USER becomes REVISE; the reasons to ask the user stay in dissent"
     dissent = [x for x, f in zip(answers, final) if f != verdict]
+    tag = "round 1: " if rec["critique_ran"] else ""  # a seat that changed its vote is quoted from the critique round; the rest keep round 1
+    text = lambda x, k: x["moved"][k] if "moved" in x else (tag + x[k] if x[k] else x[k])
     rec.update(verdict=verdict, tally=tally, verdict_basis=basis,
                confidence=round((top / n) * (sum(x["share"] for x in answers) / n) * (n / len(lenses)), 3),
-               dissent=[x["raw"] for x in dissent],
-               what_would_change_it=[x["would"] for x in answers if x["would"]] or
+               dissent=[text(x, "raw") for x in dissent],
+               what_would_change_it=[w for w in (text(x, "would") for x in answers) if w] or
                ["UNVERIFIED: no reviewer stated a checkable condition"])
     twin = {}
     if a.twin:  # the evil twin: pre-mortem and strongest dissent against the decision, kept as the minority report
@@ -539,6 +545,8 @@ def main(argv=None) -> int:
     ap.add_argument("--option", action="append", help=f"an option to score, a short token ({TOKEN_RULE}) since every seat repeats it as a JSON key, e.g. ship (repeat the flag; do-nothing is always added; include the claim)")
     ap.add_argument("--criteria", action="append", help="name:weight,... fixed before scoring; required with --option; repeat the flag or comma-separate")
     ap.add_argument("--chair", help="a lens name: breaks ties in the verdict tally and the option scores")
+    ap.add_argument("--delegated", action="store_true", help="the operator delegated every decision: PASS_TO_USER becomes REVISE (decision unchanged, verdict_basis names the rewrite). "
+                    "Never use for classes the operator reserves (production deploys, spend, permission changes): the caller keeps PASS_TO_USER there")
     ap.add_argument("--twin", action="store_true", help="add the evil twin: pre-mortem and strongest dissent")
     ap.add_argument("--stakes", choices=("low", "medium", "high"),
                     help="low or medium skips the council (NOT_CONVENED, exit 4, no seat called) only if --reversibility easy is also given; high, or no --reversibility, convenes")
