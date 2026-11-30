@@ -455,6 +455,12 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: bash scripts/ci-gates.sh size-ratchet --base "$BASE_SHA" --config scripts/size-budgets.tsv .
 
+      # Scorecard schema, staleness and floor ratchet only; instruments never run in CI.
+      - name: Scorecard floors ratchet
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 .claude/skills/deep-code-review/scripts/coverage_ledger.py --scorecard .perun/scorecard.json --base "$BASE_SHA"
+
       # The rule-enforcement baseline may only grow with a
       # `rule-baseline-raise: <reason>` commit-message line.
       - name: Rule baseline ratchets down
