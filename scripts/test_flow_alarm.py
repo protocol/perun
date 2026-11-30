@@ -1080,7 +1080,7 @@ class Lanes(unittest.TestCase):
         self.assertEqual((rc, err), (0, ""))  # the new PR is in `api`, which has room
         self.assertEqual([a[0] for a, _, _ in self.calls], ["pr", "pr", "api"])  # the first list, the wide list, the compare: no third list
         self.assertEqual([(a[a.index("--limit") + 1], a[-1]) for a, _, _ in self.calls[:2]],
-                         [("100", "isDraft,statusCheckRollup,headRefName"), ("500", "isDraft,statusCheckRollup,headRefName,files,changedFiles")])
+                         [("100", "number,labels,baseRefName,isDraft,statusCheckRollup,headRefName"), ("500", "number,labels,baseRefName,isDraft,statusCheckRollup,headRefName,files,changedFiles")])
         branch(self.repo, "w1", {"web/a.ts": "x\n"})
         rc, _, _ = self.inproc([100.0] * 5, first, recount=wide)  # the new PR is in `web`, which holds the 3 ready PRs
         self.assertEqual((rc, self.last(), len(self.calls)), (2, ("web", 3), 3))
@@ -1117,7 +1117,7 @@ class Lanes(unittest.TestCase):
             self.assertEqual(self.inproc([100.0] * 4, first)[0], 0)  # `api` has room
             self.assertEqual([a[0] for a, _, _ in self.calls], ["pr", "api", "pr"])  # the first list, the compare, the recount's list
             self.assertEqual([a[a.index("--limit") + 1] for a, _, _ in self.calls if a[0] == "pr"], ["100", "500"])
-            self.assertEqual(self.calls[2][0][-1], "isDraft,statusCheckRollup,headRefName,files,changedFiles")
+            self.assertEqual(self.calls[2][0][-1], "number,labels,baseRefName,isDraft,statusCheckRollup,headRefName,files,changedFiles")
 
     def inproc(self, ticks, prs=None, recount=None, command="gh pr create --title x", compare=None, judged=None, lanes=LANES, wide=None):
         """fa.hook() in this process on `command`, in the repo's current branch, with real git reads, at a cap of 2. `gh_json` logs
@@ -1176,8 +1176,8 @@ class Lanes(unittest.TestCase):
         self.assertEqual((t1, t2, t3), (10, 13.0, 11.0))  # the first read keeps its 10 s; each recount call gets what is left of 15 s
         self.assertEqual((compare[0], cwd), ("api", str(self.repo)))  # gh resolves {owner}/{repo} where the command runs
         self.assertEqual((first[first.index("--limit") + 1], recount[recount.index("--limit") + 1]), ("100", "500"))
-        self.assertEqual(first[-1], "isDraft,statusCheckRollup,headRefName")  # the first call stays light
-        self.assertEqual(recount[-1], "isDraft,statusCheckRollup,headRefName,files,changedFiles")  # the same fields, and the files
+        self.assertEqual(first[-1], "number,labels,baseRefName,isDraft,statusCheckRollup,headRefName")  # the first call stays light
+        self.assertEqual(recount[-1], "number,labels,baseRefName,isDraft,statusCheckRollup,headRefName,files,changedFiles")  # the same fields, and the files
         self.assertEqual(self.inproc([100.0, 113.0, 113.0, 113.0], web)[0], 0)  # 2 s left: both calls are made
         self.assertEqual([t for _, t, _ in self.calls], [10, 2.0, 2.0])
         rc, err, _ = self.inproc([100.0, 113.5, 113.5], web)  # under 2 s left for the compare: no lane, no recount, the deny stands
@@ -1292,7 +1292,7 @@ class WideRead(unittest.TestCase):
         (first, t1, _), (second, t2, _) = self.calls
         self.assertEqual((t1, t2), (10, 11.0))  # the first read keeps its 10 s; the second gets what is left of 15 s
         self.assertEqual((first[first.index("--limit") + 1], second[second.index("--limit") + 1]), ("100", "500"))
-        self.assertEqual((first[-1], second[-1]), ("isDraft,statusCheckRollup,headRefName",) * 2)  # the same fields, no files
+        self.assertEqual((first[-1], second[-1]), ("number,labels,baseRefName,isDraft,statusCheckRollup,headRefName",) * 2)  # the same fields, no files
         self.assertEqual(self.inproc([100.0, 113.0], self.FIRST, wide=wide, lanes=None)[0], 2)  # 2 s left: the read is made
         self.assertEqual([t for _, t, _ in self.calls], [10, 2.0])
         self.assertEqual(self.inproc([100.0, 113.5], self.FIRST, wide=wide, lanes=None)[0], 0)  # under 2 s left: skipped, 1 ready passes

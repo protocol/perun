@@ -12,12 +12,63 @@ Optional top-level `"require_files": [".env.production"]`: each missing path pri
 `cheap` defaults false; `timeout` seconds defaults to 600. Per-gate wall time is merged into --cache (default
 .preflight-times.json, keep it gitignored) and the 3 slowest gates of this run print last, to show what to make cheap.
 Output, one line per gate: PASS | FAIL (exit N) | TIMEOUT | COULD_NOT_RUN (command not startable) | SKIPPED.
+`--check-held BASE` first refuses (exit 1) a HEAD that carries a held PR's work (`held_refusals`), exit 3 when it cannot read the hold state.
 Exit: 0 all ran and passed; 1 any FAIL/TIMEOUT; 3 any COULD_NOT_RUN or SKIPPED with no FAIL; 2 bad config.
 After the gates, `clock_lint.py` and `env_lint.py` (`--base origin/main`) run as advisory steps (`WARN clock_lint ...` / `WARN env_lint ...` lines; no exit effect; silently skipped when origin/main or a repo is absent).
 A gate that cannot start is never a pass. Timeouts use subprocess timeout only: the direct child is killed, but
 grandchildren it spawned are NOT (no process-group kill); keep gate commands single-process or self-limiting.
 """
 import argparse, json, os, shlex, subprocess, sys, tempfile, time
+
+
+def _git(*a, inp=None, env=None):
+    p = subprocess.run(["git", *a], input=inp, capture_output=True, text=True, env=env)
+    return p.returncode, p.stdout
+
+
+def _patch_ids(range_):
+    """Stable patch-ids of the non-merge commits in `range_` (empty on any git failure)."""
+    rc, log = _git("log", "-p", "--no-color", "--no-merges", range_)
+    return {l.split()[0] for l in _git("patch-id", "--stable", inp=log)[1].splitlines() if l.strip()} if rc == 0 else set()
+
+
+def held_refusals(base="origin/main", remote="origin"):
+    """Refusal lines (#2546), one per open hold-labelled PR whose work HEAD carries; [] when none, with each line naming the held PR and
+    the two ways out. The same screen as merge_train.py's `carries`, run before a reviewer approval: HEAD shares a patch-id with the held
+    PR's own commits (a merged branch, a merge of an older head and a cherry-pick all match), or the held diff reverse-applies to HEAD's tree
+    (squash or amend). The hold list is policy `hold_labels` (default do-not-merge; an unreadable policy raises); the open PRs come from `gh pr list` ($PERUN_GH names
+    another gh). The held PR HEAD is itself (same head or branch) is skipped. Side effects: fetches each held head into refs/perun-hold/N.
+    Raises RuntimeError when the policy, gh or a fetch fails (fail closed: an unread hold state proves nothing)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    try:
+        import perun_policy
+        hold = {h.strip().casefold() for h in perun_policy.load()["hold_labels"]}
+    except Exception as e:  # fail closed, as merge_train._held: an unreadable policy must not mean "no hold labels"
+        raise RuntimeError(f"policy unreadable ({e})") from e
+    p = subprocess.run([os.environ.get("PERUN_GH", "gh"), "pr", "list", "--state", "open", "--limit", "500", "--json",
+                        "number,headRefOid,headRefName,labels"], capture_output=True, text=True)
+    if p.returncode:
+        raise RuntimeError(f"gh pr list failed: {p.stderr.strip()}")
+    me, mine = _git("rev-parse", "HEAD")[1].strip(), _git("rev-parse", "--abbrev-ref", "HEAD")[1].strip()
+    ids, out = _patch_ids(f"{base}..HEAD"), []
+    for pr in json.loads(p.stdout or "[]"):
+        n = pr["number"]
+        if not hold & {str(l.get("name", "")).strip().casefold() for l in pr.get("labels") or []} or pr["headRefOid"] == me or pr["headRefName"] == mine:
+            continue
+        ref = f"refs/perun-hold/{n:d}"
+        if _git("fetch", "--quiet", "--no-tags", remote, f"+refs/pull/{n:d}/head:{ref}")[0]:
+            raise RuntimeError(f"cannot fetch held PR #{n}")
+        how = "a cherry-pick of" if ids & _patch_ids(f"{base}..{ref}") else ""
+        if not how:
+            patch = _git("diff", "--no-renames", "--binary", f"{base}...{ref}")[1]
+            with tempfile.TemporaryDirectory() as d:
+                env = {**os.environ, "GIT_INDEX_FILE": os.path.join(d, "index")}
+                if patch and _git("read-tree", "HEAD", env=env)[0] == 0 and _git("apply", "--cached", "--check", "-R", inp=patch, env=env)[0] == 0:
+                    how = "a copy of"
+        if how:
+            out.append(f"REFUSED held-carry: carries {how} held PR #{n}; ways out: land #{n} first once its hold lifts, "
+                       f"or rebuild this branch from {base} without its commits")
+    return out
 
 
 def run_gate(g):
@@ -104,9 +155,20 @@ def main(argv=None):
     ap.add_argument("--all", action="store_true", help="run expensive gates even if a cheap gate failed")
     ap.add_argument("--cache", default=".preflight-times.json")
     ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--check-held", metavar="BASE", help="first refuse (exit 1) when HEAD carries the work of an open hold-labelled PR; "
+                    "BASE is the ref it branched from (origin/main); with no CONFIG, only this check runs")
     a = ap.parse_args(argv)
     if a.selftest:
         return selftest() or 0
+    if a.check_held:
+        try:
+            refused = held_refusals(a.check_held)
+        except (OSError, ValueError, KeyError, RuntimeError) as e:
+            print(f"preflight: hold check could not run: {e}", file=sys.stderr)
+            return 3
+        print("\n".join(refused))
+        if refused or not a.config:
+            return 1 if refused else 0
     try:
         cfg = json.load(open(a.config))
         gates = cfg["gates"]

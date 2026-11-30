@@ -3,6 +3,33 @@
 All notable changes to this repository are documented here. Format loosely
 follows Keep a Changelog; versioning follows Semantic Versioning.
 
+## [1.673.0] — 2026-11-30
+
+### Fixed
+
+- `veche.py` now records a dropped evil twin's real stop reason (for example `cmd exit 2` or `cmd timeout`) instead of always `unparseable or empty dissent`.
+- `share_learning.py` docstring lists the flags the CLI accepts (`--allow-repo`, `--send`) and no longer names a `--dry-run` flag it rejects.
+- `audit_sweep.py` gap-cause test uses the real emitter texts from `review_checks.sh`; `tool-hub.md` names the file and `<n> not-checked: <class> <k>` columns of GAP/ENVGAP rows.
+- size-budget-raise: .claude/skills/deep-code-review/references/tool-hub.md 72655→72789 GAP/ENVGAP row columns named in the audit sweep entry
+
+### Fixed
+
+- `pipe_mask_guard.py` no longer warns on read-only commands (search, print, list, read-only version control) or on a gate word in an earlier command. It now splits the command on separators and newlines, checks each pipeline stage, and handles heredocs, comments, quoted strings, `$(...)` bodies and `sh -c` bodies; a `sh -c` body piped to a reader is caught. Gate runs through a renamed temp copy or a `$`-path are still caught. The pipefail/PIPESTATUS skip is unchanged.
+ A `find` stage now also checks each `-exec`/`-execdir`/`-ok`/`-okdir` body, and a `}`, `fi`, `done` or `esac` piped to a reader checks the compound body it closes.
+
+### Added
+- `.perun/scorecard.json`: a per-repo scorecard of measured rows (value, commit, date, floor, target, direction) with six rows for this repo, each backed by a free offline instrument.
+- `coverage_ledger.py --scorecard FILE [--base REF]`: validates the scorecard (schema, staleness against HEAD, floors past their limit) and ratchets floors so a floor can only loosen with a new dated `floor_change`. CI runs it next to the size-budget ratchet.
+
+### Changed
+- The non-coder summary in `report-format.md` now shows a measured view (PASS, below target, FAIL, UNMEASURED per area, the worst one sets the verdict) instead of a judged seven-area traffic-light table. The one-line verdict keeps its three status words, now derived from those states. The example report and leader docs follow.
+
+### Added
+
+- CWE-639 (OWASP API1:2023, broken object-level authorization) and CWE-770 (OWASP API4:2023, unrestricted resource consumption) are now wired in the standards gate, with a JavaScript and a Python semgrep taint rule each (`perun.js.idor-no-identity`, `perun.py.idor-no-identity`, `perun.js.unbounded-size`, `perun.py.unbounded-size` in `templates/semgrep-taint/authz-limits.yml`). The first reports a request id reaching a by-id lookup, update or delete in a handler that never reads the caller's identity; the second reports a request number reaching an allocation, loop bound or page size with no clamp. Guarded forms (owner filter, identity read, role middleware, `min` / `Math.min` clamp, bound check) stay silent. New class seeds and annotated fixtures cover vulnerable, guarded and mutant shapes.
+
+size-budget-raise: .claude/skills/deep-code-review/references/standards-coverage.md 13928→14160 four partial rows became wired rows with their probes
+
 ## [1.672.0] — 2026-11-30
 
 ### Fixed

@@ -8,7 +8,7 @@ description: >-
 license: MIT
 metadata:
   author: deep-code-review contributors
-  version: "1.672.0"
+  version: "1.673.0"
 ---
 
 # Agentic delivery
@@ -56,7 +56,7 @@ Use when a change spans build plus QA or security, writers would collide, or the
 | G3 Design | ADRs / contracts: interfaces, NFR budgets, data/security decisions explicit. Shape `references/template-adr.md` |
 | G4 Implement | Tests before or with the change |
 | G5 Verify | Local = affected tests; CI on the exact SHA is the receipt; UI needs headed-browser evidence |
-| G6 Review | Independent of builder; Blocker/Critical block, High needs a named owner |
+| G6 Review | Independent of builder; Blocker/Critical block, High needs a named owner; with hold labels run `preflight.py --check-held <base>` before approving |
 | G7 Integrate | One owner; CI on the exact final SHA |
 | G8 Release | Rollback proven; **owner approves** outward/production action |
 | G9 Prod verify | Served SLOs; rollback on breach |
