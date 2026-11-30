@@ -4,6 +4,7 @@
 
   review_gate.py check <pr> --head SHA [--repo R]   exit 0 ok / off / warn-only; exit 1 only in enforce mode
   review_gate.py receipt <pr> --reviewer R --author A --head SHA   write the receipt file
+  review_gate.py approve <pr> --reviewer R --author A --head SHA [--repo R] [--dry-run]   post the marker as a PR comment
 
 Evidence, either of:
   1. receipt file `$REVIEW_DIR/<pr>.json` (default `.perun/reviews/`) with reviewer, author, head, diff_pass and
@@ -19,7 +20,11 @@ templates/review-tiers.tsv; commit missing locally or any error = stale, re-revi
 Policy `review_gate` (`.perun/policy.json`): `warn` (default, this release: prints WARN, never blocks),
 `enforce` (a PR with no evidence exits 1), `off` (opt out; silent). A malformed policy or a failing `gh` is
 treated as no evidence, never a crash. Side effects: `receipt` writes one file; `check` runs `gh pr view` only
-when no valid receipt exists. Env: GH (default gh), REVIEW_DIR.
+when no valid receipt exists; `approve` runs `gh pr comment` (marker line plus one readable line; refuses a head that
+is not 40 hex, reviewer==author, or a reviewer/author the marker regex cannot read back; any gh failure exits non-zero, nothing claimed; --dry-run prints and posts nothing).
+When `check` finds no evidence but a PR comment names the current head (7+ hex) without the marker (an approval written
+as prose), it prints one WARN naming the exact `approve` command. Known limit: no alarm for long "0 checked" train
+cycles while reviewed changes wait. Env: GH (default gh), REVIEW_DIR.
 """
 from __future__ import annotations
 import argparse
@@ -74,7 +79,8 @@ def valid(reviewer: str, author: str, head: str, want_head: str, gh_author: str 
         and (_same_head(head, want_head) or _tier1_free(head, want_head))
 
 
-def has_evidence(pr: str, head: str = "", repo: str = "", review_dir: Path | None = None) -> bool:
+def has_evidence(pr: str, head: str = "", repo: str = "", review_dir: Path | None = None, seen: list | None = None) -> bool:
+    """True when a receipt or marker comment covers `head`. `seen` (optional) receives (gh_author, comments) from the one gh call."""
     d = review_dir or Path(os.environ.get("REVIEW_DIR", ".perun/reviews"))
     try:
         r = json.loads((d / f"{pr}.json").read_text())
@@ -90,6 +96,8 @@ def has_evidence(pr: str, head: str = "", repo: str = "", review_dir: Path | Non
         if out.returncode and gh_rest.TLS.search(out.stderr or ""):
             print("review_gate: gh TLS failure (OSStatus -26276), no REST fallback for `gh pr view`; treated as no evidence", file=sys.stderr)
         gh_author = ((data.get("author") or {}).get("login")) or ""
+        if seen is not None:
+            seen[:] = [gh_author, data.get("comments") or []]
         for c in data.get("comments") or []:
             for m in MARKER.findall(c.get("body") or ""):
                 if valid(m[0], m[1], m[2], head, gh_author):
@@ -100,6 +108,32 @@ def has_evidence(pr: str, head: str = "", repo: str = "", review_dir: Path | Non
         return False
     except (OSError, ValueError, subprocess.SubprocessError, AttributeError):
         return False
+
+
+def prose_hint(head: str, gh_author: str, comments: list) -> bool:
+    """True when a comment (not by the PR author or a [bot]) without the marker names `head` (7+ hex): an approval written as prose."""
+    try:
+        for c in comments:
+            login = ((c.get("author") or {}).get("login")) or ""
+            body = str(c.get("body") or "")
+            if login == gh_author or login.endswith("[bot]") or MARKER.search(body):
+                continue
+            if any(_same_head(t, head) for t in re.findall(r"[0-9a-f]{7,40}", body.lower())):
+                return True
+    except AttributeError:
+        pass
+    return False
+
+
+def _full_head(head: str) -> str:
+    """40-hex head, resolving a short one via git; `<40-hex head>` when it cannot be resolved."""
+    if re.fullmatch(r"[0-9a-f]{40}", head):
+        return head
+    try:
+        out = subprocess.run(["git", "rev-parse", "--verify", "-q", head + "^{commit}"], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        out = ""
+    return out if re.fullmatch(r"[0-9a-f]{40}", out) else "<40-hex head>"
 
 
 LOCKFILES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "Cargo.lock", "Gemfile.lock", "go.sum", "uv.lock", "composer.lock"}
@@ -134,7 +168,39 @@ def _main(argv: list) -> int:
     r.add_argument("--reviewer", required=True)
     r.add_argument("--author", required=True)
     r.add_argument("--head", required=True)
+    p = sub.add_parser("approve")
+    p.add_argument("pr")
+    p.add_argument("--reviewer", required=True)
+    p.add_argument("--author", required=True)
+    p.add_argument("--head", required=True)
+    p.add_argument("--repo", default="")
+    p.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
+    if a.cmd == "approve":
+        if not re.fullmatch(r"[0-9a-f]{40}", a.head) or not valid(a.reviewer, a.author, a.head, a.head):
+            print("review_gate: head must be 40 hex and reviewer must be non-empty and differ from the author", file=sys.stderr)
+            return 2
+        marker = f"<!-- perun-review reviewer={a.reviewer} author={a.author} head={a.head} diff=pass evil-twin=pass -->"
+        m = MARKER.search(marker)
+        if not m or m.groups() != (a.reviewer, a.author, a.head):
+            print("review_gate: reviewer/author must be single tokens (no spaces) so the marker is readable by check", file=sys.stderr)
+            return 2
+        body = (marker + "\n"
+                f"Independent review: approved head {a.head} (diff pass, evil-twin pass).")
+        if a.dry_run:
+            print(body)
+            return 0
+        cmd = [os.environ.get("GH", "gh"), "pr", "comment", a.pr, "--body", body] + (["--repo", a.repo] if a.repo else [])
+        why = ""
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+            ok = res.returncode == 0
+            why = (res.stderr or "").strip().splitlines()[0] if not ok and (res.stderr or "").strip() else ""
+        except (OSError, subprocess.SubprocessError) as e:
+            ok, why = False, type(e).__name__
+        print(f"review_gate: approval {'posted' if ok else 'NOT posted (gh failed)'} for #{a.pr} at {a.head}" + (f": {why}" if why else ""),
+              file=sys.stderr if not ok else sys.stdout)
+        return 0 if ok else 1
     if a.cmd == "receipt":
         if not valid(a.reviewer, a.author, a.head, a.head):
             print("review_gate: reviewer must be non-empty and differ from the author", file=sys.stderr)
@@ -148,7 +214,8 @@ def _main(argv: list) -> int:
         mode = perun_policy.load()["review_gate"]
     except ValueError:
         mode = "warn"
-    if mode == "off" or has_evidence(a.pr, a.head, a.repo):
+    seen: list = ["", []]
+    if mode == "off" or has_evidence(a.pr, a.head, a.repo, seen=seen):
         return 0
     try:
         skip = perun_policy.load()["lockfile_skip_review"] == "on"
@@ -157,6 +224,9 @@ def _main(argv: list) -> int:
     if skip and a.audit_clean and lockfile_only(a.pr, a.head, a.repo):
         print(f"review_gate: #{a.pr} is lockfile-only with a clean audit diff; separate review lane skipped (lockfile_skip_review=on)", file=sys.stderr)
         return 0
+    if prose_hint(a.head, seen[0], seen[1]):
+        print(f"WARN review_gate: a #{a.pr} comment names head {a.head[:7]} but has no marker (prose approval is not read); run: "
+              f"review_gate.py approve {a.pr} --reviewer <R> --author <A> --head {_full_head(a.head)}" + (f" --repo {a.repo}" if a.repo else ""), file=sys.stderr)
     msg = (f"#{a.pr} has no independent deep-code-review DIFF pass + evil-twin receipt "
            f"(.perun/reviews/{a.pr}.json or a perun-review PR comment from a non-author reviewer)")
     if mode == "enforce":
