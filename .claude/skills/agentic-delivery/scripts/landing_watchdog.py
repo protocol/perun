@@ -254,11 +254,16 @@ def p0_issue(pr):
     return None
 
 
+REOPEN_Q = "query($owner:String!,$repo:String!,$n:Int!){repository(owner:$owner,name:$repo){issue(number:$n){state timelineItems(last:1,itemTypes:[REOPENED_EVENT,CLOSED_EVENT]){nodes{__typename ...on ReopenedEvent{createdAt} ...on ClosedEvent{createdAt}}}}}}"
+
+
 def reopened_at(cwd, n):
-    """Epoch of issue n's latest `reopened` event when it is still open after it (no later `closed`), else None. Raises when gh fails (caller fails closed)."""
-    ev = json.loads(_run(["gh", "api", f"repos/{{owner}}/{{repo}}/issues/{n}/events?per_page=100"], cwd, timeout=30))
-    last = [e for e in ev if e.get("event") in ("reopened", "closed")]
-    return _ts(last[-1]["created_at"]) if last and last[-1]["event"] == "reopened" else None
+    """Epoch of issue n's latest reopen when the issue is OPEN and its last reopen/close timeline event is that reopen, else None. One `gh api graphql` call reads the
+    newest event, so issues with over 100 events are judged on current state. Raises when gh fails or the shape is wrong (caller fails closed)."""
+    out = json.loads(_run(["gh", "api", "graphql", "-f", "query=" + REOPEN_Q, "-F", "owner={owner}", "-F", "repo={repo}", "-F", f"n={int(n)}"], cwd, timeout=30))
+    issue = out["data"]["repository"]["issue"]
+    nodes = issue["timelineItems"]["nodes"]
+    return _ts(nodes[-1]["createdAt"]) if issue["state"] == "OPEN" and nodes and nodes[-1]["__typename"] == "ReopenedEvent" else None
 
 
 def p0_exempt(prs, cwd, now):

@@ -206,12 +206,30 @@ class WipExemption(base.Base):
             raise RuntimeError("gh down")
         self.assertEqual(self.probe_n([self.p0()], boom), 1)  # fail closed
 
-    def test_reopened_at_reads_events(self):
-        ev = lambda *e: json.dumps([{"event": k, "created_at": t} for k, t in e])
-        for events, want in ((ev(("closed", "2026-01-01T00:00:00Z"), ("reopened", "2026-01-02T00:00:00Z")), lw._ts("2026-01-02T00:00:00Z")),
-                             (ev(("reopened", "2026-01-02T00:00:00Z"), ("closed", "2026-01-03T00:00:00Z")), None), (ev(), None)):
-            with mock.patch.object(lw, "_run", return_value=events):
-                self.assertEqual(lw.reopened_at(".", 7), want)
+    def issue_json(self, state, *nodes):
+        return json.dumps({"data": {"repository": {"issue": {"state": state, "timelineItems": {"nodes": list(nodes)}}}}})
+
+    def exempt(self, out):
+        with mock.patch.object(lw, "_run", return_value=out):
+            return lw.p0_exempt([self.p0(7)], ".", time.time())
+
+    def test_reopened_at_reads_last_timeline_item(self):
+        iso = lambda ago: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - ago))
+        reopen, closed = {"__typename": "ReopenedEvent", "createdAt": iso(HOUR)}, {"__typename": "ClosedEvent", "createdAt": iso(HOUR)}
+        self.assertEqual(self.exempt(self.issue_json("OPEN", reopen)), 1)
+        self.assertEqual(self.exempt(self.issue_json("CLOSED", reopen)), 0)  # since closed
+        self.assertEqual(self.exempt(self.issue_json("OPEN", closed)), 0)
+        self.assertEqual(self.exempt(self.issue_json("OPEN")), 0)
+        self.assertEqual(self.exempt("not json"), 0)  # fail closed
+        with mock.patch.object(lw, "_run", return_value="{}"), self.assertRaises(Exception):
+            lw.reopened_at(".", 7)
+
+    def test_reopened_at_one_graphql_call(self):
+        with mock.patch.object(lw, "_run", return_value=self.issue_json("OPEN")) as m:
+            lw.reopened_at(".", 7)
+        argv = m.call_args[0][0]
+        self.assertEqual(argv[:3], ["gh", "api", "graphql"])
+        self.assertIn("n=7", argv)
 
 
 class Pregate(unittest.TestCase):
