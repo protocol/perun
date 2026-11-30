@@ -30,6 +30,10 @@ Known limits (fix: capture then echo the exit code):
   (a temp copy, install.sh, land-release.sh), is not seen;
 - $(...) with parentheses inside quotes, and nested double quotes inside "$(...)", are
   not parsed;
+- heredoc bodies are never read;
+- a compound whose closer carries more than a redirect before the pipe, a `case` body with
+  pattern labels (`a) cmd`), and a closer on a different line than its pipe are not matched
+  to their opener reliably (the body may be missed or over-fire);
 - a diff of two files whose names hold a gate word fires (a golden-file diff is a real
   test).
 """
@@ -57,6 +61,9 @@ READ_ONLY = re.compile(PREFIX + r"(?:grep|egrep|rg|ugrep|cat|ls|find|head|tail|s
                        + GITOPT + r"(?!" + GITGATE + r")[a-z][\w-]*)\b")
 VARRUN = re.compile(PREFIX + r"(?:(?:ba|z)?sh|python3?)\s+(?:-\S+\s+)*\"?\$")  # a script run from a $-path
 OUTER = re.compile(r"(?:\s*\d*>>?&?\s*[^\s|;&]+)*\s*\|(?!\|)" + READER.pattern)  # pipe right after the -c body
+COMPOUND = re.compile(r"(?:(?<=[\s;&|()])|^)(\{|\}|if|fi|for|while|until|select|case|esac|done)(?=[\s;&|()]|$)")
+REDIR = re.compile(r"(?:\s+\d*>>?&?\s*[^\s|;&]+)+$")
+EXEC = re.compile(r"\s-(?:exec|execdir|ok|okdir)\s+(.*?)(?=@EOX@|\s\+(?:\s|$)|$)")
 SAFE = re.compile(r"pipefail|PIPESTATUS|pipestatus")
 MSG = (
     "Pipe masks the gate's exit code: `cmd | tail/head/grep` returns the reader's status, so a failure reads as 0. "
@@ -75,7 +82,7 @@ def _flatten(q):
 
 
 def _texts(cmd):
-    s = HEREDOC.sub(r"\1", cmd.replace("\\\n", " "))
+    s = HEREDOC.sub(r"\1", cmd.replace("\\\n", " ")).replace("\\;", " @EOX@ ")  # find's \; must not split
     s = re.sub(r"\|[ \t]*\n", "| ", s)
     texts, n = [], 1
     while n:  # innermost $(...) / `...` first; each body is checked as its own command list
@@ -83,11 +90,37 @@ def _texts(cmd):
     return [s] + texts
 
 
+def _compound(t):
+    """Yield (body stage, reader text) for each `} | tail`, `fi | tail`, `done | tail`, `esac | tail`."""
+    stack, opener = [], {}
+    for m in COMPOUND.finditer(t):
+        if m.group(1) in ("}", "fi", "done", "esac"):
+            if stack:
+                opener[m.end()] = stack.pop()
+        else:
+            stack.append(m.start())
+    for p in PIPE.finditer(t):
+        left = REDIR.sub("", t[:p.start()]).rstrip()
+        if opener.get(len(left)) is not None and READER.match(t, p.end()):
+            for seg in SEP.split(t[opener[len(left)]:len(left)]):
+                for st in PIPE.split(seg):
+                    yield st, t[p.end():]
+
+
 def _pairs(texts):
     for text in texts:
-        for seg in SEP.split(QUOTED.sub(_flatten, text)):
+        t = QUOTED.sub(_flatten, text)
+        for seg in SEP.split(t):
             st = PIPE.split(seg)
             yield from zip(st, st[1:])
+        yield from _compound(t)
+
+
+def _bad(stage):
+    """A stage that runs a gate: its own words, or a find -exec body, unless read-only."""
+    if re.match(r"\s*(?:for|select|case)\b", stage):
+        return False
+    return any(WORD.search(c) and not READ_ONLY.match(c) for c in [stage] + EXEC.findall(stage))
 
 
 def _stages(cmd):
@@ -100,7 +133,7 @@ def firing_stage(cmd, depth=0):
     """Return the pipeline stage whose exit code a reader masks, or None."""
     texts = _texts(cmd)
     for g, r in _pairs(texts):
-        if WORD.search(g) and not READ_ONLY.match(g) and READER.match(r):
+        if _bad(g) and READER.match(r):
             return g
     for text in texts if depth < 2 else ():  # raw text: the -c body is still quoted here
         for m in SHELL_C.finditer(text):
@@ -108,7 +141,7 @@ def firing_stage(cmd, depth=0):
             if g:
                 return g
             # sh -c '<gate>' | tail: the reader masks the whole body's exit code
-            if OUTER.match(text, m.end()) and any(WORD.search(st) and not READ_ONLY.match(st) for st in _stages(m.group(1)[1:-1])):
+            if OUTER.match(text, m.end()) and any(_bad(st) for st in _stages(m.group(1)[1:-1])):
                 return m.group(0)
     # a renamed copy (bash "$T/t.sh" after sed ... test-x.sh > "$T/t.sh") counts when the command names a gate word
     if any(WORD.search(QUOTED.sub(_flatten, t)) for t in texts):

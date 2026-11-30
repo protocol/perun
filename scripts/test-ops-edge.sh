@@ -78,7 +78,8 @@ import json, os, subprocess, sys
 FIRE = ["python -m pytest|tail", "npx vitest|tail", "uv run pytest|tail", "sudo -u x pytest|tail", "if c; then pytest|tail; fi",
  "(pytest|tail)", "{ pytest|tail; }", "x=$(pytest|tail)", "cat f | xargs pytest | tail", "head f | npm test | tail",
  'git commit -m "a; b" | tail', "pytest \\\n  -q | tail", 'R="$(make test 2>&1 | tail -5)"', "gh pr merge 5 --squash | tail",
- "pytest |& tail", "cd x && pytest | tail", "go test ./... | tail", "docker compose run app pytest | tail",
+ "pytest |& tail",  # bash4-ok: quoted fixture text, not shell syntax
+ "cd x && pytest | tail", "go test ./... | tail", "docker compose run app pytest | tail",
  "git -C /x push gh y 2>&1 | tail -3", "git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push gh x 2>&1 | tail -3",
  "bash scripts/run-ci-tests.sh --affected origin/main | tail -5", "bash .git/hooks/pre-push | tail -3 && git push gh x",
  "python3 - <<'X'\nprint(1)\nX\npytest | tail", "pytest -q 2>&1 |\n  tail -5", 'bash -c "pytest | tail"', "sh -c 'npm test|tail'",
@@ -99,9 +100,14 @@ QUIET += ["# run pytest | tail later\nls", 'grep -E "$P|test" f | head']
 FIRE7 = ['T=$(mktemp -d "$X/a"); sed -e "s#^Y=.*#Y=\\"$T\\"#" scripts/test-train-gate.sh > "$T/t.sh" 2>&1; bash "$T/t.sh" 2>&1 | tail -3']
 FIRE += ["python3 scripts/test_audit_sweep.py 2>&1 | tail -3", "python3 -I scripts/comms_lint.py --kind pr --file x.md 2>&1 | tail -2"]
 QUIET += ["ls tests/test_data | head", "python3 scripts/latest_report.py | tail"]
-FIRE += ["bash -c 'pytest -q' | tail", "bash -lc 'cd x && make test' 2>&1 | tail -3", "timeout 60 bash -c 'npm test' |& tail",
+FIRE += ["bash -c 'pytest -q' | tail", "bash -lc 'cd x && make test' 2>&1 | tail -3", "timeout 60 bash -c 'npm test' |& tail",  # bash4-ok: quoted fixture text, not shell syntax
  'bash -c "pytest" > o 2>&1 | tail']
 QUIET += ["sh -c 'echo test' | tail", "bash -c 'cat test.log' | head"]
+FIRE += ["find . -name '*_test.py' -exec pytest {} + | tail", "find . -exec make {} \\; | tail", "find . -execdir pytest {} + | tail",
+ "find . -ok make {} \\; | tail", "{ npm test; } | tail", "if make; then :; fi | tail",
+ "for f in a b; do pytest $f; done | tail", "while true; do make; break; done | head"]
+QUIET += ["find . -name x | head", "find tests -name '*.py' -exec wc -l {} + | tail", "find . -type f -exec grep -l foo {} + | head",
+ "{ ls; } | tail", "if true; then echo hi; fi | head", "if grep -q test f; then echo ok; fi | tail"]
 def rc(c):
     p = subprocess.run([sys.executable, "-I", os.environ["PIPE_MASK_GUARD"]], input=json.dumps({"tool_input": {"command": c}}),
                        env={**os.environ, "PIPE_MASK_MODE": "block"}, capture_output=True, text=True)
@@ -111,7 +117,7 @@ for b in bad:
     print("  pmg corpus miss:", b)
 sys.exit(1 if bad else 0)
 PY
-ok $? "pipe_mask_guard: 45 firing and 31 quiet corpus cases"
+ok $? "pipe_mask_guard: 53 firing and 37 quiet corpus cases"
 
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
