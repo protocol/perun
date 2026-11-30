@@ -408,6 +408,8 @@ def index_targets(root: Path) -> dict[Path, str]:
 
 def cmd_generate(root: Path) -> int:
     for path, content in sorted(index_targets(root).items()):
+        if path.exists() and path.read_text(encoding="utf-8") == content:  # up to date: no rewrite (mtime kept, works on a read-only tree)
+            continue
         path.write_text(content, encoding="utf-8")
         print(f"wrote {path.relative_to(root)}")
     return 0
