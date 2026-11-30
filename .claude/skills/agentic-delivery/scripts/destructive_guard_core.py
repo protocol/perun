@@ -667,6 +667,37 @@ def _sqlite(texts, depth):
 WINABS = re.compile(r"[A-Za-z]:|\\\\|%\w+%|\$env:", re.I)
 
 
+WREDIR = re.compile(r"""(?<!>)>>?\s*["']?(?<![\w/])\$(?:\{(\w+)\}|(\w+))["']?/""")
+WCMD = re.compile(r"\b(tee|mkdir|cp|mv)\b([^;&|\n]*)")
+WTOK = re.compile(r"""["']?\$(?:\{(\w+)\}|(\w+))["']?/""")
+
+
+def _unset_write_vars(cmd):
+    """Names of variables that start a write target but are neither assigned earlier in `cmd` nor set in this process's
+    environment. Each tool call is a fresh shell, so such a variable is empty and the write lands at the filesystem root.
+    Targets: a redirect (`>`, `>>`, `2>`, `&>`), any `tee`/`mkdir` argument, the last `cp`/`mv` argument; `$N/..`, `${N}/..`,
+    `"$N"/..`. Assignment forms counted: `N=`, `for N in`, `read [-opts] N`, `select N`. `${N:?}`/`${N:-d}` and positional
+    digits never match. Limits: warn-only (a profile-exported variable can be missing here); heredoc bodies fed to a plain
+    cat/tee are skipped, one fed to a shell or interpreter is not; an assignment in a later segment of a loop is not seen."""
+    cmd, hits = _nodata(cmd), []
+    for m in WREDIR.finditer(cmd):
+        hits.append((m.start(), m.group(1) or m.group(2)))
+    for m in WCMD.finditer(cmd):
+        toks = m[2].split()
+        for t in toks[-1:] if m[1] in ("cp", "mv") else toks:
+            t = WTOK.match(t)
+            if t:
+                hits.append((m.start(), t.group(1) or t.group(2)))
+    out = []
+    for pos, n in sorted(hits):
+        if n.isdigit() or n in os.environ or n in out:
+            continue
+        pre = cmd[:pos]
+        if not re.search(rf"(?<![\w$]){n}=|\b(?:for|select)\s+{n}\b|\bread\s+(?:-\S+\s+)*(?:\w+\s+)*{n}\b", pre):
+            out.append(n)
+    return out
+
+
 def _wintarget(t):
     """A Windows recursive-delete target that is not a plain relative project path (drive, UNC, variable, glob, `.`, `..`, root)."""
     u = t.replace("\\", "/")
@@ -2181,6 +2212,7 @@ def main():
     if not pid:
         try:
             code = _run()
+            sys.stdout.flush()
             sys.stderr.flush()
         except BaseException:
             code = 2
@@ -2224,6 +2256,14 @@ def _run():
         print(f"Blocked destructive command ({why}). Best-effort guard. Owner: to run it anyway, type the "
               "command yourself with the `!` prefix in Claude Code.", file=sys.stderr)
         return 2
+    try:
+        msgs = [f"Warning: write target starts with ${n}, which is not assigned earlier in this command and is not set in the "
+                f"environment. Each tool call is a fresh shell: set {n} in this call or write ${{{n}:?}} so an unset variable stops the command."
+                for n in _unset_write_vars(cmd)]
+    except Exception:
+        msgs = []  # a warning must never block
+    if msgs:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "\n".join(msgs)}}))
     return 0
 
 

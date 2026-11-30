@@ -347,7 +347,8 @@ def check(cwd, expect_branch=None, default_branch=None, git="git", allow_any_bra
             f"LANE_GUARD REFUSE: live process(es) {sorted(occ_pids)} have cwd inside {top}; "
             "confirm the previous agent terminated before reusing this worktree"
         )
-    return OK, f"LANE_GUARD OK: linked worktree {top} on branch '{branch}'"
+    scope = f" ({lane_liveness.OWN_TREE_ONLY})" if lane_liveness.OWN_TREE_ONLY in (occ_detail or "") else ""
+    return OK, f"LANE_GUARD OK{scope}: linked worktree {top} on branch '{branch}'"
 
 
 BANLIST = ".banlist.local.txt"

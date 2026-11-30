@@ -124,6 +124,9 @@ DEFAULT_QUIET_MINUTES = 20.0
 DEFAULT_SAMPLE_SECONDS = 0.5
 
 
+OWN_TREE_ONLY = "occupancy scope: own process tree only"
+
+
 def _pid_alive(pid: int) -> bool:
     """True iff a process with this pid exists (see the zombie caveat above)."""
     try:
@@ -140,9 +143,12 @@ def _pid_alive(pid: int) -> bool:
 def _cwd_pids_via_lsof(root: str):
     """pids whose cwd resolves inside `root`, via `lsof -a -d cwd -F pn`.
 
-    Returns (pids, None) on a scan that succeeded, or (None, reason) when the
+    Returns (pids, note) on a scan that succeeded, or (None, reason) when the
     scan is blind: lsof erroring, timing out, or not seeing this process's own
-    pid (the canary that the scan saw this user's processes at all).
+    pid (the canary that the scan saw this user's processes at all). `note` is
+    None, or OWN_TREE_ONLY when every live process lsof listed is this
+    process's own ancestor or descendant (a per-command sandbox hides all
+    others, so "no foreign process" was not actually checked).
     """
     try:
         # cwd="/" so lsof never lists itself as a process inside the lane.
@@ -174,16 +180,39 @@ def _cwd_pids_via_lsof(root: str):
             pids.add(pid)
     if os.getpid() not in seen:
         return None, "lsof ran but did not see this script's own process"
-    return pids, None
+    others = {p for p in seen - process_ancestors() - _descendants() if _pid_alive(p)}
+    return pids, (None if others else OWN_TREE_ONLY)
+
+
+def _descendants(pid=None):
+    """Live descendant pids of `pid` (default: this process) from one `ps -axo pid=,ppid=`; empty when ps fails."""
+    pid = os.getpid() if pid is None else pid
+    try:
+        out = subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    kids = {}
+    for line in out.splitlines():
+        f = line.split()
+        if len(f) == 2 and f[0].isdigit() and f[1].isdigit():
+            kids.setdefault(int(f[1]), []).append(int(f[0]))
+    found, todo = set(), [pid]
+    while todo:
+        for k in kids.get(todo.pop(), ()):
+            if k not in found:
+                found.add(k)
+                todo.append(k)
+    return found
 
 
 def _cwd_pids_via_proc(root: str):
-    """Linux fallback: read /proc/<pid>/cwd. Same (pids, None) / (None, reason) contract as lsof."""
+    """Linux fallback: read /proc/<pid>/cwd. Same (pids, note) / (None, reason) contract as lsof, including OWN_TREE_ONLY
+    when every readable process is this process's own ancestor or descendant."""
     try:
         entries = os.listdir("/proc")
     except OSError:
         return None, "/proc unavailable"
-    pids = set()
+    pids, seen = set(), set()
     saw_self = False
     for name in entries:
         if not name.isdigit():
@@ -192,13 +221,15 @@ def _cwd_pids_via_proc(root: str):
             cwd = os.readlink(f"/proc/{name}/cwd")
         except OSError:
             continue
+        seen.add(int(name))
         if int(name) == os.getpid():
             saw_self = True
         if same_tree(cwd, root):
             pids.add(int(name))
     if not saw_self:
         return None, "/proc listed but this script's own cwd was unreadable"
-    return pids, None
+    others = {p for p in seen - process_ancestors() - _descendants() if _pid_alive(p)}
+    return pids, (None if others else OWN_TREE_ONLY)
 
 
 def _inside(candidate: str, root: str) -> bool:
@@ -253,13 +284,13 @@ def cwd_pids(root: str):
     if shutil.which("lsof"):
         found, why = _cwd_pids_via_lsof(root)
         if found is not None:
-            return found - {os.getpid()}, "lsof ok"
+            return found - {os.getpid()}, "lsof ok" + (f" ({why})" if why else "")
         reasons.append(why)
     else:
         reasons.append("lsof not installed")
     found, why = _cwd_pids_via_proc(root)
     if found is not None:
-        return found - {os.getpid()}, "/proc ok"
+        return found - {os.getpid()}, "/proc ok" + (f" ({why})" if why else "")
     reasons.append(why)
     return None, "BLIND (" + "; ".join(reasons) + ")"
 
