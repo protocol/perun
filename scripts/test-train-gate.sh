@@ -61,7 +61,10 @@ done
 
 # the periodic lease refresh must keep the train kind (it once rewrote it as heavy, so train_gate stopped counting runs past 10 min)
 rm -f "$PERUN_HEAVY_DIR"/*; pol ', "train_gate": "enforce"'
-python3 -c "import sys;sys.path.insert(0,'$(dirname "$SR")');import stage_run;stage_run.BEAT_SECS=1;sys.exit(stage_run.main(['--name','train-browser','--','sleep','4']))" >/dev/null 2>&1 & R=$!
-sleep 3; [ "$(cut -d' ' -f3 "$PERUN_HEAVY_DIR/$R" 2>/dev/null)" = browser ]; ok $? "lease refresh keeps the train-browser kind"
+python3 -c "import sys;sys.path.insert(0,'$(dirname "$SR")');import stage_run;stage_run.BEAT_SECS=1;sys.exit(stage_run.main(['--name','train-browser','--','sleep','6']))" >/dev/null 2>&1 & R=$!
+for _ in $(seq 50); do [ -s "$PERUN_HEAVY_DIR/$R" ] && break; sleep 0.1; done
+t0=$(cut -d' ' -f2 "$PERUN_HEAVY_DIR/$R" 2>/dev/null); moved=1  # a refresh rewrites the lease, so field 2 (epoch) must change
+for _ in $(seq 40); do [ "$(cut -d' ' -f2 "$PERUN_HEAVY_DIR/$R" 2>/dev/null)" != "$t0" ] && { moved=0; break; }; sleep 0.2; done
+[ $moved -eq 0 ] && [ "$(cut -d' ' -f3 "$PERUN_HEAVY_DIR/$R" 2>/dev/null)" = browser ]; ok $? "lease refresh runs and keeps the train-browser kind"
 wait $R 2>/dev/null
 echo "train-gate: $pass passed, $fail failed"; [ "$fail" -eq 0 ]

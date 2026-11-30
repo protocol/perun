@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""cmd_generate must not rewrite an INDEX that is already byte-identical (mtime kept, no write on a read-only tree) and must
+"""cmd_generate must not rewrite an INDEX that is already text-identical (mtime kept, no write on a read-only tree) and must
 still create a missing one. Fixture tree is synthetic."""
 import contextlib
 import io
