@@ -25,7 +25,6 @@ default for this lane, not a suggestion.
 ## Scope
 - Before starting: `python3 .claude/skills/agentic-delivery/scripts/focus_gate.py check --item <issue>`, then `python3 .claude/skills/agentic-delivery/scripts/claim_probe.py --repo <owner/name> --issue <issue> --ref '#<issue>' --paths <glob> --agent <agent-id> --claim --post` (checks and, only on GO, posts the CLAIM in one call) — abort if it prints NO-GO (a YIELD readout is always also NO-GO).
 - Any ask outside this brief's scope: `python3 .claude/skills/agentic-ceo/scripts/task_ledger.py add --ask "<text>"` — never a private note or a silent scope-creep edit.
-
 - A workaround tied to issue #N is checked before it is applied: read #N's state (`gh issue view N --json state`); if it is closed, drop the workaround and use the fix.
 
 ## Communication
@@ -56,7 +55,6 @@ default for this lane, not a suggestion.
 - Tool-call budget: at most `<tool-call cap>` tool calls (150 is a starting value; tune it from `python3 .claude/skills/agentic-ceo/scripts/token_report.py --budget`). At the cap, commit work in progress and hand back `status=UNVERIFIED blockers=budget result=<what remains>` instead of continuing.
 - Lane teardown, before handback: `ROOT=<your worktree tree> bash .claude/skills/agentic-delivery/scripts/clean_finished.sh`, then `ROOT=<your worktree> bash .claude/skills/agentic-delivery/scripts/reap_own.sh --report` must print `orphans=0` (no listener or orphaned process left under the worktree), and the handback quotes that line; stop your own PIDs first (`operating-discipline.md` item 11). Rules: `merge-operations.md`.
 - Before handback: write the changelog fragment and get `git diff --check` clean. Before any shell or layout migration, inventory the old capabilities (search, favorites, collapse) so none is silently dropped.
-- After handback this lane may no longer receive messages: a review fix or conflict on its PR gets a fresh lane per PR, not a nudge to this one.
-- Blocked: record the block and the next item; don't retry the same fix a third time.
+- After handback this lane may no longer receive messages: a review fix or conflict on its PR gets a fresh lane per PR, not a nudge to this one. Blocked: record the block and the next item; don't retry the same fix a third time.
 - Question for an absent owner: `python3 .claude/skills/agentic-ceo/scripts/task_ledger.py defer --id <T-###> --question "<q>" --default "<choice taken>"`, state the default in your handback, then continue with `task_ledger.py next`. Human-gate (shared push, deploy, external send, secret/scope change) or destructive/irreversible without a standing grant: never default, always `--park`. Never idle waiting for an answer.
 - Destructive or external action (force-push, deploy, secrets/IAM, external send, mass delete): gated — ask the owner, don't act.
