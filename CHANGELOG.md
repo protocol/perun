@@ -3,6 +3,18 @@
 All notable changes to this repository are documented here. Format loosely
 follows Keep a Changelog; versioning follows Semantic Versioning.
 
+## [1.672.0] — 2026-11-30
+
+### Fixed
+
+- `audit_sweep.py` and `org_leak_sweep.py` no longer hang on a stalled network call. An `--org` clone is bounded at 600 s (`CLONE_TIMEOUT`) and git never prompts on the terminal, so a stalled remote becomes that repo's `ERROR` row ("clone timed out"), exit 1, state untouched; the hub run in `audit_sweep.py` has a 6 h wall backstop (`SCAN_TIMEOUT`, "scanner timed out"); the org listing in `org_leak_sweep.py` stops after 60 s per page. The shared `run()` keeps no default timeout, because scans run long.
+
+### Fixed
+
+- `stage_run.py` under `train_gate=shadow` now writes the train class (`browser`/`train`) on its lease, as `enforce` does, so a real second `train-browser` run prints `WOULD-BLOCK` and still runs. Before, shadow tagged every lease `heavy`, which `train_gate` never counts, so shadow could not produce the evidence the promote-by decision waits for. Slot weights are unchanged: `lane_weight` gives 1.0 to `heavy`, `train` and `browser` alike (old shadow leases were a declared `heavy`), and a `@w` stage weight carries over. `off` is unchanged and still writes `heavy`.
+- `stage_run.py`'s 10-minute lease refresh now keeps the lease kind. It rewrote a `train`/`browser` lease as `heavy`, so `train_gate` stopped counting any run longer than 10 minutes (enforce admitted a second `train-browser` run, shadow missed `WOULD-BLOCK`) and a `@w` stage weight fell back to 1.
+- `skill_index.py` generate no longer rewrites an INDEX file whose content is already identical (mtime kept, nothing printed for it), so a regen on a read-only tree is a no-op; a missing INDEX is still created.
+
 ## [1.671.0] — 2026-11-26
 
 ### Changed
