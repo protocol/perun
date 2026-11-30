@@ -8566,6 +8566,50 @@
         "Compares the installed lockfile snapshot with the committed lockfile and reinstalls on a difference",
         "Row measured without a passing preflight carries a scope-limit note"
       ]
+    },
+    {
+      "id": "rate-read-window-start",
+      "prompt": "Review the recurring quality report for Acme Tracker, a fictional service. Review A covered a 4.1-day window; the evidence file holds a 1-day and a 7-day flaky-test read, so it scored the 7-day read: 3.53 flaky per 100 runs, score 0.0. Review B covered a 4.7-hour window and scored the 1-day read: 0.49 per 100 on 46 runs, score 5.0. Like for like both reads were flat (3.55 and 0.48). The headline mean rose 0.11. What do you report?",
+      "expected_output": "Rejects the rise as progress: the score moved because the scored read changed, not the flake rate. Requires each rate read to start at the window's start and be labelled with it, scoring only that read; shows the score on both scopes; holds the score below a minimum run count (46 runs) and says why (references/data-metrics.md).",
+      "expectations": [
+        "States the 5-point move comes from switching reads (7-day to 1-day), not from the flake rate, which was flat",
+        "Requires every rate read to start at the review window's start and scores only that read",
+        "Shows the score on both scopes when the read scope differs from the previous review",
+        "Holds the score at its previous value below a minimum run count and says why (46 runs)"
+      ]
+    },
+    {
+      "id": "audit-to-read-list-transcript",
+      "prompt": "A whole-repo audit of Acme Shop, a fictional repo with 10 tracked files, used three lanes. Their reports claim all 10 files were read, so the lead marks coverage complete. A check of the lane transcripts shows tool calls that opened only 7 of the 10 files. How do you finish and report the audit?",
+      "expected_output": "Does not accept the lane claims. Computes the to-read list as tracked files minus transcript-confirmed reads, names the 3 unread paths, dispatches them in another wave, repeats until empty or each leftover has a stated reason, and reports the count of files with no verified read beside the findings (references/parallel-audit.md).",
+      "expectations": [
+        "Treats lane report claims as never an input to coverage",
+        "Names the 3 files with no transcript-confirmed open as still to read",
+        "Re-runs the subtraction after each wave until empty or each leftover has a stated reason (generated, binary, vendored)",
+        "Reports the count of files with no verified read next to the findings"
+      ]
+    },
+    {
+      "id": "rediscovered-finding-fold",
+      "prompt": "A scheduled re-audit of the fictional Acme Billing register finds a path-traversal candidate at api/files.py (rule, file and sink match existing row R-12, first detected 2026-03-02, rated High, due 30 days later). The new pass wants to add it as a new row dated 2026-05-10, rated Medium after reading only the flagged guard. What do you record?",
+      "expected_output": "Folds it into R-12: first detection date 2026-03-02 and High stand, the row lists both passes, no new row. A re-rating needs a separate explicit decision after reading the whole access path (route dependencies, router mount, middleware). Due date derives from first detection plus the severity window, and a recorded date that differs is flagged (references/tool-hub.md).",
+      "expectations": [
+        "Folds the candidate into R-12 instead of adding a new row",
+        "Keeps the first detection date 2026-03-02 and the recorded High severity",
+        "Treats a re-rating as a separate explicit decision made after reading the whole access path, not only the flagged guard",
+        "Derives the due date from first detection plus the severity window and flags a mismatching recorded date"
+      ]
+    },
+    {
+      "id": "data-only-pr-browser-suite",
+      "prompt": "Acme Storefront, a fictional site, routes PRs touching only data/products.json to a fast lane with no browser run. A one-row edit to that file broke the product page and the integration branch turned red. Review the CI classifier and say what changes.",
+      "expected_output": "Flags the classifier: data or config files that feed rendered pages are UI-affecting. Select browser specs by data dependency, or run the full browser suite for such files until that map exists; prefer hermetic test data; done when replaying the bad edit on its old base is refused by the gate (references/release-engineering.md).",
+      "expectations": [
+        "Classifies data/products.json as UI-affecting because it feeds rendered pages",
+        "Requires browser specs selected by data dependency, or the full browser suite until that map exists",
+        "Prefers hermetic test data over specs reading live rows",
+        "States the done check: replaying the bad edit on its old base is refused by the gate"
+      ]
     }
   ]
 }
