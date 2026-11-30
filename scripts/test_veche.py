@@ -21,7 +21,7 @@ if "STAGE: CRITIQUE" in p:
 for lens, out in cfg["answers"].items():
     if "LENS: " + lens + " " in p: print(out); sys.exit()
 '''
-OPTS = ["--option", "ship", "--option", "wait", "--criteria", "impact:3,cost:1"]
+OPTS = ["--option", "ship", "--option", "defer", "--criteria", "impact:3,cost:1"]
 
 
 def ans(v="REVISE", scores=None, **kw):
@@ -33,9 +33,9 @@ def ans(v="REVISE", scores=None, **kw):
     return json.dumps(d)
 
 
-def sc(ship, wait, nothing=(0, 0)):
+def sc(ship, defer, nothing=(0, 0)):
     """scores for the three options as (impact, cost) pairs"""
-    return {o: {"impact": i, "cost": c} for o, (i, c) in (("do-nothing", nothing), ("ship", ship), ("wait", wait))}
+    return {o: {"impact": i, "cost": c} for o, (i, c) in (("do-nothing", nothing), ("ship", ship), ("defer", defer))}
 
 
 class T(unittest.TestCase):
@@ -88,26 +88,26 @@ class T(unittest.TestCase):
 
     def test_criteria_fixed_before_scoring_and_aggregate_is_deterministic(self):
         # weights impact .75 / cost .25 (from 3:1); member-reported weights must be ignored
-        a = ans(scores=sc((5, 1), (2, 5)), weights={"impact": 0})  # ship 4.0, wait 2.75
-        b = ans(scores=sc((4, 1), (2, 5)))  # ship 3.25, wait 2.75
+        a = ans(scores=sc((5, 1), (2, 5)), weights={"impact": 0})  # ship 4.0, defer 2.75
+        b = ans(scores=sc((4, 1), (2, 5)))  # ship 3.25, defer 2.75
         rc, rec, calls, d = self.run_veche(self.seats(a, b, a), ["--lenses", "cpo,cto,cfo", *OPTS])
         self.assertEqual(rec["decision"], "ship")
         self.assertAlmostEqual(rec["scores"]["ship"], 0.75 * (14 / 3) + 0.25 * 1, places=6)
         self.assertEqual(rec["criteria"], {"impact": 0.75, "cost": 0.25})
         for p in calls:  # every seat saw the same fixed criteria and the options, including do-nothing
             self.assertIn("impact (0.750); cost (0.250)", p)
-            self.assertIn("OPTIONS: do-nothing; ship; wait", p)
+            self.assertIn("OPTIONS: do-nothing; ship; defer", p)
         self.assertEqual(self.valid(rec, d), 0)
 
     def test_tie_goes_to_chair_else_do_nothing_first(self):
         tie = sc((3, 3), (3, 3), (3, 3))  # every option scores the same for this seat
         cpo = ans(scores=sc((4, 4), (3, 3), (0, 0)))
-        cto = ans(scores=sc((2, 2), (3, 3), (4, 4)))  # means tie ship=3, wait=3, do-nothing=2
+        cto = ans(scores=sc((2, 2), (3, 3), (4, 4)))  # means tie ship=3, defer=3, do-nothing=2
         rc, rec, _, _ = self.run_veche(self.seats(cpo, cto), ["--lenses", "cpo,cto", *OPTS, "--chair", "cpo"])
-        self.assertEqual((rec["scores"]["ship"], rec["scores"]["wait"]), (rec["scores"]["wait"], rec["scores"]["wait"]))
-        self.assertEqual(rec["decision"], "ship")  # chair cpo scores ship above wait
+        self.assertEqual((rec["scores"]["ship"], rec["scores"]["defer"]), (rec["scores"]["defer"], rec["scores"]["defer"]))
+        self.assertEqual(rec["decision"], "ship")  # chair cpo scores ship above defer
         rc, rec, _, _ = self.run_veche(self.seats(cpo, cto), ["--lenses", "cpo,cto", *OPTS, "--chair", "cto"])
-        self.assertEqual(rec["decision"], "wait")  # chair cto prefers wait among the tied
+        self.assertEqual(rec["decision"], "defer")  # chair cto prefers defer among the tied
         rc, rec, _, _ = self.run_veche(self.seats(ans(scores=tie), ans(scores=tie)), ["--lenses", "cpo,cto", *OPTS])
         self.assertEqual(rec["decision"], "do-nothing")  # no chair: the cautious option wins a dead heat
 

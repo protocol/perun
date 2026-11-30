@@ -29,7 +29,7 @@ import argparse, concurrent.futures, contextlib, datetime, threading, json, os, 
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from validate_verdict import is_go, measurable  # noqa: E402
+from validate_verdict import MALFORMED_GO, is_go, measurable  # noqa: E402
 
 VERDICTS = ("HOLD", "REVISE", "PASS_TO_USER")  # most cautious first: ties go left
 HATS = "skeptic,better-way,kill-criteria"
@@ -39,10 +39,14 @@ TOKEN_RULE = f"letters, digits, - or _, starting with a letter or digit, at most
 CAP = "cap reached before call"
 CITE = re.compile(r"^(?P<p>[^\s:][^:]*):(?P<a>\d+)(?:-(?P<b>\d+))?$")
 DO_NOTHING = "do-nothing"
+SAME_AS_DO_NOTHING = {"keep", "no-change", "status-quo", "none", "nothing", "wait"}
 CONTRACT = (
     'Reply with ONE JSON object: {"verdict": "HOLD|REVISE|PASS_TO_USER", '
     '"claims": [{"text": "...", "evidence": "path:line or URL", "quote": "..."}], '
     '"would_change_it": "a checkable fact that would flip your verdict", '
+    '"would_change_it_kind": "checkable_now (a lookup or command the caller can run in about a minute) or future", '
+    '"objection": {"scenario": "the input or state", "bad_outcome": "what goes wrong", "existing_check": "the check still in the packet that should catch it, or none", '
+    '"why_it_misses": "why that check does not"} (required for REVISE or HOLD: an objection that an existing check already catches is a note, not a vote), '
     '"premortem": "assume it failed in six months: the likely cause", '
     '"kill_criterion": "one measurable tripwire with a date", "leading_metric": "one metric to watch"}. '
     "Every claim needs evidence and a short verbatim quote of the cited line "
@@ -241,8 +245,10 @@ def due(d: str, today=None) -> list:
             r = json.loads(f.read_text(encoding="utf-8"))
             if not isinstance(r, dict):
                 raise ValueError("not a JSON object")
-            if r.get("outcome") is None:
-                rd = datetime.date.fromisoformat(str(r.get("review_date")))
+            if not r.get("outcome"):  # None, "", {}, [] and false all mean no outcome yet
+                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(r.get("review_date"))):  # fromisoformat takes more shapes on 3.11+
+                    raise ValueError("review_date is not YYYY-MM-DD")
+                rd = datetime.date.fromisoformat(r["review_date"])
                 if rd <= today:
                     out.append({"file": f.name, "review_date": r["review_date"], "claim": r.get("claim")})
         except (OSError, ValueError) as e:
@@ -266,6 +272,11 @@ def run(a, st=None) -> dict:
         if not TOKEN.fullmatch(o):
             raise Stop(f"bad --option {o!r}: use a short token ({TOKEN_RULE}), e.g. ship; "
                        "every seat must repeat it exactly as a JSON key")
+    for o in names:
+        if o.lower() in SAME_AS_DO_NOTHING:
+            raise Stop(f"--option {o!r} means the built-in {DO_NOTHING} baseline: drop it (a synonym ties it and doubles the status quo)")
+        if o.lower() == "flag" or MALFORMED_GO.match(o):
+            raise Stop(f"--option {o!r} is a reserved decision value: rename it")
     options = [DO_NOTHING] + names
     if len(options) > 8 or len(set(options)) != len(options):
         raise Stop("--option needs distinct names, at most 8 with do-nothing")
@@ -285,9 +296,10 @@ def run(a, st=None) -> dict:
             print("WARN packet is outside --root: citations into it cannot be verified", file=sys.stderr)
         packet = "\n".join(f"{i}| {ln}" for i, ln in enumerate(src.read_text(encoding="utf-8").splitlines(), 1))
     cmds = [c for c in a.cmd if c.strip()]
+    twin_arg = getattr(a, "twin_cmd", None)
     if not cmds:
         raise Stop("empty --cmd")
-    for flag, c in [("--cmd", c) for c in cmds] + [("--twin-cmd", a.twin_cmd)] * bool(a.twin_cmd):
+    for flag, c in [("--cmd", c) for c in cmds] + [("--twin-cmd", twin_arg)] * bool(twin_arg):
         try:
             shlex.split(c)
         except ValueError as e:  # fail before any seat runs
@@ -325,6 +337,10 @@ def run(a, st=None) -> dict:
         rec.update(reason=reason, what_would_change_it=[f"rerun after fixing: {reason}"])
         return rec
 
+    est = round(2.5 * sum(len(body + l + CONTRACT) for _, l in plan)) + (len(body) + 600 if a.twin else 0)  # ponytail: 2.5x the first round, from one measured run (7.5x the packet for 3 seats); tune with more runs
+    if est > a.max_chars:
+        return giveup(f"packet is {len(packet)} chars; the run is estimated at {est} chars, over --max-chars {a.max_chars}: "
+                      f"rerun with --max-chars {-(-est * 5 // 4)} or a smaller packet (0 calls made)")
     def call(cmd: str, prompt: str) -> str:
         with lock:  # caps are checked and charged atomically: seats of one round run in parallel
             left = a.max_seconds - (time.time() - t0)
@@ -390,9 +406,16 @@ def run(a, st=None) -> dict:
                 rec["unsupported_claims"].append(c)
             elif s_ == "cited-unverified":
                 rec["cited_unverified"].append(c)
+        ob = d.get("objection")
+        ec = str(ob.get("existing_check") or "").strip().lower() if isinstance(ob, dict) else ""
+        names_check = bool(ec) and re.split(r"\W+", ec)[0] not in ("none", "n", "no", "not", "nothing")  # "n/a" splits to n
+        if d["verdict"] != "PASS_TO_USER" and names_check \
+                and str(ob.get("why_it_misses") or "").strip().lower() in ("", "n/a", "none", "-"):  # ponytail: only an objection that names a covering check and not why it misses is demoted; a bare REVISE still votes
+            rec.setdefault("notes", []).append(f"{lenses[k]}: {d['verdict']} demoted to PASS_TO_USER; the retained check {ob['existing_check']!r} already catches {ob.get('scenario')!r}")
+            d["verdict"] = "PASS_TO_USER"
         answers.append({"lens": lenses[k], "cmd": cmd, "raw": raw.strip(), "verdict": d["verdict"], "would": d["would_change_it"],
                         "premortem": d["premortem"], "kill": d["kill_criterion"], "metric": d["leading_metric"],
-                        "scores": d.get("scores"), "share": states.count("verified") / len(states) if states else 0.0})
+                        "scores": d.get("scores"), "checkable": str(d.get("would_change_it_kind")).strip().lower() == "checkable_now", "share": states.count("verified") / len(states) if states else 0.0})
     if CAP in why:  # a cap hit anywhere fails closed, as in the sequential council
         return giveup(CAP)
     n = len(answers)
@@ -465,7 +488,7 @@ def run(a, st=None) -> dict:
     twin = {}
     if a.twin:  # the evil twin: pre-mortem and strongest dissent against the decision, kept as the minority report
         shown = rec.get("decision") or verdict
-        twin_cmd = a.twin_cmd or cmds[len(lenses) % len(cmds)]
+        twin_cmd = twin_arg or cmds[len(lenses) % len(cmds)]
         rec["twin_cmd_distinct"] = shlex.split(twin_cmd) not in [shlex.split(c) for c, _ in plan]
         try:
             raw = call(twin_cmd, f"{(lens_dir / 'evil-twin.txt').read_text(encoding='utf-8')}\n\n{TWIN}\n\n"
@@ -478,6 +501,11 @@ def run(a, st=None) -> dict:
         except (ValueError, KeyError, Stop) as e:  # a failed twin never voids a decided verdict
             twin = {}
             rec["dropped"].append(["evil-twin", str(e) if isinstance(e, Stop) else "unparseable or empty dissent"])  # a Stop carries the real reason
+    rec["check_before_acting"] = uniq([x["would"] for x in answers if x["checkable"] and x["would"]])
+    if rec["check_before_acting"]:
+        print("check before acting: " + "; ".join(rec["check_before_acting"]), file=sys.stderr)
+    if twin:
+        print("twin dissent: " + " ".join(twin["dissent"].split())[:300], file=sys.stderr)
     rec["premortems"] = [{"lens": x["lens"], "text": x["premortem"]} for x in answers if x["premortem"]] or \
         ["UNVERIFIED: no seat wrote a pre-mortem"]
     kills = uniq([x["kill"] for x in answers if x["kill"]] + ([twin["kill_criterion"]] if isinstance(twin.get("kill_criterion"), str) and twin["kill_criterion"].strip() else []))
@@ -528,7 +556,11 @@ def main(argv=None) -> int:
                                         "unparseable files carry an error field; exit 2 if DIR is not a directory; no model calls")
     ap0 = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     ap0.add_argument("--due")
-    if (d0 := ap0.parse_known_args(argv)[0].due) is not None:
+    ns0, extra0 = ap0.parse_known_args(argv)
+    if (d0 := ns0.due) is not None:
+        if extra0:
+            print(f"--due runs alone: remove {' '.join(extra0)}", file=sys.stderr)
+            return 2
         if not Path(d0).is_dir():
             print(f"--due: not a directory: {d0}", file=sys.stderr)
             return 2
