@@ -27,6 +27,7 @@ lines never leave: they are replaced before the privacy gate. `gh` is `$GH`.
 Side effects: one `gh issue create` at most; one ledger line. Exit: 0 filed/duplicate/off, 1 refused by the
 privacy gate, 2 usage or fail-closed error, 3 `ask` mode awaiting `--approve`.
 """
+from __future__ import annotations
 import argparse
 import difflib
 import hashlib

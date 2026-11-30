@@ -21,6 +21,7 @@ Policy `review_gate` (`.perun/policy.json`): `warn` (default, this release: prin
 treated as no evidence, never a crash. Side effects: `receipt` writes one file; `check` runs `gh pr view` only
 when no valid receipt exists. Env: GH (default gh), REVIEW_DIR.
 """
+from __future__ import annotations
 import argparse
 import json
 import os
