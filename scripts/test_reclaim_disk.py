@@ -145,6 +145,7 @@ LEAK = {
 killed = 0
 for name in guards:
     M = Path(tempfile.mkdtemp(prefix="reclaim-mut.")) / "m.sh"
+    shutil.copy(S.with_name("_wt_probe.sh"), M.parent)  # the mutant sources its sibling helper
     M.write_text("".join(l for l in S.read_text().splitlines(True) if f"# guard:{name}" not in l))
     try:
         scenario(M)

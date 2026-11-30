@@ -23,6 +23,7 @@ ROOT=$(cd "$ROOT" && pwd -P); REPORT=${REPORT:-0}
  GH=${GH:-$(dirname "$0")/gh_rest.py}; AR=${ARCHIVE_DIR:-${TMPDIR:-/tmp}/worktree-archive}
 top=$(git rev-parse --show-toplevel); top=$(cd "$top" && pwd -P)
 command -v lsof >/dev/null || { echo "clean_finished: lsof missing; cannot tell if a worktree is in use, removing nothing" >&2; exit 2; }
+. "$(dirname "$0")/_wt_probe.sh"
 rm=0 sk=0 ar=0
 while IFS=$'\t' read -r wt br; do
   [ "$wt" != "$top" ] || continue
@@ -42,6 +43,7 @@ while IFS=$'\t' read -r wt br; do
     if [ -n "$(git -C "$wt" status --porcelain)" ]; then echo "clean_finished: skip $wt: uncommitted or untracked files" >&2; sk=$((sk+1)); else echo "would-remove $wt"; rm=$((rm+1)); fi
     continue
   fi
+  wt_removable "$wt" || { sk=$((sk+1)); continue; }  # before the archive write: nothing is touched when the remove cannot finish
   if [ -n "$(git -C "$wt" status --porcelain)" ]; then
     mkdir -p "$AR"; f="$AR/$(basename "$wt").patch" i=0
     while [ -e "$f" ]; do i=$((i+1)); f="$AR/$(basename "$wt").$i.patch"; done  # same-named worktrees must not overwrite an archive

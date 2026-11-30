@@ -59,6 +59,17 @@ class Reap(Base):
         self.assertEqual(got, a); self.assertFalse(os.path.exists(a)); self.assertTrue(os.path.isdir(b))
         self.assertNotIn("lane/a", git(self.repo, "branch", "--list", "lane/a")); self.assertTrue(os.path.isdir(self.repo))
 
+    def test_read_only_admin_dir_kept_with_files_intact(self):
+        """A read-only worktrees/ parent (entry still writable) would half-remove the tree: keep it and name the plain command."""
+        if os.geteuid() == 0:
+            self.skipTest("chmod does not bind as root")
+        a = self.mk("ro"); wts = os.path.join(self.repo, ".git", "worktrees"); os.chmod(wts, 0o555)
+        try:
+            got, err = self.reap(a)
+        finally:
+            os.chmod(wts, 0o755)
+        self.assertIsNone(got); self.assertTrue(os.path.isfile(a + "/.git")); self.assertIn("git worktree remove", err); self.assertNotIn("--force", err)
+
     def test_dirty_kept_and_reported(self):
         a = self.mk("a"); Path(a, "x.txt").write_text("x")
         got, err = self.reap(a)

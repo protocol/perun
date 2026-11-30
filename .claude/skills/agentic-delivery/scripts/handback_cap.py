@@ -442,6 +442,7 @@ def _reap_own_worktree(cwd, agent_id="", sure=True):
             (bool(mk.get("agent")) and mk["agent"] != agent_id, "tree belongs to another agent"),
             (root in ("/", os.path.realpath(os.path.expanduser("~"))) or repo_dir.startswith(root + os.sep), "unsafe lane root"),
             (not top.startswith(root + os.sep), "outside the lane root"),
+            (not (os.access(gd, os.W_OK) and os.access(os.path.dirname(gd), os.W_OK)), "git admin dir not writable here, remove would half-complete"),  # same probe as _wt_probe.sh
             (branch != mk.get("branch") or not branch.startswith("lane/"), "not on its lane branch"),
             (_git(top, "status", "--porcelain", "--ignored") != "", "uncommitted, untracked or ignored files"),
             (_git(top, "rev-parse", "HEAD") != _git(top, "rev-parse", "@{u}"), "HEAD differs from its upstream, or none"),
