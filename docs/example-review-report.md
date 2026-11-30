@@ -27,7 +27,7 @@ Reviewed: START_SHA a1b2c3d (dedicated worktree) · 2026-08-17
 Reviewer: deep-code-review 1.13.0
 
 ## Summary
-🟡 Needs attention — tenant isolation holds on live routes; two Highs
+🔴 Not ready to ship — tenant isolation holds on live routes; two Highs
 (hermetic-test shared writes; webhook signature gap) and one latent Critical
 (SSRF sink behind a dead flag) before enabling the unused egress tool.
 Mode coverage: security: ran (9 files), correctness: ran (14 files)
@@ -122,23 +122,23 @@ hatch).
 # Code review — Acme Capital agent platform, 2026-08-17
 
 ## In one line
-🟡 Needs attention — strangers cannot read each other's data today, but tests
+🔴 Not ready to ship — strangers cannot read each other's data today, but tests
 can corrupt shared files and an unsigned webhook can queue forged jobs.
+Derived: 🔴 any FAIL, 🟡 any below target or UNMEASURED, 🟢 all PASS.
 
 Mode coverage: security: ran (9 files), correctness: ran (14 files)
 
-## Health at a glance
-| Area | Status | In plain words |
-|---|---|---|
-| Security | 🟡 | Live tenant walls hold; unused URL tool + unsigned webhook need fixes |
-| Correctness | 🟢 | Core flows match intent |
-| Data quality | 🟡 | Test suite can overwrite real account files |
-| Tests | 🟡 | Not hermetic on the store path |
-| Documentation | 🟢 | Setup works |
-
-## The most important things to fix (plain language)
+## The top fixes (plain language, at most 5)
 1. **Stop tests from writing real account files** — a crashed test can leave bad
    data on disk. *(F2.)*
 2. **Verify webhook signatures** — forged messages must not move jobs. *(F3.)*
 3. **Before turning on the URL tool** — lock down where it can fetch. *(F1.)*
+
+## Measured view
+| Area | State | Measured | Bar |
+|---|---|---|---|
+| Security | FAIL | 3 open Critical or High (F1, F2, F3) | 0 |
+| Coverage | PASS | 2 of 2 assigned domains scanned (security, correctness) | all scanned |
+States are computed, never judged; the worst state wins; no 0-100 index. This
+project has no `.perun/scorecard.json`, so there are no further rows.
 ```

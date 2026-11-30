@@ -26,7 +26,7 @@ Each row is a shipped mechanism; the version is where
 | Outcome | What it looks like |
 |---|---|
 | A report you can act on | Findings ranked Blocker → Critical → High → Medium → Low → Nit, each with `file:line` evidence and a fix. See the [fictional example report](example-review-report.md). |
-| A summary for non-coders | A traffic-light health scorecard, the top risks in plain terms, and the decisions that need an owner. |
+| A summary for non-coders | A measured view (each area is PASS, below target, FAIL or UNMEASURED; the worst one sets the verdict), the top risks in plain terms, and the decisions that need an owner. |
 | Broad, fixed coverage | 21 audit domains (lettered A–W), an adversarial red-team pass, and a check for costly work that adds no value (repeated identical API/LLM/DB calls, over-fetching). |
 | Lower context cost | The method files every review must read dropped from 65,903 to 28,025 estimated tokens (a FULL repo review: 87,137 to 36,096), about 57% less. A web review's must-read set dropped from 86,820 to at most 23,349. CI blocks either number from growing. |
 | Checks that run, not just advice | 25 shipped gate scripts carry a `--selftest` that proves they catch a planted violation, run in CI on every change. `--with-gates` wires the review's own gates into your repo's CI. |

@@ -289,28 +289,27 @@ Template for `code-review/review-YYYY-MM-DD.md`:
 
 ## In one line
 <🟢 Healthy | 🟡 Needs attention | 🔴 Not ready to ship> — <one plain sentence>.
-<If the project has two risk surfaces (e.g. what runs today vs. a switched-off
-part), give one status for each — e.g. "🟡 what runs today · 🔴 before turning on
-<the part>".>
+Derived: 🔴 any FAIL, 🟡 any below target or UNMEASURED, 🟢 all PASS.
+<Two risk surfaces (what runs today vs. a switched-off part)? One status each,
+e.g. "🟡 what runs today · 🔴 before turning on <the part>".>
 
-## What this project does
-<one short paragraph in plain language: the problem it solves and how>
-
-## Health at a glance
-| Area | Status | In plain words |
-|---|---|---|
-| Security | 🟢/🟡/🔴 | <e.g. "Strangers cannot reach other people's data" or "…they can — fix first"> |
-| Correctness | 🟢/🟡/🔴 | <does it produce the right results?> |
-| Data quality | 🟢/🟡/🔴 | <is the data real, and never overwritten with something worse?> |
-| Speed & cost | 🟢/🟡/🔴 | <fast enough, and not paying for repeated/needless work?> |
-| Reliability | 🟢/🟡/🔴 | <does it recover from errors without losing or corrupting data?> |
-| Tests | 🟢/🟡/🔴 | <is it checked automatically so a change can't quietly break it?> |
-| Documentation | 🟢/🟡/🔴 | <can a new person understand, set up, and run it?> |
-
-## The most important things to fix (plain language)
+## The top fixes (plain language, at most 5)
 1. **<plain-language title>** — what could go wrong, in human terms, and why it
    matters. *(Technical detail: F1.)*
 2. …
+
+## Measured view
+| Area | State | Measured | Bar |
+|---|---|---|---|
+| Security | FAIL/PASS | <open Critical + High count> | 0 |
+| Coverage | UNMEASURED/PASS | <k of n assigned domains scanned> | all scanned |
+| <scorecard row id> | PASS/below target/FAIL/UNMEASURED | <value unit, sha, date> | <floor, target> |
+Rows 3+ come from `coverage_ledger.py --scorecard .perun/scorecard.json`; omit
+them when the file is absent. States are computed, never judged; the worst state
+wins; no 0-100 index.
+
+## What this project does
+<one short paragraph in plain language: the problem it solves and how>
 
 ## What's already good
 - <what to keep — credit the things done right>

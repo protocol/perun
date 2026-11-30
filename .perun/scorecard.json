@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "rows": [
+    {
+      "id": "always-loaded-bytes",
+      "why": "Every session pays for these bytes before any work starts, so growth is a standing cost.",
+      "unit": "bytes",
+      "instrument": "python3 scripts/always_loaded_bytes.py | awk '/^total/ {print $2}'",
+      "value": 3952,
+      "sha": "a8b31ed0aaafe251aaf66524432228975a27095c",
+      "date": "2026-11-30",
+      "floor": 3952,
+      "target": 3952,
+      "direction": "lower",
+      "floor_change": "2026-11-30 floor is the BUDGET cap that scripts/test_always_loaded_bytes.py enforces"
+    },
+    {
+      "id": "review-load-quick-bytes",
+      "why": "A small diff should load as little skill text as possible, since that text is paid for on every review.",
+      "unit": "bytes",
+      "instrument": "python3 scripts/review_load_bytes.py --skill-rev HEAD 485352abb | python3 -c \"import json,sys; print(json.load(sys.stdin)[0]['bytes'])\"",
+      "value": 2995,
+      "sha": "a8b31ed0aaafe251aaf66524432228975a27095c",
+      "date": "2026-11-30",
+      "floor": 2995,
+      "target": 2995,
+      "direction": "lower",
+      "floor_change": "2026-11-30 ratchet set at the measured value; no enforced cap exists yet"
+    },
+    {
+      "id": "review-load-full-bytes",
+      "why": "A large diff takes the full method; this is the skill text a review of that size is told to load.",
+      "unit": "bytes",
+      "instrument": "python3 scripts/review_load_bytes.py --skill-rev HEAD 14d919cba | python3 -c \"import json,sys; print(json.load(sys.stdin)[0]['bytes'])\"",
+      "value": 60023,
+      "sha": "a8b31ed0aaafe251aaf66524432228975a27095c",
+      "date": "2026-11-30",
+      "floor": 60023,
+      "target": 60023,
+      "direction": "lower",
+      "floor_change": "2026-11-30 ratchet set at the measured value; no enforced cap exists yet"
+    },
+    {
+      "id": "wired-standards-classes",
+      "why": "Each wired class is a standard the review checks mechanically instead of by judgement.",
+      "unit": "classes",
+      "instrument": "grep -c -E '\\| *wired *\\|' .claude/skills/deep-code-review/references/standards-coverage.md",
+      "value": 9,
+      "sha": "a8b31ed0aaafe251aaf66524432228975a27095c",
+      "date": "2026-11-30",
+      "floor": 9,
+      "target": 12,
+      "direction": "higher",
+      "floor_change": "2026-11-30 floor is the measured value; target 12 is goal 1d"
+    },
+    {
+      "id": "trigger-coverage-gaps",
+      "why": "A skill whose description misses a trigger moment does not fire when it should.",
+      "unit": "gaps",
+      "instrument": "python3 scripts/trigger_coverage.py | awk '{split($2, a, \"/\"); if (a[1] < a[2]) n++} END {print n + 0}'",
+      "value": 0,
+      "sha": "a8b31ed0aaafe251aaf66524432228975a27095c",
+      "date": "2026-11-30",
+      "floor": 0,
+      "target": 0,
+      "direction": "lower",
+      "floor_change": "2026-11-30 every trigger check is at its maximum, so any gap is a regression"
+    },
+    {
+      "id": "unrouted-references",
+      "why": "A reference no routing file names is never loaded, so its depth is dead weight.",
+      "unit": "files",
+      "instrument": "n=0; for f in .claude/skills/deep-code-review/references/*.md; do grep -q \"$(basename \"$f\")\" .claude/skills/deep-code-review/SKILL.md .claude/skills/deep-code-review/references/full-map.md || n=$((n+1)); done; echo $n",
+      "value": 0,
+      "sha": "a8b31ed0aaafe251aaf66524432228975a27095c",
+      "date": "2026-11-30",
+      "floor": 0,
+      "target": 0,
+      "direction": "lower",
+      "floor_change": "2026-11-30 every reference is routed today, so any unrouted file is a regression"
+    }
+  ]
+}
