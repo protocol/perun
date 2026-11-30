@@ -3,6 +3,72 @@
 All notable changes to this repository are documented here. Format loosely
 follows Keep a Changelog; versioning follows Semantic Versioning.
 
+## [1.674.0] — 2026-11-30
+
+### Fixed
+
+- `dcr-gates.sh` no longer reports a crashing gate script (uncaught exception, SyntaxError, or a crashing selftest, such as on an older interpreter) as `<gate> FAIL` or `selftest FAILED`: Python exits 1 on a crash, the same code as a finding. A non-zero exit whose stderr has a traceback or a SyntaxError line now prints `COULD NOT CHECK` and still fails the run (fail closed). Tests in `scripts/test-dcr-gates-crash.sh`.
+- `scripts/test_python39_compat.py` fails on a shipped skill script that Python 3.9 cannot run (a 3.10-only syntax, `zip(strict=)`, or an `X | Y` annotation without `from __future__ import annotations`); six scripts that had such annotations now import it.
+
+### Fixed
+
+- The stop-starting gate in `flow_alarm.py` no longer counts parked PRs as ready queue: a PR with a policy hold label (policy `hold_labels`, default `do-not-merge`, the list `merge_train.py` skips on; no new env var) or a base other than the landing branch is skipped, so held and release PRs can no longer pin the count at the cap. The deny message now lists the counted PR numbers, split into queue and parked, and the docs say a held PR is a draft (#2226).
+- The merge train skips a member that carries the work of an open hold-labelled PR, by running its keystone `carries` screen (shared patch-id, or the held diff reverse-applying) against each held PR, so a branch that merged an older head of a held branch is caught where an ancestor test would miss it. It runs at verify only (a hold added after verify needs a re-verify), and one unfetchable held PR stops the train. The skip names the held PR and the two ways out, is re-read every verify, and clears when the held PR lands or the branch is rebuilt without its commits. `preflight.py --check-held BASE` refuses the same before a reviewer approval (exit 1; exit 3 when the policy, gh or a fetch cannot be read), and the G6 review row says to run it (#2546).
+
+size-budget-raise: .claude/skills/agentic-delivery/SKILL.md 7591→7665 G6 review row names the held-carry preflight check
+
+### Fixed
+
+- The installer's operating-layer hook merge now compares hook by hook: a template hook is skipped when the same event and matcher already hold a hook with the same command (quotes dropped, any path up to `.claude/` ignored, timeout and other fields ignored), so a re-install adds only the missing hooks, keeps a user's own hook in a partly overlapping group, and no longer leaves two spellings of one hook that run twice per firing (#2529, #2532). A hook with no command is matched by its whole object. `operating_selfcheck.py` prints `hook-duplicates: RED ...` when one settings file registers a hook twice under one event and matcher, `none` otherwise, and skips a non-dict hook or a non-list `hooks` field instead of crashing. Test: `scripts/test-hook-merge-dedupe.sh`.
+
+### Fixed
+
+- Lanes that hand back a patch now pin the base at lane start and cut with `git diff <pinned base>` instead of a movable remote ref, which silently reverted work merged during the run (#2540). The lane preamble and `verification-handback.md` say so, and the new `lane_patch.py check` refuses a patch that does not apply to the pinned base (a reversal of later additions, deletions, renames or binaries) or touches files outside the declared scope.
+
+size-budget-raise: .claude/skills/agentic-delivery/references/verification-handback.md 61252→62305 new section on pinning the lane patch base at lane start
+
+### Changed
+
+- `lane_guard.py` prints `LANE_GUARD OK (occupancy scope: own process tree only): ...` when the `lsof` occupancy scan saw only the caller's own ancestors and descendants (a per-command sandbox hides every other process), so the hand-back states what was and was not checked.
+- The lane preamble gives fix lanes a read-only first step (locate the change, list the files, contracts and recorded decisions it touches) and stop conditions: shared semantics or contract change, a reversed recorded decision, overlap with files open PRs change, or work beyond the brief's scope.
+- The lane preamble says each tool call is a fresh shell and tells lanes to use absolute paths or `${VAR:?}` in write targets.
+
+### Added
+
+- `destructive_guard.py` warns (a `PreToolUse` `additionalContext` message the agent sees; the command is still allowed, and a failure in the check adds no warning) when a redirect (`>`, `>>`, `2>`, `&>`), a `tee`/`mkdir` argument or the destination (last argument) of `cp`/`mv` starts with a variable (`$V/`, `${V}/`, `"$V"/`) that is neither assigned earlier in the same command (`V=`, `for V in`, `read V`, `select V`) nor set in the hook's environment.
+- `lane_liveness.py` labels the `/proc` fallback scan with the same own-process-tree note as the `lsof` scan.
+- `scripts/test_lane_safety.py` covers the stdout JSON, each new target form with a positive and a negative case, the `lsof` to `lane_guard` label chain, descendant exclusion, and the preamble lines.
+
+### Fixed
+
+- `sandbox_probe.py` no longer tells the reader to add a `gh` exclusion that the settings it can read already list. In that case the `FAIL gh` line says a script cannot use the exclusion and to run `gh api rate_limit` as its own command; the exit code is unchanged. Tests in `scripts/test_sandbox_probe_gh_fix.py`.
+
+### Fixed
+- `coverage_ledger.py --scorecard --base`: a loosened floor now needs a `floor_change` dated after the base row's date (changed text with the same date no longer passes).
+- A loosened `target` (direction-aware) is gated the same way as a floor.
+- A scorecard row present at base but deleted at head now fails unless a `changelog.d` fragment carries a `scorecard-row-drop:` line with the row id and a reason; `ci-gates.sh fragments` validates that line's shape.
+- The `wired-standards-classes` scorecard row is re-measured at this head (13, was 9).
+
+### Fixed
+
+- Veche prints `check before acting: ...` on stderr and fills `check_before_acting` with the change conditions its seats tag `checkable_now`, plus a one-line `twin dissent: ...`; the caller protocol is in `council.md`.
+- Veche estimates a run's characters before the first call and stops at 0 calls when the estimate exceeds `--max-chars`, naming the packet size, the estimate and a `--max-chars` value that fits.
+- A seat's REVISE or HOLD whose objection names a retained check that already catches it, with no reason it misses, is demoted to PASS_TO_USER and recorded under `notes`.
+- Veche refuses an `--option` that is a synonym of the built-in `do-nothing` baseline (`keep`, `no-change`, `status-quo`, `none`, `nothing`, `wait`, any case).
+- Veche closers: `flag` and `go-if-...` are reserved decision values (option names rejected, malformed `go-if-x` rejected by the validator); a measurable kill criterion needs a number, ISO date, window word or -ly form once numbered labels (`Phase 2`, `step 3`, `v2`, `#12`) are dropped; `run()` tolerates a Namespace without `twin_cmd`; `--due` exits 2 when combined with other flags; empty outcomes count as none and `review_date` must be `YYYY-MM-DD`.
+
+size-budget-raise: .claude/skills/idea-critic/references/council.md 10832→11439 caller check-before-acting row and the measurable-tripwire wording
+
+### Added
+
+- `veche.py --delegated`: for a caller whose operator delegated every decision, `PASS_TO_USER` becomes `REVISE` with the same `decision`, and `verdict_basis` names the rewrite. Do not use it for operator-reserved classes (deploys, spend, permission changes). Without the flag nothing changes.
+
+### Fixed
+
+- `veche.py` `dissent` and `what_would_change_it` now quote a seat whose final vote the critique round set from that round's answer, so a record no longer shows a dropped position. Seats that did not move keep their first-round text, prefixed `round 1: ` when a critique round ran. Tests in `scripts/test_veche_delegated_dissent.py`.
+
+size-budget-raise: .claude/skills/idea-critic/references/council.md 10458→10832 veche --delegated and final-round dissent documented
+
 ## [1.673.0] — 2026-11-30
 
 ### Fixed

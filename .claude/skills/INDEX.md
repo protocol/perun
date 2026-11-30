@@ -71,6 +71,7 @@ Run `python3 <skill>/scripts/<name>` (`bash` for `.sh`). `name: purpose — argu
 - land_train.sh: land every PR of a GREEN merge-train union, each pinned to the… — <base-sha> <union-sha>
 - lane_guard.py: Lane-start isolation guard: refuse unless this lane really is… — --expect-branch NAME
 - lane_liveness.py: report a background lane's liveness by positive evidence… — --worktree PATH [--pid N]…
+- lane_patch.py: Cut and check a lane's hand-back patch against a base pinned… — cut BASE > OUT
 - lane_worktree.sh: make a lane worktree outside the repo tree. — <name> [base]
 - merge_checkpoint.sh: survive a merge lane that stalls half-done (conflicts resolved… — save|status
 - merge_train.py: land several green PRs as ONE verified union (a merge train). — plan --base main [--repo OWNER/NAME]…
