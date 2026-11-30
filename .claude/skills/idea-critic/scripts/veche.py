@@ -469,9 +469,9 @@ def run(a, st=None) -> dict:
                 raise ValueError("no dissent")
             twin = {"dissent": twin["dissent"].strip(), "kill_criterion": twin.get("kill_criterion"),
                     "claims": [dict(c, state=cite_state(c, root)) for c in twin.get("claims", []) if isinstance(c, dict)]}
-        except (ValueError, KeyError, Stop):  # a failed twin never voids a decided verdict
+        except (ValueError, KeyError, Stop) as e:  # a failed twin never voids a decided verdict
             twin = {}
-            rec["dropped"].append(["evil-twin", "unparseable or empty dissent"])
+            rec["dropped"].append(["evil-twin", str(e) if isinstance(e, Stop) else "unparseable or empty dissent"])  # a Stop carries the real reason
     rec["premortems"] = [{"lens": x["lens"], "text": x["premortem"]} for x in answers if x["premortem"]] or \
         ["UNVERIFIED: no seat wrote a pre-mortem"]
     kills = uniq([x["kill"] for x in answers if x["kill"]] + ([twin["kill_criterion"]] if isinstance(twin.get("kill_criterion"), str) and twin["kill_criterion"].strip() else []))

@@ -120,6 +120,9 @@ def lock_holder() -> str:
         return "unknown"
 
 
+BEAT_SECS = 600  # seconds between lease refreshes on a long stage (a module constant so a test can shorten it)
+
+
 def stamp(d, pid: int, own: str, pgid: int = 0, child: str = "-", kind: str = "heavy") -> None:
     """(Re)write our lease with the process start times; a write error is ignored (the lease already exists or the dir is unusable).
     Atomic (pp.write_lease): a reader never sees a half-written lease."""
@@ -186,7 +189,7 @@ def main(argv=None) -> int:
     leased = not a.hook  # a commit hook is a fast check, not a heavy job: no lease, no slot wait
     cls = "browser" if a.name == "train-browser" else "train" if a.name.startswith("train-") else "heavy"  # train_gate classes
     enforce = pol["train_gate"] == "enforce"
-    kind = cls if enforce else "heavy"  # shadow/off leave the lease format untouched
+    kind = cls if pol["train_gate"] != "off" else "heavy"  # shadow tags the lease too, so WOULD-BLOCK sees real runs; off leaves the format untouched
     w = dict(x.split("=", 1) for x in os.environ.get("PERUN_STAGE_WEIGHTS", "").split(",") if "=" in x).get(a.name, "")  # static per-stage weight
     if re.fullmatch(r"\d{1,3}(\.\d{1,2})?", w) and float(w) > 0:
         kind = f"{kind}@{w}"
@@ -270,9 +273,9 @@ def main(argv=None) -> int:
                     rc = p.wait(min(left, 2))
                     return 1 if rc in (DEFER, TIMEOUT) else rc
                 except subprocess.TimeoutExpired:
-                    if leased and time.time() - beat >= 600:
+                    if leased and time.time() - beat >= BEAT_SECS:
                         beat = time.time()
-                        stamp(d, pid, own, p.pid, child)  # keep the lease inside LEASE_TTL on a long stage
+                        stamp(d, pid, own, p.pid, child, kind)  # keep the lease inside LEASE_TTL on a long stage
         except KeyboardInterrupt:
             kill_group(p.pid, p)
             return 130
