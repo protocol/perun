@@ -45,6 +45,7 @@ supply-chain mitigation (an attacker ships matching sums). Status: the high risk
 not closed; it closes only once release tags are signed and a `release-signers` file ships.
 Stdlib only; a missing marker, remote or parseable version is a logged skip, never a guess.
 """
+from __future__ import annotations
 import fcntl
 import hashlib
 import json
