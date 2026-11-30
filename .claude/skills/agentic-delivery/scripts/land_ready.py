@@ -25,12 +25,15 @@ import surface_check as sc  # noqa: E402
 CONTEXT = "perun/review"
 
 
-def reasons(slug, num, timeout):
-    """Why PR `num` (at its current head) is not ready (empty list = ready)."""
+def reasons(slug, num, timeout, head=None):
+    """Why PR `num` (at its current head) is not ready (empty list = ready). When `head` is given and the PR's head differs,
+    returns ["head moved"] (the caller judged a different commit)."""
     try:
         pr = pr_state.read_pr(slug, num, timeout)
     except pr_state.ReadError:
         return ["unreadable"]
+    if head and pr["headRefOid"] != head:
+        return ["head moved"]
     head = pr["headRefOid"]
     out = []
     if pr.get("isDraft"):
