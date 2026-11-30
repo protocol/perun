@@ -1636,7 +1636,7 @@ if [ -n "$wf" ]; then
   fi
 fi
 
-# Built-in, no tool to install: risky agent and MCP config in changed .mcp.json, .cursor/mcp.json, .vscode/mcp.json, .claude/settings*.json (mcp_config_check.py). Rows: tool mcp-config, rules mcp-unpinned|mcp-insecure-url|mcp-literal-secret|agent-broad-allow|hook-pipe-shell|not-checked. Cheap, so unleased; leads.
+# Built-in, no tool to install: risky agent and MCP config in changed .mcp.json, .cursor/mcp.json, .vscode/mcp.json, .claude/settings*.json (mcp_config_check.py). Rows: tool mcp-config, rules mcp-unpinned|mcp-insecure-url|mcp-literal-secret|agent-broad-allow|hook-pipe-shell|mcp-auto-approve|mcp-preapproved|not-checked. Cheap, so unleased; leads.
 mc=$(changed '(^|/)(\.mcp\.json|\.cursor/mcp\.json|\.vscode/mcp\.json|\.claude/settings[^/]*\.json)$')
 if [ -n "$mc" ]; then
   if [ ! -f "$here/mcp_config_check.py" ]; then skip mcp-config "mcp_config_check.py missing"
