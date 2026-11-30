@@ -1808,6 +1808,54 @@ def shape(p, n):
     # env-default: an env line with a quoted literal of 6+ chars left once the env var name and any ${...} are removed (os.environ.get("K", "fallback")); a fallback can be a real secret.
     if c == "env-ref" and re.search(r"([\"'])[^\"'\n]{6,}\1", re.sub(r"(?:getenv\(|environ(?:\.get\(|\[)|process\.env\[)\s*([\"'])[^\"'\n]*\1|\$\{[^}\n]*\}", "", ln)): return "env-default"
     return c or ("real-looking" if ln.strip() else None)
+# Secret-row severity (gitleaks, trufflehog, detect-secrets): a deterministic rating, never a liveness test. The source line is read only to classify and is never printed.
+# The rating is a structured `severity` field only (no message suffix). Token evidence beats path: a non-placeholder documented provider token, or a JWT whose claims grant service_role/admin/write, is high anywhere (a test path included).
+# With no readable line (a history row, line 0) a gitleaks provider rule id (aws-access-token, github-pat, private-key, ...) alone rates high. A presigned-URL non-secret-lead row stays low. Otherwise low = fixture/test/example path or hint, or every 16+ char candidate on the line is a placeholder word, a 40/64-hex hash in hash context (lockfile/manifest/sums path, after @ or sha1:/sha256:/sha512:/md5:,
+# or a key named sha*/hash/checksum/digest/integrity/commit/rev/revision/etag) or the line holds an anon-role JWT. Otherwise high when the line assigns a non-placeholder value to a credential-named key (password, secret, token, api/access/private key, auth, credential, Bearer) or carries a URL userinfo password and the value passes the CRN/CRH floor (length, Shannon bits/char), and a no-readable-line row with the gitleaks rule generic-api-key is high; medium = the rest (pure entropy, no credential context).
+PROV = re.compile(r"gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|" + AKID + r"|[sr]k_live_[A-Za-z0-9]{24,}|AIza[0-9A-Za-z_-]{35}|xox[abprs]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36}|-----BEGIN [A-Z ]*PRIVATE KEY")
+JWTR = re.compile(r"eyJ[\w-]{8,}\.(eyJ[\w-]{8,})\.[\w-]{8,}")
+PLH = re.compile(r"(?i)example|placeholder|changeme|change[-_]me|dummy|your[-_]|x{6,}|fake|sample|redacted|replace[-_]?me|insert[-_]|12345678|0{8,}")
+PROVR = re.compile(r"aws-access-token|github-(?:pat|fine-grained-pat|oauth|app-token|refresh-token)|stripe-access-token|gcp-api-key|gitlab-pat|slack-[a-z-]+-token|npm-access-token|private-key")  # gitleaks rule ids for the PROV providers
+HEXH = re.compile(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")
+LOCKP = re.compile(r"(^|/)([^/]*\.(lock|sum|sha256|sha512)|package-lock\.json|pnpm-lock\.yaml|[^/]*SUMS)$")
+def hashctx(c, ln, path):  # candidate c is a 40/64-hex content hash only in hash context; bare hex elsewhere may be a real key
+    h = c
+    return bool(HEXH.fullmatch(h)) and (bool(LOCKP.search(path)) or "@" + h in ln or bool(re.search(r"(?i)(?:\b(?:sha1|sha256|sha512|md5):|\b(?:sha(?:1|224|256|384|512)?|\w*hash|checksum|digest|integrity|commit|rev|revision|etag)[\"']?\s*[:=]\s*[\"']?)" + h, ln)))
+def jwt_sev(pl):  # claims of a signed JWT: a write/admin/service_role grant in role, roles, scp, scope or permissions is high (checked before anon); a bare anon role is public by design (low); any other signed JWT is medium
+    import base64
+    try: c = json.loads(base64.urlsafe_b64decode(pl + "=" * (-len(pl) % 4)))
+    except Exception: return "medium"
+    if not isinstance(c, dict): return "medium"
+    if re.search(r"(?i)admin|write|service_role", json.dumps({k: c.get(k) for k in ("role", "roles", "scp", "scope", "permissions")})): return "high"
+    return "low" if str(c.get("role", "")).lower() == "anon" else "medium"
+CRK = r"[\w.-]*(?:pass(?:word|wd)?|pwd|secret|token|api[-_. ]?key|access[-_. ]?key|private[-_. ]?key|auth|credential)[\w.-]*[\"']?\s*[:=]\s*[\"']?"  # a credential-named key (any case/separator) up to its value
+CRV = r"([^\s\"',;()]+)(?![^\s\"',;()]|\()"  # the whole value token, never a call like get_password()
+CRN = 8; CRH = 3.0  # credential-context floor: min length and Shannon bits/char of the value
+REFV = re.compile(r"\$\{?[\w.]+\}?\[?|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+\[?")  # an env/template ref or dotted attribute path, not a literal value
+def credhi(ln):  # a non-placeholder value of a credential-named key, a Bearer token or URL userinfo password that passes the length+entropy floor
+    from math import log2
+    for m in [*re.finditer("(?i)" + CRK + CRV, ln), *re.finditer("(?i)bearer\\s+" + CRV, ln), *re.finditer(r"://[^/\s:@]*:([^@\s/]+)@", ln)]:
+        v = m[1]
+        if REFV.fullmatch(v): continue  # ponytail: a dotted literal such as my.secret.pass reads as a reference; an undotted bare token stays a literal
+        if len(v) >= CRN and not JWTR.search(v) and not PLH.search(v) and not hashctx(v, ln, "") and -sum(n / len(v) * log2(n / len(v)) for n in map(v.count, set(v))) >= CRH: return True
+    return False
+def ssev(t, d):
+    ls = srcf(t[1]) if d["line"] > 0 and t[0] != "gitleaks-history" else ()  # a history row's line is from an old commit, not the working file
+    ln = ls[d["line"] - 1] if 0 < d["line"] <= len(ls) else ""
+    nol = t[0] == "gitleaks-history" or d["line"] <= 0  # no line to read: a history row or line 0
+    if len(ln.rstrip("\n")) > 4000: ln, nol = "", True  # a minified line is not classified by content: no line
+    pv = [m.group() for m in PROV.finditer(ln)]
+    js = [jwt_sev(m[1]) for m in JWTR.finditer(ln)]
+    hi = any(not PLH.search(x) and not (d.get("hint") == "non-secret-lead" and re.fullmatch(AKID, x)) for x in pv) or "high" in js
+    if d.get("hint") == "non-secret-lead" and not hi: return "low"  # the row's own message already says low
+    if hi or (not ln and PROVR.fullmatch(t[3] or "")): return "high"  # no readable line (history, line 0, minified): the rule id alone names a provider format
+    if d.get("hint") in ("likely-fixture", "test-path") or fx(t[1]) or TPP.search(t[1]): return "low"
+    if nol and t[3] == "generic-api-key": return "high"  # no readable line (history, line 0, minified): the scanner's own generic credential rule stands (fixture/test-path demoted above)
+    if credhi(ln): return "high"  # credential context beats format and the placeholder/anon demotions below: a real value beside a placeholder or anon JWT still ranks high
+    if "medium" in js: return "medium"
+    cs = [m.group() for m in re.finditer(r"[^=:\"'\s,;@/.]+", JWTR.sub(" ", ln)) if len(m.group()) >= 16 and not re.match(r"[\"']?\s*[:=]", JWTR.sub(" ", ln)[m.end():])]
+    if (cs or js) and all(PLH.search(c) or hashctx(c, ln, t[1]) for c in cs): return "low"
+    return "medium"  # a pure entropy hit with no credential-named key stays medium
 def row(t):
     d = {"file": t[1], "line": int(t[2]) if t[2].isdigit() else 0, "rule": t[3], "message": t[4], "text": f"{t[3]}: {t[4]}", "tool": t[0]}
     if t[0] in ("gitleaks", "gitleaks-history", "trufflehog", "detect-secrets") and d["line"] > 0 and (s := shape(t[1], d["line"])):
@@ -1832,6 +1880,7 @@ def row(t):
         d.setdefault("hint", "likely-fixture"); d["text"] += "" if lft else " [likely-fixture]"
     if "hint" not in d and t[0] in TPT and TPP.search(t[1]) and not TPS.search(t[3]) and t[3] not in TPI:
         d["hint"] = "test-path"; d["message"] += " [test-path]"; d["text"] += " [test-path]"
+    if t[0] in ("gitleaks", "gitleaks-history", "trufflehog", "detect-secrets"): d["severity"] = ssev(t, d)  # a structured field only: a message suffix would break the parsers that read trailing tags
     return d
 # Low-confidence buckets: generic-api-key (the low-signal rule) hits from gitleaks or gitleaks-history collapse when they are more than 3 in one group:
 # under a fixture DIRECTORY per (tool, top fixture dir), tagged likely-fixture; elsewhere per (tool, file), rule generic-api-key-summary, untagged unless the file is name-only fixture-like.
@@ -1847,13 +1896,14 @@ def top(p):
 def summ(k, g):
     n = len(g); r = sorted((t[1], row(t)["line"]) for t in g)[:3]
     m = f"{n} generic-api-key hits under {k[1]} tagged likely-fixture (showing 3 of {n}; REVIEW_FIXTURE_ROWS=all for every row): {', '.join(f'{f}:{l}' for f, l in r)}"
-    return {"file": k[1], "line": 0, "rule": "likely-fixture-summary", "message": m, "text": f"{k[0]}: {m} [likely-fixture]", "tool": k[0], "hint": "likely-fixture"}
+    return {"file": k[1], "line": 0, "rule": "likely-fixture-summary", "message": m, "text": f"{k[0]}: {m} [likely-fixture]", "tool": k[0], "hint": "likely-fixture", "severity": sevof(g)}
 def fsumm(k, g):  # k = (tool, file, "", rule): the rule names the message and the summary row
     n = len(g); L = sorted(row(t)["line"] for t in g); R = k[3]
     m = f"{n} {R} hits in this file (showing 3 of {n}; REVIEW_FIXTURE_ROWS=all for every row): {', '.join(map(str, L[:3]))}"
     if R == "F821":  # distinct backticked names in first-appearance order: first 5, "…" if more
         nm = list(dict.fromkeys(x for t in g for x in re.findall(r"`([^`]+)`", t[4])[:1])); m += f"; names: {', '.join(nm[:5])}{'…' if len(nm) > 5 else ''}"
     d = {"file": k[1], "line": L[0], "rule": f"{R}-summary", "message": m, "text": f"{k[0]}: {m}", "tool": k[0], "_lines": L}  # _lines: every member line, popped before printing
+    if k[0] in ("gitleaks", "gitleaks-history"): d["severity"] = sevof(g)
     if k[0] in ("gitleaks", "gitleaks-history") and fx(k[1]): d["hint"] = "likely-fixture"; d["text"] += " [likely-fixture]"
     elif k[0] in TPT and TPP.search(k[1]): d["hint"] = "test-path"; d["message"] += " [test-path]"; d["text"] += " [test-path]"  # B101/F821 are never secret-class: same hint as row()
     return d
@@ -1871,8 +1921,10 @@ rk = {}  # twin key -> the ruff rows to be dropped; their rule and message ride 
 for t in data:
     if tw(t, ("ruff-security", "S")) in bk: rk.setdefault(tw(t, ("ruff-security", "S")), []).append(f"ruff-security {t[3]}: {t[4]}")
 data = [t for t in data if tw(t, ("ruff-security", "S")) not in bk]
-key = lambda t: not opt and t[0] in ("gitleaks", "gitleaks-history") and t[3] in LOW and FXD.search(t[1]) and (t[0], top(t[1]))
-fkey = lambda t: not opt and (t[0], t[3]) in FILE and (t[0], t[1], "", t[3])
+SV = {"low": 0, "medium": 1, "high": 2}
+sevof = lambda g: max((row(t)["severity"] for t in g), key=SV.get)  # a collapsed group carries its highest member severity
+key = lambda t: not opt and t[0] in ("gitleaks", "gitleaks-history") and t[3] in LOW and FXD.search(t[1]) and row(t)["severity"] != "high" and (t[0], top(t[1]))  # a high row is never collapsed
+fkey = lambda t: not opt and (t[0], t[3]) in FILE and row(t).get("severity") != "high" and (t[0], t[1], "", t[3])
 groups = {}
 for t in data:
     if key(t): groups.setdefault(key(t), []).append(t)
@@ -1953,6 +2005,7 @@ if os.environ.get("REVIEW_WR") == "1":
     for g in cg0.values():
         o = [r for r in g[1:] if os.path.normpath(r["file"]) != os.path.normpath(g[0]["file"])]
         if o:
+            if "severity" in g[0]: g[0]["severity"] = max((r.get("severity", "low") for r in g), key=SV.get)  # the kept copy carries the highest severity of the group
             ps = list(dict.fromkeys(os.path.normpath(r["file"]) for r in o)); h = "also: " + ", ".join(ps); addhint(g[0], h); g[0]["text"] += f" [{h}]"; dcut |= {id(r) for r in o}
     out = [r for r in out if id(r) not in dcut]
 # Same advisory, two scanners: osv-scanner (GHSA id + aliases) and trivy (CVE id + VendorIDs) dependency rows (line 0) with the same file, pkg@version and intersecting advisory ids are one row: the highest severity wins (tie: osv-scanner), "also" and the suffix name the others.
