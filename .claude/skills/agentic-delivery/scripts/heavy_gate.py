@@ -14,6 +14,7 @@ after runner wrappers are stripped), it denies the call when host_probe.decide(l
 RAM; swap is not read, one sample shows no trend) or when the machine-wide heavy leases already fill the
 slot count (perun_policy.heavy_slots; local_cpu=maximize raises it to every core). Otherwise it
 prints nothing and the call proceeds. While a train gate holds the EXCLUSIVE lease (perun_policy.py heavy-exclusive) every heavy command is denied with "gate running: wait" and that deny is never bypassed or counted. It never takes a lease and never stops or deletes anything.
+Pre-merge exemption: leases of kind `pre-push` (stage_run's tag for the pre-push gate a merge pool runs before every merge) are not counted while load1 < PREMERGE_LOAD_FRAC x cores and fewer than PREMERGE_MAX (3) are held; the exclusive train lease and every other kind (train-verify, train-browser) still count.
 Light forms are never held: --version/--help, `command -v TOOL`, --download-db-only, --package-lock-only (not on `npm ci`, which wipes node_modules), a scanner with no
 argument (a bare `grype` fed by a pipe or `<` reads an SBOM from stdin and is held), `grype db|version|help` (a target such as `db:latest` or `help.json` is not one).
 
@@ -220,6 +221,11 @@ def _heavy(command, patterns, on_parse_error):
     return False
 
 
+PREMERGE_KIND = "pre-push"  # stage_run's lease kind for the pre-push gate, the check a merge pool runs before each merge
+PREMERGE_LOAD_FRAC = 0.5  # ponytail: one fixed fraction of cores; tune from heavy-denies.json if the gate still closes under normal load
+PREMERGE_MAX = 3  # this many pre-merge leases at once count again (a real pile-up)
+
+
 def _float_env(name):
     v = os.environ.get(name)
     return float(v) if v not in (None, "") else None
@@ -247,6 +253,9 @@ def verdict(policy_cpu="efficient") -> tuple:
     if policy_cpu == "maximize":
         slots = max(slots, cores)
     held = perun_policy.lease_load(perun_policy.lease_dir())  # weighted: a light lane counts a fraction of a heavy one
+    pre = [(k, p) for p, _, k in perun_policy._leases(perun_policy.lease_dir(), time.time(), None) if (k or "").split("@")[0] == PREMERGE_KIND]
+    if pre and load1 < PREMERGE_LOAD_FRAC * cores and len(pre) < PREMERGE_MAX:  # the pool's steady pre-merge checks do not close the gate
+        held -= sum(perun_policy.lane_weight(k, 0, None) for k, _ in pre)
     if held >= slots:
         return f"HOLD heavy-lease-full {held:g}/{slots}", load1, cores, ram
     return None, load1, cores, ram
