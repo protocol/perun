@@ -312,9 +312,10 @@ unchanged, so the pinning test is never selected, goes unrun, and the base turns
 
 1. The selector also picks any test whose source contains a changed file's repo path (a plain substring match on
    the repo-relative path), in addition to the import-graph picks.
-2. Unsure → full suite: a changed file the selector cannot map, or a selector error, runs everything.
+2. Unsure → full suite: a changed file the selector cannot map, or a selector error, runs everything. A per-change check that caps its run (first N entries) must never cap that fallback list, which is in directory-walk order and ignores the change: run the full suite, or skip visibly and print the reason.
 3. A base-red fix rides a solo train, never inside a full train, so the red base is cleared by one change that
    is itself fully tested rather than hidden among other members.
+4. Judge each selected test's failure against a base-branch run: one already red on the base is reported as pre-existing and does not refuse the change.
 
 **🚩** a green affected-only run on a diff that edits a doc, ledger or fixture, while the full suite on the
 same tree is red.

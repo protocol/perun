@@ -1,6 +1,6 @@
 # Testing — situational checks
 
-Read this when `testing-and-evals.md` routes here: a doc-comment promises a fallback or several behaviors, a conflict resolution landed, property tests, fuzz targets, or a coverage figure carry the assurance, an equality assert hangs or times out, a test shells a real binary, the suite has flaky tests, retries, or fixed sleeps, a spawned job sends an alert, N sibling checks are copy-pasted, a store has interchangeable backends, a fix rests on one green run, a gate needs gitignored data, a diff loosens an assert-absent test, a lint gate is scoped to changed files or compares a warning count/cap, a test reads a live system probe (memory, load average, clock, git log), or a load/swarm/soak test harness reports a failure or a throughput/success count. Split from `testing-and-evals.md`; its taxonomy and core smells apply first, and bare "above" / "below" point within this file.
+Read this when `testing-and-evals.md` routes here: a doc-comment promises a fallback or several behaviors, a conflict resolution landed, property tests, fuzz targets, or a coverage figure carry the assurance, an equality assert hangs or times out, a test shells a real binary, a guard reads a skip env var or command override, the suite has flaky tests, retries, or fixed sleeps, a spawned job sends an alert, N sibling checks are copy-pasted, a store has interchangeable backends, a fix rests on one green run, a gate needs gitignored data, a diff loosens an assert-absent test, a lint gate is scoped to changed files or compares a warning count/cap, a test reads a live system probe (memory, load average, clock, git log), or a load/swarm/soak test harness reports a failure or a throughput/success count. Split from `testing-and-evals.md`; its taxonomy and core smells apply first, and bare "above" / "below" point within this file.
 
 ## Test smells that fire only on a matching target
 
@@ -43,6 +43,7 @@ Read this when `testing-and-evals.md` routes here: a doc-comment promises a fall
   generator built from the same rule the **assertion** checks, so the violating case can
   never be generated and the test passes vacuously (the property-test sibling of the mocked-into-a-tautology
   integration smell in `testing-and-evals.md`).
+- **A guard's skip switch or command override is a bypass, and a shared test helper that sets it voids the tests.** A guard entry point that reads an env var or command override that skips or replaces its check lets any caller, and every test whose helper sets it, pass without running the guard. Require one test per outcome (pass, refuse, could not run) against stubbed tools with that variable unset, the guard's tools run from pinned paths, and any operator switch that remains listed with a reason.
 - **A deep-equality assertion on a large or *cyclic* object graph can *hang* the runner
   instead of failing fast.** Passing a big, deeply-connected, or self-referential object as
   the `actual` value of an equality assert (`assert.deepEqual`, `expect(node).toEqual(...)`,
