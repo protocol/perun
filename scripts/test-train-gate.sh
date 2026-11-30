@@ -45,4 +45,23 @@ rm -f "$PERUN_HEAVY_DIR"/*; lease 999999 browser; out=$(run train-browser); rc=$
 [ $rc -eq 0 ] && ! grep -q 'retry later' <<<"$out"; ok $? "enforce: dead-pid browser lease ignored"
 rm -f "$PERUN_HEAVY_DIR"/*; lease $P browser $(( $(date +%s) - 8000 )); out=$(run train-browser); rc=$?
 [ $rc -eq 0 ]; ok $? "enforce: expired browser lease (older than TTL) ignored"
+
+# real concurrent runs, no hand-seeded lease: shadow must tag the first run's lease so the second sees it (enforce + off unchanged)
+for mode in shadow enforce off; do
+  rm -f "$PERUN_HEAVY_DIR"/*; pol ", \"train_gate\": \"$mode\""
+  python3 "$SR" --name train-browser -- sleep 8 >/dev/null 2>&1 & F=$!
+  for _ in $(seq 50); do [ -s "$PERUN_HEAVY_DIR/$F" ] && break; sleep 0.1; done
+  out=$(run train-browser); rc=$?; kill $F 2>/dev/null; wait $F 2>/dev/null
+  case $mode in
+    shadow) [ $rc -eq 0 ] && [ -e "$WORK/started" ] && grep -q WOULD-BLOCK <<<"$out" ;;
+    enforce) [ $rc -eq 75 ] && grep -q 'retry later' <<<"$out" ;;
+    off) [ $rc -eq 0 ] && ! grep -q WOULD-BLOCK <<<"$out" ;;
+  esac; ok $? "real concurrent train-browser runs under $mode"
+done
+
+# the periodic lease refresh must keep the train kind (it once rewrote it as heavy, so train_gate stopped counting runs past 10 min)
+rm -f "$PERUN_HEAVY_DIR"/*; pol ', "train_gate": "enforce"'
+python3 -c "import sys;sys.path.insert(0,'$(dirname "$SR")');import stage_run;stage_run.BEAT_SECS=1;sys.exit(stage_run.main(['--name','train-browser','--','sleep','4']))" >/dev/null 2>&1 & R=$!
+sleep 3; [ "$(cut -d' ' -f3 "$PERUN_HEAVY_DIR/$R" 2>/dev/null)" = browser ]; ok $? "lease refresh keeps the train-browser kind"
+wait $R 2>/dev/null
 echo "train-gate: $pass passed, $fail failed"; [ "$fail" -eq 0 ]
