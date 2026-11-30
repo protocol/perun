@@ -80,7 +80,7 @@ def test_unmatched_text_is_other_and_every_class_is_reachable():
                "unparseable": "unparseable report", "config-is-code": "x changed in this diff: its config is code, not run",
                "opt-in": "off by default (license: OSI-licensed code only); set REVIEW_CODEQL=1", "not-provisioned": "no go.mod at repo root",
                "lookup-failed": "NOT RUN: registry lookup failed (URLError)", "rule-not-run": "rule r1 did not run (boom); its hits were not checked",
-               "crash": "scanner crashed", "other": "tok_FAKE and nothing else",
+               "crash": "scan errored, no findings", "other": "tok_FAKE and nothing else",
                # emitter templates (review_checks.sh skip/nc, dependency_currency.py notes) with synthetic values
                "partial-coverage": "3 of 9 rows named a file outside the scanned list; findings may be missing",
                "noise-path": "noise path excluded by REVIEW_NOISE_RE, not scanned", "bad-config": "REVIEW_SEMGREP_CONFIG must be an existing local path",
@@ -92,7 +92,7 @@ def test_unmatched_text_is_other_and_every_class_is_reachable():
                                   "NOT RUN: image reference uses a variable that is not resolved here"],
             "partial-coverage": ["lib/main.tf: 2 row(s) with a path outside the scanned directory; findings may be missing"],
             "not-provisioned": ["x.sig: no cosign.pub beside it or at the repo root"], "lookup-failed": ["NOT RUN: GitHub lookup failed (URLError: x); currency unknown"],
-            "opt-in": ["no dependency scan ran; set REVIEW_OSV=1 to scan (osv-scanner, else npm)"], "missing-tool": ["curl is missing", "pipefail_sigpipe.py missing"]}
+            "opt-in": ["no dependency scan ran; set REVIEW_OSV=1 to scan (osv-scanner, else npm)"], "missing-tool": ["target did not answer a curl probe, or curl is missing","pipefail_sigpipe.py missing"]}
     check(sorted(samples) == sorted([n for n, _ in a.CAUSES] + ["other"]), f"closed list {[n for n, _ in a.CAUSES]}")
     for n, m in samples.items():
         check(a.cause(m) == n, f"{m!r} -> {a.cause(m)}, want {n}")

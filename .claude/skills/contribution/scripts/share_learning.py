@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """share_learning.py — share one generalized field lesson upstream as a GitHub ISSUE (never a PR).
 
-  share_learning.py (--text T | --file F) [--title T] [--repo OWNER/REPO] [--approve] [--dry-run]
+  share_learning.py (--text T | --file F) [--title T] [--repo OWNER/REPO] [--allow-repo OWNER/NAME] [--approve] [--send]
 
 Pipeline, fail closed at every step:
  1. policy: `.perun/policy.json` `share_learnings` — `off` exits 0 doing nothing; `ask` (default) prints the
