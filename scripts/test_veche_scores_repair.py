@@ -16,7 +16,7 @@ if "STAGE: TWIN" in p or "STAGE: CRITIQUE" in p:
 for lens, out in cfg["answers"].items():
     if "LENS: " + lens + " " in p: print(out); sys.exit()
 '''
-GOOD = {o: {"impact": 3, "cost": 2} for o in ("do-nothing", "ship", "wait")}
+GOOD = {o: {"impact": 3, "cost": 2} for o in ("do-nothing", "ship", "defer")}
 
 
 def ans(scores):
@@ -32,7 +32,7 @@ class T(unittest.TestCase):
         # cpo and cto answer well; ciso answers `bad`
         (d / "cfg.json").write_text(json.dumps({"answers": {"cpo": ans(GOOD), "cto": ans(GOOD), "ciso": bad}, "repair": repair, "log": str(d / "log")}))
         r = subprocess.run([sys.executable, str(VECHE), "--cmd", f"{sys.executable} {d/'fake.py'} {d/'cfg.json'}", "--claim", "do X",
-                            "--steelman", "X helps", "--root", str(d), "--review-date", "2030-01-31", "--option", "ship", "--option", "wait",
+                            "--steelman", "X helps", "--root", str(d), "--review-date", "2030-01-31", "--option", "ship", "--option", "defer",
                             "--criteria", "impact:3,cost:1", "--lenses", "cpo,cto,ciso", *extra], capture_output=True, text=True)
         log = (d / "log").read_text().split() if (d / "log").exists() else []
         return r, log
@@ -50,7 +50,7 @@ class T(unittest.TestCase):
         self.assertNotIn('"REPAIR"', log)
 
     def test_case_and_punctuation_keys(self):
-        self.assert_normalized({"Do Nothing": {"Impact": 3, "COST!": 2}, "SHIP": {"impact": 3, "cost": 2}, "wait.": {"impact": 3, "cost": 2}})
+        self.assert_normalized({"Do Nothing": {"Impact": 3, "COST!": 2}, "SHIP": {"impact": 3, "cost": 2}, "defer.": {"impact": 3, "cost": 2}})
 
     def test_numeric_strings(self):
         self.assert_normalized({o: {"impact": "4", "cost": "4.5"} for o in GOOD})

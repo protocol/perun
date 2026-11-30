@@ -112,7 +112,9 @@ def check_findings(data: dict, artifact: Path | None, council: bool) -> None:
         die(1, f"an independent {data['verdict']} requires at least one real finding")
 
 
-_WINDOW = re.compile(r"\d|\b(?:day|week|month|quarter|sprint|release)s?\b", re.I)
+_LABEL = re.compile(r"\b(?:phase|stage|step|part|round|tier|level|version|v)\s*-?\d+|#\d+", re.I)  # a numbered label is not a measure
+_WINDOW = re.compile(r"\d|\b(?:hour|day|week|month|quarter|year|sprint|release)s?\b|\b(?:hourly|daily|weekly|monthly|quarterly|yearly|annually)\b", re.I)
+MALFORMED_GO = re.compile(r"\s*go-if[-_]", re.I)  # go-if-x: neither go-if <condition> nor an option name
 _GO = re.compile(r"\s*go(?:-if)?(?![-\w])", re.I)
 
 
@@ -122,8 +124,9 @@ def is_go(decision) -> bool:
 
 
 def measurable(kills) -> bool:
-    """True if some kill criterion has a digit (number, ISO date) or a window word (day, week, month, quarter, sprint, release) and is not UNVERIFIED."""
-    return any(isinstance(k, str) and _WINDOW.search(k) and not k.lstrip().upper().startswith("UNVERIFIED") for k in kills)
+    """True if some kill criterion, after dropping numbered labels (Phase 2, step 3, v2, #12), has a digit, a window word (hour, day, week,
+    month, quarter, year, sprint, release), an -ly form (hourly, daily, weekly, monthly, quarterly, yearly, annually) or an ISO date, and is not UNVERIFIED."""
+    return any(isinstance(k, str) and _WINDOW.search(_LABEL.sub(" ", k)) and not k.lstrip().upper().startswith("UNVERIFIED") for k in kills)
 
 
 def main(argv: list[str]) -> int:
@@ -175,8 +178,10 @@ def main(argv: list[str]) -> int:
         if "decision" in data and verdict in VERDICTS:  # a Veche option decision carries its closers
             if not isinstance(data.get("kill_criteria"), list) or not data["kill_criteria"]:
                 die(1, "a Veche decision requires a non-empty kill_criteria list")
+            if MALFORMED_GO.match(str(data["decision"])):
+                die(1, "decision must be go, no-go, go-if <condition> or an option name; got a malformed go-if")
             if is_go(data["decision"]) and not measurable(data["kill_criteria"]):
-                die(1, "a go or go-if decision requires a measurable kill_criteria entry (a digit, date or window word, not UNVERIFIED)")
+                die(1, "a go or go-if decision requires a measurable kill_criteria entry (a number, date or window word once labels like Phase 2 are dropped; not UNVERIFIED)")
             try:
                 datetime.date.fromisoformat(str(data.get("review_date")))
             except ValueError:
