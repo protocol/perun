@@ -687,12 +687,16 @@ HOUSE
       # Upgrade old relative hook paths in place (cwd-dependent: break outside the repo root), so the union below sees no duplicate.
       def up: sub("python3 (?<p>\\.claude/skills/[A-Za-z0-9_./-]+\\.py)"; "python3 \"$CLAUDE_PROJECT_DIR/\(.p)\"")
               | sub("HOUSE_DEFAULTS_FILE=(?<p>\\.claude/[A-Za-z0-9_./-]+)"; "HOUSE_DEFAULTS_FILE=\"$CLAUDE_PROJECT_DIR/\(.p)\"");
+      # nk: identity of one hook = quote-free command with any path up to `.claude/` dropped (absolute vs project-variable spelling); a hook with no command is identified by its whole object. Timeout and other fields are ignored for command hooks.
+      def nk: if type == "object" and (.command | type) == "string" then "c|" + (.command | gsub("\""; "") | gsub("[^ =]*\\.claude/"; ".claude/")) else "o|" + tojson end;
       (.hooks[]?[]?.hooks[]? | select((.command? | type) == "string") | .command) |= up
       # The heavy_gate entry carries its own timeout, so an old copy (5s) would sit beside the template one and kill the in-hook wait: drop it unless it equals the template entry, the union below re-adds the current one.
       | (if (.hooks.PreToolUse? | type) == "array" then .hooks.PreToolUse |= map(select((([.hooks[]?.command? // ""] | any(contains("heavy_gate.py"))) | not) or (. as $x | ($t.hooks.PreToolUse // []) | index([$x])))) else . end)
       | reduce ($t.hooks | keys[]) as $e (.;
           (.hooks[$e] // []) as $a
-          | .hooks[$e] = $a + ($t.hooks[$e] | map(select(. as $x | $a | index([$x]) | not))))
+          | .hooks[$e] = $a + ($t.hooks[$e] | map(. as $x | ($x.matcher // "") as $m
+              | ([$a[]? | objects | select((.matcher // "") == $m) | (.hooks | arrays)[] | nk]) as $have
+              | $x | .hooks |= map(select(nk as $k | $have | index($k) | not)) | select((.hooks | length) > 0))))
       | .env = ($t.env + (.env // {}))
       | (if $t.sandbox then .sandbox = dm($t.sandbox; .sandbox // {}) else . end)
       | (if $t.permissions then .permissions = dm($t.permissions; .permissions // {}) else . end)
