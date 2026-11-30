@@ -51,6 +51,8 @@ range; a listed tool that appears on PATH is rescanned once, then dropped even i
 empty or whitespace-only stdout is a tool error (ERROR row, exit 1, state not advanced), never "0 findings" (a clean scan prints `[]`).
 Every non-printable character (tab, newline, any other line or control break) in a TSV cell becomes a space. Override the scanner with
 env AUDIT_SWEEP_CHECKS=path (tests only).
+A clone that runs past CLONE_TIMEOUT (600 s) or a scanner run past SCAN_TIMEOUT (6 h, a backstop over the hub's per-tool bound) is that
+repo's ERROR row ("clone timed out" / "scanner timed out"), exit 1, state untouched; git never prompts on the terminal.
 Side effects: --org clones into a temporary directory that is deleted after each repo; rewrites --state atomically after each repo,
 after that repo's rows are flushed to stdout. The scanned repo's files are only read, but the hub writes review-checks-last.json into
 its git dir (`git rev-parse --git-common-dir`). The scanner runs without `SCRUB` (GH_TOKEN, GITHUB_TOKEN, the --token-env variable,
@@ -85,6 +87,8 @@ def fingerprint(repo, row, occ=0):
 # seconds between forced --full rescans: re-reads idle code with the current detectors and whatever advisory DB is on disk. It reaches a new
 # advisory only if that offline DB (osv-scanner, trivy) was refreshed since; an older one than REVIEW_ADVISORY_MAX_AGE_DAYS gets an ENVGAP row.
 FULL_EVERY = 7 * 86400
+CLONE_TIMEOUT = 600  # seconds for one --org clone: a stalled remote ends as that repo's ERROR row instead of hanging the sweep
+SCAN_TIMEOUT = 21600  # wall backstop for one hub run (the hub bounds each tool at FULL_TIMEOUT); it only ends a hung hub
 FULL_TIMEOUT = "600"  # per-tool seconds for a --full scan: the hub's 60 s default fits a diff, and a whole big repo's semgrep runs longer
 # review_checks.sh `have` skips these without a row when missing (stderr only): see `stamp` and the CORE COVERAGE row in `sweep_repo`
 CORE = ("shellcheck", "semgrep", "trivy", "osv-scanner", "ruff/pyflakes")
@@ -123,7 +127,10 @@ SCRUB = {"GH_TOKEN", "GITHUB_TOKEN", "REVIEW_TEST_CMD", "REVIEW_FUZZ", "REVIEW_S
 def scan1(repo, *flags):
     """One review_checks.sh run on repo with the `SCRUB` variables removed from its env. Returns its JSON rows; raises RuntimeError on a
     non-zero exit, empty stdout or a non-array document."""
-    r = run(["bash", CHECKS, "--repo", repo, *flags], env={k: v for k, v in os.environ.items() if k not in SCRUB})
+    try:  # ponytail: the timeout kills the direct bash child only; a grandchild tool it spawned may outlive it
+        r = run(["bash", CHECKS, "--repo", repo, *flags], env={k: v for k, v in os.environ.items() if k not in SCRUB}, timeout=SCAN_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("scanner timed out") from None  # the TimeoutExpired text carries argv
     if r.returncode:
         raise RuntimeError(f"scanner exit {r.returncode}")
     if not r.stdout.strip():  # a clean scan prints `[]`; silence is a broken tool, never "0 findings"
@@ -442,7 +449,11 @@ def main():
             path = url
             if tmp:
                 path = os.path.join(tmp, "r")
-                if run(["git", "clone", "-q", "--", url, path]).returncode:
+                try:  # ponytail: the timeout kills the direct git only; a git-remote-https grandchild may outlive it
+                    cloned = run(["git", "clone", "-q", "--", url, path], timeout=CLONE_TIMEOUT, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+                except subprocess.TimeoutExpired:
+                    raise RuntimeError("clone timed out") from None  # the TimeoutExpired text carries argv
+                if cloned.returncode:
                     raise RuntimeError("clone failed")
             key = hashlib.sha256(name.encode()).hexdigest()[:16]
             st = dict(state.get(key, {}))
