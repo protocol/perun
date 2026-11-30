@@ -31,10 +31,10 @@ A CWE entry MITRE rates Class (CWE-20, CWE-77, CWE-200, CWE-862, CWE-863) or Pil
 
 | ID | Name | Status | Hub tool, rule | Seeded probe |
 |---|---|---|---|---|
-| API1:2023 | Broken Object Level Authorization | partial | `ownership` `ownership-sibling` (one heuristic: a handler that loads a record by a client id when a sibling handler in the same file checks ownership) | `bench/class-seeds/vuln/api1-bola` |
+| API1:2023 | Broken Object Level Authorization | wired | `semgrep` `perun.js.idor-no-identity` `perun.py.idor-no-identity` (hub `ownership-sibling` also checks a sibling-handler ownership check) | `bench/class-seeds/vuln/api1-bola` `bench/class-seeds/vuln/api1-bola-flask.py` |
 | API2:2023 | Broken Authentication | partial | `attempt-limit` `missing-attempt-limit` (via CWE-307) | `scripts/test_attempt_limit_map.py` |
 | API3:2023 | Broken Object Property Level Authorization | partial | `semgrep` `perun.js.mass-assignment` (via CWE-915) | `bench/class-seeds/vuln/api3-mass.js` |
-| API4:2023 | Unrestricted Resource Consumption | partial | `cost-limit` `unbounded-body` (via CWE-770) | `bench/class-seeds/vuln/api4-body` |
+| API4:2023 | Unrestricted Resource Consumption | wired | `semgrep` `perun.js.unbounded-size` `perun.py.unbounded-size` (hub `unbounded-body` also flags a whole-body read with no size limit) | `bench/class-seeds/vuln/api4-size.js` `bench/class-seeds/vuln/api4-size.py` |
 | API5:2023 | Broken Function Level Authorization | partial | `privileged-route` `privileged-route` (one heuristic: a privileged route with authentication but no role check) | `bench/class-seeds/vuln/api5-priv` |
 | API6:2023 | Unrestricted Access to Sensitive Business Flows | none | none | none |
 | API7:2023 | Server Side Request Forgery | wired | `semgrep` `perun.js.ssrf` `perun.py.ssrf` | `scripts/test_semgrep_injection.py` `scripts/test_semgrep_audit_classes.py` |
@@ -71,8 +71,8 @@ The C and C++ partial rows: on 2026-11-24 `cppcheck` 2.22.0 fired `arrayIndexOut
 | CWE-306 | Missing Authentication for Critical Function | partial | `semgrep` `perun.js.guard-allows-missing-token` (one slice: an auth guard that lets a request with no token through) | `scripts/test_semgrep_audit_classes.py` |
 | CWE-918 | Server-Side Request Forgery (SSRF) | wired | `semgrep` `perun.js.ssrf` `perun.py.ssrf` | `scripts/test_semgrep_injection.py` `scripts/test_semgrep_audit_classes.py` |
 | CWE-77 | Improper Neutralization of Special Elements used in a Command ('Command Injection') | partial | `semgrep` `perun.js.command-injection` (MITRE Class; one slice: untrusted data reaching a shell command in JavaScript) | `bench/class-seeds/vuln/cwe77.js` |
-| CWE-639 | Authorization Bypass Through User-Controlled Key | partial | `ownership` `ownership-sibling` (one heuristic: a handler that loads a record by a client id when a sibling handler in the same file checks ownership) | `bench/class-seeds/vuln/api1-bola` |
-| CWE-770 | Allocation of Resources Without Limits or Throttling | partial | `cost-limit` `unbounded-body` (one heuristic: a handler that reads the whole request body with no size limit found) | `bench/class-seeds/vuln/api4-body` |
+| CWE-639 | Authorization Bypass Through User-Controlled Key | wired | `semgrep` `perun.js.idor-no-identity` `perun.py.idor-no-identity` (hub `ownership-sibling` also checks a sibling-handler ownership check) | `bench/class-seeds/vuln/api1-bola` `scripts/test_semgrep_wired_cwe.py` |
+| CWE-770 | Allocation of Resources Without Limits or Throttling | wired | `semgrep` `perun.js.unbounded-size` `perun.py.unbounded-size` (hub `unbounded-body` also flags a whole-body read with no size limit) | `bench/class-seeds/vuln/api4-size.js` `scripts/test_semgrep_wired_cwe.py` |
 
 ## OWASP Top 10 for LLM Applications 2026
 
