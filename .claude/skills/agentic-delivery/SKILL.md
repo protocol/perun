@@ -59,7 +59,7 @@ Use when a change spans build plus QA or security, writers would collide, or the
 | G6 Review | Independent of builder; Blocker/Critical block, High needs a named owner; with hold labels run `preflight.py --check-held <base>` before approving |
 | G7 Integrate | One owner; CI on the exact final SHA |
 | G8 Release | Rollback proven; **owner approves** outward/production action |
-| G9 Prod verify | Served SLOs; rollback on breach |
+| G9 Prod verify | Served SLOs; rollback on breach (`scripts/post_deploy_check.py`) |
 | G10 Learn | Escaped gap becomes a regression test; strip third-party identifiers |
 
 **Missing evidence is `UNVERIFIED`, never pass. Missing price is `UNPRICED`, never zero. Missing spend cap is `BLOCKED`, never unlimited.** A lane's completion is G7; G8 is separate and owner-gated.
