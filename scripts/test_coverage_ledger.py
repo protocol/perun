@@ -149,8 +149,38 @@ with tempfile.TemporaryDirectory() as tmp:
     assert ra(floor=5)[0] == 0, "tightening is fine"
     assert ra(direction="higher", floor=1, target=3)[0] == 1, "direction change counts as loosening"
     assert ra(direction="higher", floor=1, target=3, floor_change="2026-02-02 flipped metric")[0] == 0
+    # hole 1: new floor_change text with a date that does not advance is still loosening
+    assert ra(floor=20, floor_change="2026-01-01 other words")[0] == 1, "same-date floor_change must not pass"
+    # hole 2: target loosening is gated like floors (lower: target up)
+    assert ra(target=5)[0] == 1, "target loosened without a newer floor_change"
+    assert ra(target=5, floor_change="2026-02-02 target relaxed")[0] == 0
+    assert ra(target=2)[0] == 0, "tightening target is fine"
+    # hole 3: deleted row needs a changelog.d scorecard-row-drop marker
+    rc, out = sc_run(d4, [sc_row(h4, id="other-row")], "--base", "HEAD", name="card.json")
+    assert rc == 1 and any("widget-bytes: row dropped" in e for e in out["errors"]), out
+    os.makedirs(os.path.join(d4, "changelog.d"))
+    open(os.path.join(d4, "changelog.d", "x.md"), "w").write("### Fixed\n- scorecard-row-drop: widget-bytes retired metric\n")
+    assert sc_run(d4, [sc_row(h4, id="other-row")], "--base", "HEAD", name="card.json")[0] == 0
+    os.remove(os.path.join(d4, "changelog.d", "x.md"))
     assert sc_run(d4, [sc_row(h4)], "--base", "no-such-ref", name="card.json")[0] == 1
     assert sc_run(d4, [sc_row(h4)], "--base", "HEAD", name="new.json")[0] == 0, "file absent at base"
+    # row-drop marker already at base is found from a scorecard in a subdirectory (pathspec is top-relative)
+    d5, (h5,) = mk("ratchet-sub")
+    os.makedirs(os.path.join(d5, ".perun")); os.makedirs(os.path.join(d5, "changelog.d"))
+    open(os.path.join(d5, "changelog.d", "x.md"), "w").write("### Fixed\n- scorecard-row-drop: widget-bytes retired metric\n")
+    sc_run(d5, [sc_row(h5)], name=".perun/card.json")
+    subprocess.run(["git", "-C", d5, "add", "."], check=True, env=GENV)
+    subprocess.run(["git", "-C", d5, "commit", "-qm", "card"], check=True, env=GENV)
+    rc, out = sc_run(d5, [sc_row(h5, id="other-row")], "--base", "HEAD", name=".perun/card.json")
+    assert rc == 1 and any("widget-bytes: row dropped" in e for e in out["errors"]), "marker already at base must not count"
+    # a git error (rc other than 0/1) in the marker lookup fails closed
+    real_git = cl._git
+    cl._git = lambda d, *a: (128, "") if a[0] == "grep" else real_git(d, *a)
+    try:
+        errs = cl._ratchet([sc_row(h5, id="other-row")], os.path.join(d5, ".perun"), "HEAD", "card.json")
+    finally:
+        cl._git = real_git
+    assert any("widget-bytes" in e for e in errs), errs
     # bad usage / unreadable -> 2
     run = lambda *a: subprocess.run([sys.executable, os.path.join(SD, "coverage_ledger.py"), *a], capture_output=True, text=True).returncode
     assert run("--scorecard") == 2 and run("--scorecard", os.path.join(tmp, "absent.json")) == 2

@@ -137,7 +137,6 @@ Run `python3 <skill>/scripts/<name>` (`bash` for `.sh`). `name: purpose — argu
 - committed_personal_data.py: count distinct email addresses per tracked file and report the… — [--threshold N] [--repo-threshold N]…
 - context_pack.py: bounded context pack for a DIFF review. — [--base REF] [--repo DIR] [--intent…
 - cost_limit_map.py: heuristic lead-finder for costly or unbounded HTTP endpoints… — DIR
-- coverage_ledger.py: completeness check for a machine-report coverage map. — [--domains SPEC] <findings.json>
 - csrf_cookie_map.py: heuristic lead-finder for cookie-session handlers with no CSRF… — DIR
 - dep_risk.py: Offline dependency-risk leads for a diff: new or changed… — --base REF < files (one changed…
 - dependency_currency.py: how far behind is every dependency, and is it vulnerable. — [--root DIR] [--stdin] [--json]…
@@ -175,7 +174,7 @@ Run `python3 <skill>/scripts/<name>` (`bash` for `.sh`). `name: purpose — argu
 - sibling_sweep.py: leads for an incomplete fix: a call changed here, its… — --repo DIR --base REF [--head REF]
 - tenant_scope_check.py: heuristic lead-finder for cross-tenant authz holes in Prisma… — error. Reads files only; writes nothing.
 - token_differ.py: the tier-1 design<->app design-token VALUE parity gate. — --design <file> --app <file> [--map…
-- No documented CLI: app_pentest.sh, binaries_gate.py, ci_cost_lint.py, closes_lint.py, dep_scope.py, identity_gate.py, invisible_chars.py, perf_compare.sh, reaper_lint.py, review_feedback.py, source_scan_tests.py, supply_chain_check.sh, validate_status_claims.py
+- No documented CLI: app_pentest.sh, binaries_gate.py, ci_cost_lint.py, closes_lint.py, coverage_ledger.py, dep_scope.py, identity_gate.py, invisible_chars.py, perf_compare.sh, reaper_lint.py, review_feedback.py, source_scan_tests.py, supply_chain_check.sh, validate_status_claims.py
 
 ### growth-analytics
 - readout_check.py: deterministic pass/fail checks on a finished two-arm A/B… — READOUT.json

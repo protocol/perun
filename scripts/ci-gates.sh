@@ -1024,6 +1024,12 @@ cmd_fragments() {
         fail=1
       fi
     done < <(LC_ALL=C sed -nE 's/^[-*+>[:space:]]*(size-budget-raise:.*[0-9].*)$/\1/p' "$f")
+    while IFS= read -r line; do
+      grep -qE '^scorecard-row-drop: [a-z0-9]+(-[a-z0-9]+)* [^[:space:]]' <<<"$line" || {
+        printf 'FRAGMENT FAIL: %s: want "scorecard-row-drop: <id> <reason>", got: %s\n' "${f##*/}" "${line:0:100}" >&2
+        fail=1
+      }
+    done < <(LC_ALL=C sed -nE 's/^[-*+>[:space:]]*(scorecard-row-drop:.*)$/\1/p' "$f")
   done
   [ "$fail" -eq 0 ] || die "fragments: fix the fragment(s) above; the release would fail on them"
   printf 'fragments: ok (%d checked)\n' "$n"

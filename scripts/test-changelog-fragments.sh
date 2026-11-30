@@ -35,6 +35,11 @@ frag "$WORK/h" head '## Release heading' '- note'
 fails "$WORK/h" 'head.md has a "## " heading'; ok $? "a '## ' heading fails and names the fragment"
 frag "$WORK/h3" head '### Added' '- note'; gate "$WORK/h3" >/dev/null 2>&1; ok $? "a '### ' heading passes"
 
+frag "$WORK/sd" ok '### Fixed' '- scorecard-row-drop: widget-bytes retired metric'
+gate "$WORK/sd" >/dev/null 2>&1; ok $? "a valid scorecard-row-drop marker passes"
+frag "$WORK/sdb" bad '### Fixed' 'scorecard-row-drop: Widget Bytes'
+fails "$WORK/sdb" 'want "scorecard-row-drop: <id> <reason>"'; ok $? "a malformed scorecard-row-drop marker fails"
+
 # the real incident: a fragment whose marker line used '->' and two bare file names failed only at release (size-ratchet)
 frag "$WORK/inc" bad '### Fixed' '- x' 'size-budget-raise: host-enforcement.md 40807->40994, operating-discipline.md 6903->7053 (one sentence each)'
 fails "$WORK/inc" 'want "size-budget-raise: <path> <old>→<new> <reason>"'; ok $? "the historical marker line (ASCII arrow, two files, bare names) fails"

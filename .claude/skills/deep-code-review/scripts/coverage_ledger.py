@@ -21,13 +21,14 @@ stale); below target when not past the floor but short of the target; else PASS.
 FAIL > below target > UNMEASURED > PASS. Errors (exit 1): any schema error (empty rows, duplicate id, bad direction,
 floor/target order, undated floor_change, ...), any FAIL row, an unrecorded floor loosening, an unresolvable --base.
 With --base, each id also in the base copy of the file (`git show REF:./file`; absent at base = new file, skipped) may
-not loosen (direction changed, or higher: floor down, lower: floor up) unless its floor_change differs from the base's.
-ponytail: removed rows are not gated; add a removed-id check if row deletion is ever used to dodge a floor.
+not loosen its floor or target (direction changed, or higher: value down, lower: value up) unless its floor_change
+date is later than the base's; a row at base but gone at head fails unless a changelog.d fragment (not already at base)
+has a `scorecard-row-drop: <id> <reason>` line.
 Output: {"ok", "errors", "incomplete", "verdict", "rows": [{"id", "state"}]}; incomplete = any UNMEASURED row.
 
 Exit 0 when ok, 1 on any error, 2 on unreadable input, a bad SPEC or bad usage. Side effects: none (read-only git calls).
 """
-import datetime, json, os, re, subprocess, sys
+import datetime, glob, json, os, re, subprocess, sys
 
 STATUS = ("scanned", "partial", "not-scanned", "not-applicable")
 
@@ -173,13 +174,26 @@ def _ratchet(rows, d, base, name):
     except (ValueError, KeyError, TypeError):
         return [f"{name} at {base} is unreadable"]
     errs = []
+    top = _git(d, "rev-parse", "--show-toplevel")[1].strip()
     for r in rows:
         o = old.get(r["id"])
         if not isinstance(o, dict) or not _num(o.get("floor")):
             continue
-        loose = o.get("direction") != r["direction"] or (r["floor"] < o["floor"] if r["direction"] == "higher" else r["floor"] > o["floor"])
-        if loose and r["floor_change"] == o.get("floor_change"):
-            errs.append(f"{r['id']}: floor loosened vs {base} without a new floor_change")
+        hi, flip = r["direction"] == "higher", o.get("direction") != r["direction"]
+        for k in ("floor", "target"):
+            if flip or (_num(o.get(k)) and (r[k] < o[k] if hi else r[k] > o[k])):
+                od, nd = str(o.get("floor_change"))[:10], r["floor_change"][:10]
+                if r["floor_change"] == o.get("floor_change") or (_date(od) and nd <= od):
+                    errs.append(f"{r['id']}: {k} loosened vs {base} without a floor_change dated after {od}")
+    txt = "".join(open(f, encoding="utf-8", errors="replace").read() for f in glob.glob(os.path.join(top, "changelog.d", "*.md"))) if top else ""
+    for rid in sorted(set(old) - {r["id"] for r in rows}):
+        mark = f"scorecard-row-drop: {rid} "
+        grc = _git(d, "grep", "-qF", "--", mark, base, "--", ":(top)changelog.d")[0]
+        if grc not in (0, 1):  # rc 1 = no match; anything else is a git error: fail closed
+            errs.append(f"{rid}: could not search {base} for the scorecard-row-drop marker (git rc {grc})")
+            continue
+        if grc == 0 or not re.search(r"^[-*+> ]*" + re.escape(mark) + r"\S", txt, re.M):
+            errs.append(f"{rid}: row dropped vs {base} without a changelog.d 'scorecard-row-drop: {rid} <reason>' line")
     return errs
 
 
