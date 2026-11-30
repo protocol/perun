@@ -19,7 +19,7 @@ DOC=$ROOT/.claude/skills/deep-code-review/references/standards-coverage.md
 RC=$ROOT/.claude/skills/deep-code-review/scripts/review_checks.sh
 SG=$ROOT/.claude/skills/deep-code-review/templates/semgrep-taint
 # The rows that say wired. Changing a status means changing this list in the same commit.
-WIRED=" API7:2023 CWE-79 CWE-89 CWE-22 CWE-78 CWE-918 CWE-94 CWE-502 CWE-434 "
+WIRED=" API7:2023 CWE-79 CWE-89 CWE-22 CWE-78 CWE-918 CWE-94 CWE-502 CWE-434 API1:2023 CWE-639 API4:2023 CWE-770 "
 
 tick() { sed -nE 's/^[^`]*`([^`]+)`.*/\1/p' <<<"$1"; } # first backticked token of a cell
 rule_exists() { # $1 tool, $2 rule name, $3 hub code without comments: hub or hub-run script literal, a test/cases.d name, or cppcheck's own id list
