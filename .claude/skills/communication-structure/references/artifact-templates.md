@@ -130,3 +130,4 @@ finding and option trade-off that changes what the reader does; the rest stays b
 - Open items are rows of the existing table, never bullets above it; each row asks one question; status goes in Notes.
 - Before listing an item as open, search for a later decision. A decided item says `Decided:` and links the work, with no old-plan history.
 - The DRI is never blank: `DRI: not set`. Every issue or PR number and tracker key is a link.
+- Put each reply draft where the reader answers it: an in-thread draft reply, a review comment on the line it is about, a pending reply to the email, never one bundled message. Check the tool's limits first (one chat API allows a single unsent draft per channel, so draft the first reply, then the second after it is sent). Report the list of destinations drafted, not the draft text.

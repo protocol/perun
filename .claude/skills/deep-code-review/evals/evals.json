@@ -8555,6 +8555,17 @@
         "Requires one test per outcome (pass, refuse, could not run) against stubbed tools with the variable unset",
         "Asks for tools run from pinned paths and any remaining operator switch listed with a reason"
       ]
+    },
+    {
+      "id": "audit-measure-fresh-checkout-preflight",
+      "prompt": "A strict audit for Acme Shop records a production-build timing run from the long-lived main checkout, at the gated commit, and says its tree equals the gated tree. A merge train added a dependency since that checkout was last installed. How do you review the row?",
+      "expected_output": "A matching commit does not make the tree equal: installed dependencies and build leftovers can differ. The measurement must run in a fresh worktree at the gated commit, or a preflight must pass first: installed lockfile snapshot equal to the committed lockfile, generated dev artifacts deleted, result printed beside the measurement. Without it the row states that in its scope limit (parallel-audit.md).",
+      "expectations": [
+        "Rejects the claim that the same commit means the same tree",
+        "Requires a fresh worktree at the gated commit or a passing preflight",
+        "Compares the installed lockfile snapshot with the committed lockfile and reinstalls on a difference",
+        "Row measured without a passing preflight carries a scope-limit note"
+      ]
     }
   ]
 }

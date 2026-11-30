@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Preflight before a measurement run outside a fresh gated worktree.
+
+Usage: measure_preflight.py [--root DIR] [--dev-types DIR]... (repeat the flag once per dir).  Exits 1 when DIR/node_modules/.package-lock.json
+differs from DIR/package-lock.json in the node_modules/ package entries (version or integrity; link entries skipped;
+a missing installed entry is exempt only if the committed one is optional, devOptional or peer; an installed entry
+not committed counts), when either lockfile is unreadable or has no "packages" key (fail closed), or when a given
+generated dev-types dir (relative to root) exists. Prints each difference, then PASS, or FAIL plus the line
+`scope-limit: measured without a passing preflight`. Read-only.
+"""
+import argparse
+import json
+import os
+import sys
+
+PFX = "node_modules/"
+
+
+def pkgs(path):
+    with open(path) as f:
+        p = json.load(f)["packages"]
+    return {k: v for k, v in p.items() if k.startswith(PFX)}
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root", default=".")
+    ap.add_argument("--dev-types", action="append", default=[])
+    a = ap.parse_args(argv)
+    bad = []
+    try:
+        want = pkgs(os.path.join(a.root, "package-lock.json"))
+        have = pkgs(os.path.join(a.root, "node_modules", ".package-lock.json"))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        print(f"FAIL: cannot read lockfile snapshot: {e!r}")
+        print("scope-limit: measured without a passing preflight")
+        return 1
+    for k, w in want.items():
+        if w.get("link"):
+            continue
+        h = have.get(k)
+        if h is None:
+            if not (w.get("optional") or w.get("devOptional") or w.get("peer")):
+                bad.append(f"missing installed: {k}")
+        elif (h.get("version"), h.get("integrity")) != (w.get("version"), w.get("integrity")):
+            bad.append(f"differs: {k} installed {h.get('version')} committed {w.get('version')} (integrity may differ)")
+    bad += [f"installed but not committed: {k}" for k in have if k not in want and not have[k].get("link")]
+    bad += [f"dev-types dir exists: {d}" for d in a.dev_types if os.path.exists(os.path.join(a.root, d))]
+    for b in bad:
+        print(b)
+    print("FAIL" if bad else "PASS")
+    if bad:
+        print("scope-limit: measured without a passing preflight")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
