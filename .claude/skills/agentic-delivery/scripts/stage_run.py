@@ -37,6 +37,7 @@ removes the lease (a stale lease in the macOS sandbox fallback dir is only remov
 ponytail: a group whose leader already exited but whose grandchildren live on is not found; add a
 `ps -g` sweep if that is measured.
 """
+from __future__ import annotations
 import argparse
 import contextlib
 import math

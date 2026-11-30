@@ -62,6 +62,7 @@ Leases live in `<cache>/perun/heavy` (<cache> = `$XDG_CACHE_HOME` or `~/.cache`)
 
 Exit 0 ok, 2 usage / malformed policy / unknown dimension.
 """
+from __future__ import annotations
 import contextlib
 import json
 import os
