@@ -1,0 +1,6 @@
+### Fixed
+
+- The stop-starting gate in `flow_alarm.py` no longer counts parked PRs as ready queue: a PR with a policy hold label (policy `hold_labels`, default `do-not-merge`, the list `merge_train.py` skips on; no new env var) or a base other than the landing branch is skipped, so held and release PRs can no longer pin the count at the cap. The deny message now lists the counted PR numbers, split into queue and parked, and the docs say a held PR is a draft (#2226).
+- The merge train skips a member that carries the work of an open hold-labelled PR, by running its keystone `carries` screen (shared patch-id, or the held diff reverse-applying) against each held PR, so a branch that merged an older head of a held branch is caught where an ancestor test would miss it. It runs at verify only (a hold added after verify needs a re-verify), and one unfetchable held PR stops the train. The skip names the held PR and the two ways out, is re-read every verify, and clears when the held PR lands or the branch is rebuilt without its commits. `preflight.py --check-held BASE` refuses the same before a reviewer approval (exit 1; exit 3 when the policy, gh or a fetch cannot be read), and the G6 review row says to run it (#2546).
+
+size-budget-raise: .claude/skills/agentic-delivery/SKILL.md 7591→7665 G6 review row names the held-carry preflight check
