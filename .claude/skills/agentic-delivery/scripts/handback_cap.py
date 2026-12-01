@@ -86,7 +86,7 @@ and passes. A leaked listening process is not checked: `reap_own.sh --report` pr
 sandbox (pgrep denied), so it is no usable primitive there.
 REAP OWN WORKTREE (on a passing stop; PERUN_REAP_WORKTREE=0 disables). `git worktree remove` (never --force) of the stopping
 lane's linked worktree, only when lane_worktree.sh made it (marker file, `lane/` branch, matching repo, agent id if the marker
-has one), it sits under the lane root, is clean including ignored files, equals its upstream, and no test/build runs from
+has one), it sits under the lane root, is clean including ignored files, has every commit of HEAD on a remote-tracking ref, and no test/build runs from
 it (a blind scan only reports). Other trees and the main checkout are never touched; any doubt keeps the tree and says so
 on stderr. Full rule list: `_reap_own_worktree`.
 When the scan finds nothing but the handback text itself says the lane is "waiting on" its background tests (WAIT_RE), the
@@ -420,7 +420,7 @@ def _reap_own_worktree(cwd, agent_id="", sure=True):
     lane tree made by lane_worktree.sh: marker <git-dir>/perun-lane (branch, repo, path, optional agent) matches this tree and
     repo, the marker agent (if any) is this agent, the tree sits strictly under the lane root (PERUN_WT_ROOT, default
     ${XDG_CACHE_HOME:-~/.cache}/perun-wt; `/`, $HOME and any ancestor of the repo are refused), HEAD is the `lane/` branch
-    and equals its own upstream, and `status --porcelain --ignored` is empty. `sure` False (a blind bg scan, a released
+    and has every commit of HEAD on a remote-tracking ref, and `status --porcelain --ignored` is empty. `sure` False (a blind bg scan, a released
     block) only reports. After the remove the merged branch is deleted (`branch -d`). Any doubt or git failure keeps the
     tree and, for a marked lane tree, says so on stderr. PERUN_REAP_WORKTREE=0 disables. Returns the removed path or None."""
     try:
@@ -445,7 +445,7 @@ def _reap_own_worktree(cwd, agent_id="", sure=True):
             (not (os.access(gd, os.W_OK) and os.access(os.path.dirname(gd), os.W_OK)), "git admin dir not writable here, remove would half-complete"),  # same probe as _wt_probe.sh
             (branch != mk.get("branch") or not branch.startswith("lane/"), "not on its lane branch"),
             (_git(top, "status", "--porcelain", "--ignored") != "", "uncommitted, untracked or ignored files"),
-            (_git(top, "rev-parse", "HEAD") != _git(top, "rev-parse", "@{u}"), "HEAD differs from its upstream, or none"),
+            (_git(top, "rev-list", "-1", "HEAD", "--not", "--remotes") != "", "a commit is on no remote-tracking ref (not pushed)"),
         ) if c), "")
         if bad:
             _lane_kept(top, bad)

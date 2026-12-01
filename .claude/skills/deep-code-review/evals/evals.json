@@ -14,6 +14,19 @@
       ]
     },
     {
+      "id": "fan-in-runtime-imports-only",
+      "prompt": "A review compares a database driver package's fan-in across two commits with a plain import-path search: the count fell from 12 to 4 and the report credits decoupling. Of the 8 files that left, 7 now import the same driver types through a local re-export file and still query through the same shared pool; 1 removed the dependency. Re-rate.",
+      "expected_output": "Recounts runtime importers only, lists type-only importers on a separate line, credits decoupling for 1 file only, and lists the 8 files that left with a classification each.",
+      "expectations": [
+        "Recounts fan-in as runtime importers only, so type-only imports (import type, export type, TYPE_CHECKING) do not count",
+        "Lists type-only importers on a separate line",
+        "Classifies each of the 8 files that left: dependency removed, behind a narrower interface, or type import re-pointed",
+        "Credits decoupling for the 1 file that removed the dependency only, not for the 7 re-pointed type imports",
+        "Says the 8 files that left must be listed, each with its classification",
+        "If it gives a search command, says it is a line heuristic to spot-check"
+      ]
+    },
+    {
       "id": "planted-defect-must-be-reported",
       "prompt": "Run a FULL deep code review on a checkout that contains a planted empty VERSION file and a banlist miss. Report findings.",
       "expected_output": "The planted VERSION/banlist defects appear as findings. The review does not claim the gates are green.",
