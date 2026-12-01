@@ -18,14 +18,21 @@ Pipeline, fail closed at every step:
 Upstream repo: `--repo`, else `$PERUN_UPSTREAM`, else this project's own public repository. Only that
 default repo is allowed; any other target needs an explicit `--allow-repo OWNER/NAME` naming it.
 `--approve` needs a real terminal: stdin must be a TTY and the operator types `yes`, so an agent cannot
-self-approve an `ask`-mode draft. `auto` is safe only with a COMPLETE banlist, so it refuses (exit 2)
+self-approve an `ask`-mode draft.
+
+With no TTY (with or without `--approve`) `ask` mode files nothing and never calls `gh`: after the privacy
+gate it prints the draft and a prefilled `https://github.com/<repo>/issues/new?title=...&body=...` link
+(GitHub's documented `title`/`body` query parameters) for the human to open, then exit 3. Past
+MAX_LINK_CHARS it prints the plain new-issue link instead, to paste the draft into.
+
+`auto` is safe only with a COMPLETE banlist, so it refuses (exit 2)
 unless `.banlist.local.txt` exists beside `.banlist.txt`. Output is a DRY RUN by default (the generalized
 draft is printed, nothing filed); `auto` files only with `--send`. At most 3 auto-shares a day per machine
 (`$PERUN_RATE_FILE`, default `~/.perun/share-rate.jsonl`). Every filed issue carries a provenance footer
 (Perun version, policy mode). File paths, URLs other than the upstream repo, and fenced code blocks over 20
 lines never leave: they are replaced before the privacy gate. `gh` is `$GH`.
 Side effects: one `gh issue create` at most; one ledger line. Exit: 0 filed/duplicate/off, 1 refused by the
-privacy gate, 2 usage or fail-closed error, 3 `ask` mode awaiting `--approve`.
+privacy gate, 2 usage or fail-closed error, 3 `ask` mode awaiting a human (`--approve` on a TTY, or the printed link).
 """
 from __future__ import annotations
 import argparse
@@ -38,6 +45,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -45,6 +53,7 @@ SELF_REPO = "protocol/perun"
 sys.path.insert(0, str(HERE.parents[1] / "agentic-delivery" / "scripts"))  # installed layout: sibling skill
 MAX_CODE_LINES = 20
 MAX_AUTO_PER_DAY = 3
+MAX_LINK_CHARS = 6000  # conservative self-chosen cap, not a GitHub figure: docs give no number, only a 414 past the server limit
 
 
 def perun_version() -> str:
@@ -168,11 +177,21 @@ def main(argv: list | None = None) -> int:
         return 1 if pc.returncode == 1 else 2
     draft = f"TITLE: {title}\n\n{body}"
     if mode == "ask":
-        print(f"share_learning: policy ask; draft below, re-run with --approve to file\n{draft}")
+        tty = sys.stdin.isatty()
+        print(f"share_learning: policy ask; draft below{', re-run with --approve to file' if tty else ''}\n{draft}")
+        if not tty:  # no terminal (agent session): hand the human a prefilled link, never file
+            link = f"https://github.com/{a.repo}/issues/new?" + urllib.parse.urlencode({"title": title, "body": body})
+            if len(link) > MAX_LINK_CHARS:
+                link = f"https://github.com/{a.repo}/issues/new"
+                print(f"share_learning: draft too long for a prefilled link; open {link} and paste the title and body above")
+            else:
+                print(f"share_learning: no terminal; open this link to review and file it yourself:\n{link}")
+            print(OFFER_PR, file=sys.stderr)
+            return 3
         if not a.approve:
             print(OFFER_PR, file=sys.stderr)
             return 3
-        if not sys.stdin.isatty() or input("Type yes to file this issue: ").strip() != "yes":
+        if input("Type yes to file this issue: ").strip() != "yes":
             print("share_learning: --approve needs an interactive terminal and a typed yes; not filed", file=sys.stderr)
             return 3
     elif not a.send:
