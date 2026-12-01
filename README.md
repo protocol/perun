@@ -45,6 +45,18 @@ Also covered: token and cost optimisation (token reports, auto-compact plus hand
 
 ## See it work
 
+What happens in a review:
+
+```mermaid
+flowchart TD
+    A[Read every hunk] --> B[Ask what input or caller breaks]
+    B --> C[Test each branch with odd inputs]
+    C --> D[Trace a plausible input through cited lines]
+    D --> E[Keep findings at confidence 80 or more]
+    E --> F[Name the test pinning each guarantee]
+    F --> G[Report worst first with file and line]
+```
+
 A list of problems, worst first, each with the file and line, the evidence and a fix.
 A made-up example from the [example report](docs/example-review-report.md):
 

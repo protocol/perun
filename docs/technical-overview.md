@@ -3,6 +3,7 @@
 Read this when you want the engineering detail that used to sit in the top-level
 [`README.md`](../README.md): the mechanisms table, the full "what you get" list,
 fleet rules, how a review runs, token and context efficiency, and recent releases.
+
 Nothing here is new; it moved out of the README so the README can be read by
 anyone. Relative links below point at the repository root's neighbours.
 

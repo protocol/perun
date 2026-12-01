@@ -2,7 +2,9 @@
 
 **You can try the review with no install by pasting one file into an AI chat.
 To make every agent in a project use it, run `install.sh` from a pinned
-release.** This page covers both, plus updating and removal. Perun is a suite:
+release.**
+
+This page covers both, plus updating and removal. Perun is a suite:
 deep code review, token and cost tools, gated agentic delivery, an idea critic and
 product, growth, positioning, business-ops and output-safety specialists. What it
 is and which skills exist: [the README](../README.md) and the [skill catalog](#skill-catalog) below.
@@ -63,19 +65,9 @@ comms in one go. `./install.sh --help` is the authoritative list.
 Only `deep-code-review` installs by default. The rest are opt-in flags on
 `./install.sh`.
 
-| Skill | Use it to... | Install flag |
-|---|---|---|
-| `deep-code-review` | review, harden or quality-gate a repo, PR or diff | **default** |
-| `agentic-delivery` | build a feature under gated, multi-role delivery | `--with-delivery` |
-| `idea-critic` | attack a plan before it reaches a decision maker | `--with-critic` |
-| `communication-structure` | write a short, direct PR body, status update or report | `--with-comms` |
-| `agentic-ceo` | route a multi-skill session and size the effort | `--with-ceo` |
-| `product-discovery` | decide whether something is worth building | `--with-discovery` |
-| `growth-analytics` | choose a main metric and read a funnel | `--with-growth` |
-| `positioning` | shape a value proposition as a testable hypothesis | `--with-positioning` |
-| `business-ops` | do pricing arithmetic; route legal or tax questions to a professional | `--with-business` |
-| `product-output-safety` | govern harm from your product's own AI outputs | `--with-output-safety` |
-| `contribution` | turn a lesson into a privacy-safe upstream pull request | `--with-contribution` |
+The README's [What you get](../README.md#what-you-get) table lists every skill, what it is for and its install flag.
+
+Details only this page used to give: `deep-code-review` can also quality-gate, `agentic-delivery` is gated and multi-role, `idea-critic` attacks a plan before it reaches a decision maker, `communication-structure` writes a short, direct report, `agentic-ceo` also sizes the effort, `positioning` shapes a value proposition as a testable hypothesis, `product-output-safety` covers your product's own AI outputs, and `contribution` turns a lesson into the pull request.
 
 If you already run another delivery framework, keep it and install review only.
 
@@ -99,6 +91,21 @@ a `code-review/` folder. A worked example:
 
 ## 4. Update or remove
 
+<a id="update-now"></a>
+**Update now.** To take the newest release without waiting (the one place these
+steps live; the README links here):
+
+1. Clone the repository, or pull your existing clone:
+   `git clone https://github.com/protocol/perun.git` (or `git -C <clone> pull --ff-only`).
+2. On each installed target run `DCR_NO_PULL=1 bash <clone>/scripts/update-installed.sh <target>`:
+   the home directory first (`~`, for a user-global install), then the project root.
+   It replays the install flags recorded for that target. Open sessions pick up the
+   new skills and hooks without a restart; only a model change waits for the next session.
+3. Plugin install: `claude plugin update perun@perun`; a new session loads the updated plugin.
+
+<details>
+<summary>How automatic updates work: cooldown, when they cannot reach an install, one copy per install</summary>
+
 **Update:** with the operating layer (the default for `--with-delivery` and
 `--full`), updates are automatic. A SessionStart/UserPromptSubmit hook checks the
 newest `vX.Y.Z` tag on the remote you installed from, at most once every 6 hours (a user-global install is checked too, see below),
@@ -120,18 +127,6 @@ for `auto_update_delay_h` hours: default 72, so a bad tag can be caught and
 withdrawn before it reaches you. Set it in the policy file (`$PERUN_POLICY` when set, else the nearest `.perun/policy.json`
 at or above the target; a global install reads `~/.perun/policy.json`); `0` applies a new tag at once. A tag younger than that is logged as "waiting cooldown", not applied.
 
-<a id="update-now"></a>
-**Update now.** To take the newest release without waiting (the one place these
-steps live; the README links here):
-
-1. Clone the repository, or pull your existing clone:
-   `git clone https://github.com/protocol/perun.git` (or `git -C <clone> pull --ff-only`).
-2. On each installed target run `DCR_NO_PULL=1 bash <clone>/scripts/update-installed.sh <target>`:
-   the home directory first (`~`, for a user-global install), then the project root.
-   It replays the install flags recorded for that target. Open sessions pick up the
-   new skills and hooks without a restart; only a model change waits for the next session.
-3. Plugin install: `claude plugin update perun@perun`; a new session loads the updated plugin.
-
 **When auto-update cannot reach an install.** Two cases need you, and
 `python3 scripts/perun_doctor.py` reports both. (1) A user-global install at
 `~/.claude/skills` auto-updates after the cooldown unless auto_update is off in the opened project's policy or in `~/.perun/policy.json`
@@ -147,6 +142,8 @@ and symlinks `.cursor/skills` and `.agents/skills` (and other hosts) to it, so
 copies cannot drift. If a symlink cannot be made, or you set `DCR_COPY_HOSTS=1`, it
 writes real copies and the doctor's "drifted copies" row flags any that differ from the
 `.claude` copy by hash.
+
+</details>
 
 Without the operating layer, pull or check out a newer release tag in your clone,
 verify the checksums, and run `install.sh` again with the same flags. It copies

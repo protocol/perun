@@ -131,7 +131,8 @@ class MatrixSection5(unittest.TestCase):
         none = sum(s.startswith("Not measured") for s in rows)
         self.assertEqual(vs + readme + bench + none, len(rows))
         got = re.search(r"\((\d+) rows\), (\d+) rows have a result on `perun-vs-rivals.md`, (\d+) has one only in the README, "
-                        r"(\d+) have one only in the token-voice bench README \(`[^`]+`\) and (\d+) are not measured", MATRIX.split("\n")[2])
+                        r"(\d+) have one only in the token-voice bench README \(`[^`]+`\) and (\d+) are not measured", MATRIX)
+        self.assertIsNotNone(got, "capability-matrix.md counts sentence (rows / vs rivals / README only / bench README only / not measured) not found")
         self.assertEqual(tuple(map(int, got.groups())), (len(rows), vs, readme, bench, none))
         total = re.search(r"\*\*Total\*\* \| [^|]+\| (\d+) \| (\d+) \(\+(\d+) README only, \+(\d+) bench README only\)", MATRIX)
         self.assertEqual(tuple(map(int, total.groups())), (len(rows), vs, readme, bench))
