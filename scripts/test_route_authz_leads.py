@@ -424,5 +424,85 @@ class Revision2(unittest.TestCase):
         self.assertEqual(js("src/routes/w.cjs", r), {("MASS", "PATCH")})
 
 
+class Revision3(unittest.TestCase):
+    """Issue gaps in authz_leads: each case is red on the previous script and green after it. Fixtures are fictional (Widget, Acme)."""
+    P = "src/routes/widgets.js"
+    NEW = Revision2.NEW
+    create = Revision2.create
+
+    def route(self, body, verb="put", head="const { name, role } = req.body;"):
+        return EXPRESS + "router.%s('/widgets/:id', requireAuth, async (req, res) => {\n  %s\n  %s\n  res.sendStatus(204);\n});\n" % (verb, head, body)
+
+    def test_trailing_options_argument_does_not_hide_a_body_write(self):
+        for call in ("Widget.create({ name: req.body.name, role: req.body.role }, { transaction: t })", "repo.save({ name: req.body.name, role: req.body.role }, { reload: false })", "Widget.upsert({ name: req.body.name, role: req.body.role }, { returning: true })"):
+            r = self.route("await %s;" % call, head="")
+            self.assertEqual({k for k, _ in js(self.P, r)}, {"MASS"}, call)
+            self.assertEqual(js(self.P, r.replace("role: req.body.role", "x: 1")), set(), call)
+
+    def test_whole_body_as_a_positional_write_argument_is_a_sink(self):
+        for call in ("Widget.findByIdAndUpdate(req.params.id, req.body)", "Widget.update(req.body, { where: { id: req.params.id } })", "Widget.update(payload, { where: { id: req.params.id } })"):
+            r = self.route("const payload = req.body;\n  await %s;" % call)
+            self.assertEqual({k for k, _ in js(self.P, r)}, {"MASS"}, call)
+            self.assertEqual(js(self.P, r.replace("const { name, role } = req.body;", "const { name } = req.body;")), set(), call)
+
+    def test_member_and_user_ids_are_not_owner_ids_but_owner_and_author_ids_are(self):
+        for f in ("assigneeMemberUid", "userId", "createdByUid", "teamUid"):
+            self.assertEqual(self.create("return this.prisma.member.create({ data: { name: body.name, %s: body.%s } });" % (f, f)), set(), f)
+        self.assertEqual(self.create("return this.prisma.member.create({ data: { name: body.name, ownerId: body.ownerId } });"), {("MASS", "POST")})
+
+    def test_admin_or_owner_guard_is_not_an_admin_guard(self):
+        d = "return this.prisma.widget.create({ data: { name: body.name, authorMemberUid: body.authorMemberUid } });"
+        self.assertEqual(self.create(d, guard="@UseGuards(AdminOrOwnerGuard)"), {("MASS", "POST")})
+        self.assertEqual(self.create(d, guard="@UseGuards(AdminOrSelfGuard)"), {("MASS", "POST")})
+        self.assertEqual(self.create(d, guard="@UseGuards(AdminGuard)"), set())
+
+    def test_renamed_destructure_is_still_the_body_field(self):
+        r = self.route("await prisma.widget.update({ where: { id: req.params.id }, data: { name, role: newRole } });", head="const { name, role: newRole } = req.body;")
+        self.assertEqual(js(self.P, r), {("MASS", "PUT")})
+        self.assertEqual(js(self.P, r.replace("role: newRole } = req.body", "label: newRole } = req.body").replace("role: newRole } }", "label: newRole } }")), set())
+
+    def test_nest_boolean_privilege_flag_copied_off_the_body_is_mass(self):
+        d = "return this.prisma.widget.create({ data: { name: body.name, isAdmin: body.isAdmin } });"
+        self.assertEqual(self.create(d), {("MASS", "POST")})
+        self.assertEqual(self.create(d.replace("isAdmin: body.isAdmin", "isAdmin: false")), set())
+
+    def test_wrapped_one_statement_check_is_mass_checked(self):
+        r = self.route("if (role) return res\n    .status(403)\n    .end();\n  await prisma.widget.update({ where: { id: req.params.id }, data: { name, role } });")
+        self.assertEqual(js(self.P, r), {("MASS-CHECKED", "PUT")})
+        self.assertEqual(js(self.P, r.replace(".status(403)", ".status(200)")), {("MASS", "PUT")})
+
+    def test_pages_api_query_key_is_a_path_segment_only_when_the_file_names_it(self):
+        pg = "import { prisma } from '@/db';\nimport { getServerSession } from 'next-auth';\n\nexport default async function handler(req, res) {\n  const session = await getServerSession(req, res, authOptions);\n  if (req.method !== 'POST') return res.status(405).end();\n  await assertTeamLead(session.user, req.query.id);\n  await prisma.teamMember.create({ data: { memberUid: req.body.memberUid, teamId: req.query.%s } });\n}\n"
+        self.assertEqual(js("pages/api/teams/[id]/members.ts", pg % "teamId"), {("CHILD", "POST")})
+        self.assertEqual(js("pages/api/teams/[teamId]/members.ts", pg % "teamId"), set())
+
+    def test_nested_where_inside_data_is_not_written_data(self):
+        w = "return this.prisma.widget.create({ data: { name: body.name, tag: { connectOrCreate: { where: { authorMemberUid: body.authorMemberUid }, create: { name: body.name } } } } });"
+        self.assertEqual(self.create(w), set())
+        self.assertEqual(self.create(w.replace("where: { authorMemberUid: body.authorMemberUid }, ", "").replace("name: body.name } } } }", "name: body.name, authorMemberUid: body.authorMemberUid } } } }")), {("MASS", "POST")})
+
+    def test_why_names_only_the_fields_the_write_sets(self):
+        r = self.route("if (req.body.verified) return res.sendStatus(400);\n  await prisma.widget.update({ where: { id: req.params.id }, data: { name, role } });")
+        why = raw(self.P, r).split("(", 1)[1]  # the parenthesised why field of the row
+        self.assertIn("role", why)
+        self.assertNotIn("verified", why)
+
+    def test_snake_case_boolean_flag_is_mass(self):
+        d = "return this.prisma.widget.create({ data: { name: body.name, is_admin: body.is_admin } });"
+        self.assertEqual(self.create(d), {("MASS", "POST")})
+        self.assertEqual(self.create(d.replace("admin", "verified")), {("MASS", "POST")})
+
+    def test_filter_first_methods_blank_the_filter_but_sequelize_update_keeps_values(self):
+        for call in ("Widget.updateOne({ role: req.body.role }, { name: req.body.name })", "Widget.updateMany({ role: req.body.role }, { name: req.body.name })", "Widget.replaceOne({ role: req.body.role }, { name: req.body.name })", "Widget.findOneAndUpdate({ role: req.body.role }, { name: req.body.name })"):
+            self.assertEqual(js(self.P, self.route("await %s;" % call, head="")), set(), call)
+        self.assertEqual({k for k, _ in js(self.P, self.route("await Widget.update({ role: req.body.role }, { where: { id: req.params.id } });", head=""))}, {"MASS"})
+
+    def test_whole_body_sink_shapes(self):
+        for call, pre in (("Widget.create(req.body)", ""), ("Widget.create(\n    req.body\n  )", ""), ("Widget.create(x)", "let x = req.body;\n  "), ("Widget.create(x)", "var x = req.body\n  ")):
+            self.assertEqual({k for k, _ in js(self.P, self.route(pre + "await %s;" % call))}, {"MASS"}, call + pre)
+        for call in ("Widget.create(payloadX)", "Widget.create(x.name)", "Widget.create(req.body.name)"):
+            self.assertEqual(js(self.P, self.route("const x = req.body;\n  const payloadX = {};\n  await %s;" % call)), set(), call)
+
+
 if __name__ == "__main__":
     unittest.main()
