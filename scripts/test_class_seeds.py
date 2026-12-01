@@ -10,7 +10,7 @@ twin must never fire. A missing tool, or a pin_only seed on a tool version CI do
 counted and never a pass; a run where no seed ran fails, and
 under REQUIRE_SEMGREP=1 (CI's real-hub job, every tool installed) any SKIP fails. If a detector starts catching
 an expected miss, this test fails so the entry gets flipped on purpose. Fictional data only. No rule is edited here."""
-import glob, importlib.util, json, os, re, shutil, subprocess, sys, tempfile
+import concurrent.futures, glob, importlib.util, json, os, re, shutil, subprocess, sys, tempfile, threading
 
 sys.dont_write_bytecode = True  # builders import from the repo: leave no __pycache__
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -20,6 +20,7 @@ SEMGREP_DIR = os.path.join(SKILL, "deep-code-review", "templates", "semgrep-tain
 HUB = os.path.join(SKILL, "deep-code-review", "scripts", "review_checks.sh")
 OSC = os.path.join(SKILL, "product-output-safety", "scripts", "output_safety_check.py")
 GIT = ["git", "-c", "user.name=seed", "-c", "user.email=seed@example.com", "-c", "commit.gpgsign=false"]
+LOG = threading.local()  # per-worker line buffer: a runner's own output joins its case's lines, so the log stays in case order
 SKIPPED = None  # a runner returns this when its tool did not run: counted as skipped, never a pass
 
 
@@ -97,7 +98,7 @@ def cppcheck(path, c):
     ids = subprocess.run(["cppcheck", "--quiet", "--enable=warning", "--template={id}", path], capture_output=True, text=True).stderr.split()
     hit = any(c["rule"] in i for i in ids)
     if not hit and kind != "clean":
-        print(f"cppcheck reported for {kind}/{os.path.basename(path)}: {' '.join(sorted(set(ids))) or 'no ids'}")
+        LOG.lines.append(f"cppcheck reported for {kind}/{os.path.basename(path)}: {' '.join(sorted(set(ids))) or 'no ids'}")
     return hit
 
 
@@ -154,7 +155,34 @@ def run_kind(c, kind):
     return runner(os.path.join(SEEDS, kind, c["seed"]), c)
 
 
+def run_case(c):
+    """All three kinds of one case, in one worker. Returns (printed lines, ok, fail, skip), the lines in print order."""
+    LOG.lines = lines = []
+    res = [(k, w, run_kind(c, k)) for k, w in zip(("vuln", "clean", "mutant"), (c["expect"][0], False, c["expect"][1]))]
+    label = c["class"] if isinstance(c["class"], str) else "/".join(c["class"])
+    if any(g is SKIPPED for _, _, g in res):
+        return lines + [f"SKIP {label} ({c['tool']} not run): {c.get('why', '')}"], 0, 0, 1
+    ok = fail = 0
+    for kind, want, got in res:
+        note = "" if want or kind == "clean" else f" (expected miss: {c.get('why', '')})"
+        lines.append(f"{'ok' if got == want else 'FAIL'} {label} {kind}: {'hit' if got else 'miss'}{note}")
+        ok, fail = ok + (got == want), fail + (got != want)
+    return lines, ok, fail, 0
+
+
+def run_cases(cs):
+    return [run_case(c) for c in cs]
+
+
 def main():
+    """Run every case and print one line per kind in case order, then the ok/fail/skip summary; return 1 on a fail, no
+    seed run, or a skip under REQUIRE_SEMGREP=1. Cases run concurrently in threads (their work is subprocesses), at most
+    SEED_JOBS at a time (default os.cpu_count(); SEED_JOBS=1 is the serial run). A case's vuln, clean and mutant runs stay
+    in one worker. Every `hub:` case runs in ONE worker, one after another, overlapped with the other cases: the hub's
+    heavy scanners take a machine-wide lease (review_checks.sh lease_take waits REVIEW_LEASE_WAIT s, then runs degraded)
+    and share on-disk caches (REVIEW_TRIVY_CACHE, REVIEW_OSV_DB_DIR, the grype DB), and review_checks.sh has no
+    single-tool switch, so concurrent hub runs could degrade or contend. Output is collected per case and printed in
+    case order, so the log and the counts do not depend on SEED_JOBS."""
     if shutil.which("semgrep"):  # self-check: a broken semgrep run (missing target) must raise, never read as a miss
         try:
             semgrep(os.path.join(SEEDS, "vuln", "no-such-seed.py"), {"rule": "perun."})
@@ -163,18 +191,17 @@ def main():
         except AssertionError:
             pass
     cases = CASES + [x for f in sorted(glob.glob(os.path.join(SEEDS, "cases.d", "*.json"))) for x in json.load(open(f))]
+    is_hub = [c["tool"].startswith("hub:") for c in cases]
+    jobs = max(1, int(os.environ.get("SEED_JOBS") or os.cpu_count() or 1))
+    with concurrent.futures.ThreadPoolExecutor(jobs) as ex:
+        hubs = ex.submit(run_cases, [c for c, h in zip(cases, is_hub) if h])  # first: the longest chain starts at once
+        rest = [ex.submit(run_case, c) for c, h in zip(cases, is_hub) if not h]
+        hub_res, other_res = iter(hubs.result()), iter(f.result() for f in rest)
     ok = fail = skip = 0
-    for c in cases:
-        res = [(k, w, run_kind(c, k)) for k, w in zip(("vuln", "clean", "mutant"), (c["expect"][0], False, c["expect"][1]))]
-        label = c["class"] if isinstance(c["class"], str) else "/".join(c["class"])
-        if any(g is SKIPPED for _, _, g in res):
-            print(f"SKIP {label} ({c['tool']} not run): {c.get('why', '')}")
-            skip += 1
-            continue
-        for kind, want, got in res:
-            note = "" if want or kind == "clean" else f" (expected miss: {c.get('why', '')})"
-            print(f"{'ok' if got == want else 'FAIL'} {label} {kind}: {'hit' if got else 'miss'}{note}")
-            ok, fail = ok + (got == want), fail + (got != want)
+    for h in is_hub:
+        lines, o, f, s = next(hub_res if h else other_res)
+        print("\n".join(lines))
+        ok, fail, skip = ok + o, fail + f, skip + s
     print(f"class seeds: {ok} ok, {fail} fail, {skip} skipped")
     if not ok:
         print("FAIL: no seed ran")
