@@ -24,9 +24,11 @@ RUNS = 7
 _COMMON = {"session_id": "bench", "cwd": str(ROOT), "transcript_path": ""}
 BASH = {**_COMMON, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "git status && ls -la"}}
 POST = {**_COMMON, "hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": {"command": "ls"}, "tool_response": {}}
+WRITE = {**_COMMON, "hook_event_name": "PreToolUse", "tool_name": "Write",
+         "tool_input": {"file_path": str(ROOT / "notes.md"), "content": "- 10:35 x\n"}}
 STATUS = {**_COMMON, "model": {"display_name": "m"}, "workspace": {"current_dir": str(ROOT)}}
 HOOKS = {"pipe_mask_guard": BASH, "bypass_guard": BASH, "destructive_guard": BASH, "heavy_gate": BASH,
-         "outcome_claim_guard": BASH, "ceo_altitude_guard": BASH, "lane_cap": POST, "cost_statusline": STATUS}
+         "outcome_claim_guard": BASH, "ceo_altitude_guard": BASH, "stamp_guard": WRITE, "lane_cap": POST, "cost_statusline": STATUS}
 
 
 def timings_ms(name: str, payload: dict, cache: str, runs: int = RUNS) -> list:
