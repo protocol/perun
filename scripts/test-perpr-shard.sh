@@ -68,6 +68,7 @@ ok $? "gates needs perpr and fails on a failed, cancelled or skipped leg"
 body() { awk -v n="- name: $1" 'index($0, n) { f = 1 } f && /^        run: \|$/ { r = 1; next } r { if ($0 ~ /[^ ]/ && substr($0, 1, 10) != "          ") exit; print substr($0, 11) }' "$Y"; }
 { body "Start background per-PR tests"; echo "("; body "Per-PR tests (scripts/ci-tests.d)"; echo ")"; } >"$WORK/steps.sh"
 command -v timeout >/dev/null || { printf '#!/bin/sh\nshift; exec "$@"\n' >"$WORK/bin/timeout"; chmod +x "$WORK/bin/timeout"; }  # macOS has no coreutils timeout
+nohup true >/dev/null 2>&1 || { printf '#!/bin/sh\nexec "$@"\n' >"$WORK/bin/nohup"; chmod +x "$WORK/bin/nohup"; }  # a sandboxed host's nohup can fail to detach (exit 127); run the command as-is
 leg() { # leg <i>: leg i of 3 in a fresh RUNNER_TEMP; output in $WORK/leg<i>.out, exit status returned
   rt="$(mktemp -d "$WORK/rt.XXXXXX")"
   (cd "$FX" && PATH="$WORK/bin:$PATH" PERPR_LOG="$WORK/log" RUNNER_TEMP="$rt" SHARD="$1/3" BG_WAIT_S=30 bash -e "$WORK/steps.sh") >"$WORK/leg$1.out" 2>&1

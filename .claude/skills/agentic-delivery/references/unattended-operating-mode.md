@@ -222,6 +222,16 @@ exists; the **bundling into a run-lifecycle gate** is what this section adds.
 **Run-start checklist** (before the first lane; each unset item fails the start
 closed):
 
+Mechanical form: `python3 scripts/preflight.py --unattended` prints one `PASS`/`FAIL`
+line per check with one fix per `FAIL`, and exits non-zero on any `FAIL` or any check
+it cannot evaluate; do not start on a non-zero exit. Secrets use gitleaks with its
+config and `.gitleaksignore` pinned to `origin/HEAD` (else `HEAD`); gitleaks missing
+is a `FAIL`; so is a working-tree `.gitleaksignore` that differs from that ref (gitleaks
+would honor it). The human gate reads only `~/.claude/settings.json`, `.claude/settings.json`
+and `.claude/settings.local.json` (managed/enterprise settings are not read), fails on
+`disableAllHooks: true`, and counts the `destructive_guard.py` hook only under a
+`PreToolUse` matcher that fires on Bash. The other fields are read from `.perun/policy.json`.
+
 - **Spend ceiling** — a per-lane token / dollar budget for any paid call; a lane
   with a paid call and no budget is **BLOCKED, not unlimited** (`SKILL.md` G2; "we
   will watch it" is not a budget).
