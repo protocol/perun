@@ -188,7 +188,7 @@ def main(argv=None) -> int:
         os.environ["PERUN_RUN_DIR"] = a.run_dir
     pid, d, t0, ppid0 = os.getpid(), pp.lease_dir() if a.hook else pp.writable_lease_dir(), time.time(), os.getppid()  # a hook takes no lease: no probe
     leased = not a.hook  # a commit hook is a fast check, not a heavy job: no lease, no slot wait
-    cls = "browser" if a.name == "train-browser" else "train" if a.name.startswith("train-") else "heavy"  # train_gate classes
+    cls = "browser" if a.name == "train-browser" else "train" if a.name.startswith("train-") else "pre-push" if a.name == "pre-push" else "heavy"  # train_gate classes; pre-push is tagged so heavy_gate can exempt the pool's short pre-merge checks
     enforce = pol["train_gate"] == "enforce"
     kind = cls if pol["train_gate"] != "off" else "heavy"  # shadow tags the lease too, so WOULD-BLOCK sees real runs; off leaves the format untouched
     w = dict(x.split("=", 1) for x in os.environ.get("PERUN_STAGE_WEIGHTS", "").split(",") if "=" in x).get(a.name, "")  # static per-stage weight
