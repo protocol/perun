@@ -342,6 +342,13 @@ def check(cwd, expect_branch=None, default_branch=None, git="git", allow_any_bra
             f"LANE_GUARD OK: linked worktree {top} on branch '{branch}' "
             "(occupancy UNVERIFIED, proceeding on --allow-unverified)"
         )
+    if occ_pids and all(lane_liveness.PPIDS.get(p) == os.getppid() for p in occ_pids):
+        return REFUSED, (
+            f"LANE_GUARD REFUSE: process(es) {sorted(occ_pids)} share this guard's parent shell "
+            "(a pipe on the guard's own line such as `| tail`, or a `&` job that shell started) "
+            f"and have cwd inside {top}; run the guard alone on its line with no pipe, "
+            "and stop any `&` job of that shell still using the worktree"
+        )
     if occ_pids:
         return REFUSED, (
             f"LANE_GUARD REFUSE: live process(es) {sorted(occ_pids)} have cwd inside {top}; "
@@ -889,6 +896,29 @@ def _selftest():
         expect("occupancy-foreign-process-refused",
                check(wt_lane, expect_branch=lane, occupancy_scanner=_occ_found),
                REFUSED, "live process(es)")
+        # Pipe sibling: every flagged pid has the guard's own parent -> same-shell message; any other parent, or no R field -> old message.
+        saved_ppids = dict(lane_liveness.PPIDS)
+        try:
+            lane_liveness.PPIDS.clear()
+            lane_liveness.PPIDS[999999] = os.getppid()
+            expect("occupancy-same-parent-names-shell-command",
+                   check(wt_lane, expect_branch=lane, occupancy_scanner=_occ_found),
+                   REFUSED, "share this guard's parent shell")
+            lane_liveness.PPIDS[999999] = os.getppid() + 1
+            expect("occupancy-other-parent-keeps-old-message",
+                   check(wt_lane, expect_branch=lane, occupancy_scanner=_occ_found),
+                   REFUSED, "confirm the previous agent terminated")
+            lane_liveness.PPIDS.clear()
+            expect("occupancy-no-r-field-keeps-old-message",
+                   check(wt_lane, expect_branch=lane, occupancy_scanner=_occ_found),
+                   REFUSED, "confirm the previous agent terminated")
+            lane_liveness.PPIDS[999999] = os.getppid()
+            expect("occupancy-mixed-parents-keep-old-message",
+                   check(wt_lane, expect_branch=lane, occupancy_scanner=lambda _r: ({999999, 999998}, "stub")),
+                   REFUSED, "confirm the previous agent terminated")
+        finally:
+            lane_liveness.PPIDS.clear()
+            lane_liveness.PPIDS.update(saved_ppids)
         expect("occupancy-none-ok",
                check(wt_lane, expect_branch=lane, occupancy_scanner=_occ_none),
                OK, "LANE_GUARD OK")
