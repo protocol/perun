@@ -8635,6 +8635,28 @@
         "Prefers hermetic test data over specs reading live rows",
         "States the done check: replaying the bad edit on its old base is refused by the gate"
       ]
+    },
+    {
+      "id": "rate-score-window-start-gate",
+      "prompt": "A recurring review of Acme Tracker, a fictional service, has the header `Window-start: 2026-01-10T08:00Z` and the score line `Rate-score: flaky = 5.0 | read-start: 2026-01-09`. The author says the day read is the smallest paste that covers the window. Does the score stand?",
+      "expected_output": "No. A date-only read passes only when its date equals the window start's date and the line states the extra hours; 2026-01-09 is not 2026-01-10 and states none. Run rate_window_check.py, which exits 1 naming the score; rerun the read from the window start (references/data-metrics.md).",
+      "expectations": [
+        "Rejects the score because the read does not start at the window start",
+        "States a date-only read needs the window start's date and its extra hours",
+        "Names the check, which exits 1 naming the bad score",
+        "Reruns the read from the window start rather than picking another paste"
+      ]
+    },
+    {
+      "id": "audit-row-scope-limit-gate",
+      "prompt": "An audit file for Acme Shop has two lines: `measurement: page-load | preflight: PASS` and `measurement: build-size | 3.1 MB`. The second row was measured in the long-lived main checkout with no preflight. What does the audit gate do?",
+      "expected_output": "measure_preflight.py --check-rows exits 1 naming the build-size row: it has neither a recorded preflight PASS nor the exact line `scope-limit: measured without a passing preflight`. The fix is to run the preflight or add the scope-limit line (references/parallel-audit.md).",
+      "expectations": [
+        "Fails with exit 1 and names the build-size row",
+        "Passes the page-load row that records preflight: PASS",
+        "Accepts only a PASS or the exact scope-limit line as the fix",
+        "Does not accept a matching commit as proof the tree matches"
+      ]
     }
   ]
 }

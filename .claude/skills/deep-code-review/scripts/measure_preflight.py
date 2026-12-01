@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """Preflight before a measurement run outside a fresh gated worktree.
 
-Usage: measure_preflight.py [--root DIR] [--dev-types DIR]... (repeat the flag once per dir).  Exits 1 when DIR/node_modules/.package-lock.json
+Usage: measure_preflight.py [--root DIR] [--dev-types DIR]... (repeat the flag once per dir).
+       measure_preflight.py --check-rows FILE   (audit-row gate, see below).  Exits 1 when DIR/node_modules/.package-lock.json
 differs from DIR/package-lock.json in the node_modules/ package entries (version or integrity; link entries skipped;
 a missing installed entry is exempt only if the committed one is optional, devOptional or peer; an installed entry
 not committed counts), when either lockfile is unreadable or has no "packages" key (fail closed), or when a given
 generated dev-types dir (relative to root) exists. Prints each difference, then PASS, or FAIL plus the line
 `scope-limit: measured without a passing preflight`. Read-only.
+
+--check-rows FILE: every line starting `measurement:` is a row and must carry `preflight: PASS` or the exact
+line `scope-limit: measured without a passing preflight`; exits 1 naming each row with neither (a `preflight: FAIL`
+row counts), 2 when FILE is unreadable. A file with no row passes. Row format: references/parallel-audit.md.
 """
 import argparse
 import json
@@ -14,6 +19,7 @@ import os
 import sys
 
 PFX = "node_modules/"
+SCOPE = "scope-limit: measured without a passing preflight"
 
 
 def pkgs(path):
@@ -22,11 +28,28 @@ def pkgs(path):
     return {k: v for k, v in p.items() if k.startswith(PFX)}
 
 
+def check_rows(path):
+    try:
+        lines = open(path, encoding="utf-8").read().splitlines()
+    except OSError as e:
+        print(f"cannot read rows file: {e!r}")
+        return 2
+    bad = [f"line {n}: {ln.strip()}" for n, ln in enumerate(lines, 1)
+           if ln.lstrip().startswith("measurement:") and "preflight: PASS" not in ln and SCOPE not in ln]
+    for b in bad:
+        print(b)
+    print("FAIL" if bad else "PASS")
+    return 1 if bad else 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=".")
     ap.add_argument("--dev-types", action="append", default=[])
+    ap.add_argument("--check-rows")
     a = ap.parse_args(argv)
+    if a.check_rows:
+        return check_rows(a.check_rows)
     bad = []
     try:
         want = pkgs(os.path.join(a.root, "package-lock.json"))
