@@ -805,6 +805,7 @@ A release went red on deploy day with 40 real browser failures after about 260 m
 - **Trains run the affected browser specs plus a smoke set on the union before landing** (`BROWSER_CMD` in `train_land.sh`). Skipping is an explicit opt-out (`BROWSER_CMD=skip`) that warns loudly; an unset hook warns too. The full suite is not per PR: cheap gates (type check, ratchets, touched specs) run first.
 - **A nightly full browser suite runs on the integration branch's HEAD**, on the least-loaded machine, never the coordinating one (heavy QA there starves the coordinator and turns the signal into noise). A red run is a P0 within the hour and **feature merges pause until it is green**.
 - **Cut the release a day before deploy**, with a full QA receipt by end of that day. Deploy day is fixes-only: no branch refresh that restarts QA.
+- **Data or config files that feed rendered pages are UI-affecting.** List them in `UI_DATA_GLOBS` so such a change never skips the browser gate, and run the full suite for it until specs are selected by data dependency.
 - **Check:** count PRs merged since the last green browser run; a nonzero count with no train or nightly that ran browser specs means the gate was skipped.
 
 ### Run the merge preflight from the PR's own worktree and assert HEAD equals the PR head — cheap gates first
