@@ -13,7 +13,9 @@ download history, a real source repo / provenance), not merely that it isn't a t
 LLM-hallucinated package names are a **predictable** pre-registration target (a material share of AI-recommended
 packages don't exist, and the *same* hallucinations recur across runs — package-hallucination study logged in
 `docs/standards-index.md`). Cross-ref `dependency-currency-and-upgrades.md` (the release-age cooldown extends to
-never-existed-until-now). Install-time scripts (`postinstall`) from untrusted packages? CI actions pinned to a
+never-existed-until-now). Install-time scripts (`postinstall`) from untrusted packages? npm `allowScripts`
+approvals pin `name@version`, so re-pin them in the bump PR (`npm install-scripts approve|deny`); `prune` drops
+only packages not installed here, so review its diff. CI actions pinned to a
 **commit SHA**, not a mutable tag (`@main`, `@v3`)? Is the build reproducible/hermetic? Is there dependency + image
 scanning and an SBOM — and, if an SBOM ships, is it paired with a **VEX** whose `not_affected` entries each carry a
 justification (see Fix)? **CI/CD trigger & token hygiene** — does a `pull_request_target` (or `workflow_run`) workflow
