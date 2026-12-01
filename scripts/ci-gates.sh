@@ -920,7 +920,7 @@ cmd_size_ratchet() {
   added_log="$(git -C "$root" diff --no-color --no-ext-diff -U0 "$base" -- CHANGELOG.md changelog.d 2>/dev/null \
     | grep -E '^\+' | grep -vE '^\+\+\+ ' | sed 's/^+//' || true)"
 
-  local fail=0 i j p new_b old_b found marker base_sz
+  local fail=0 i j p new_b old_b found marker base_sz msum n
   for i in "${!new_paths[@]}"; do
     p="${new_paths[$i]}"
     new_b="${new_budgets[$i]}"
@@ -942,10 +942,21 @@ cmd_size_ratchet() {
     [[ "$p" =~ ^\.claude/skills/(INDEX|[^/]+/INDEX(-scripts)?)\.md$ ]] && continue
 
     marker="size-budget-raise: $p ${old_b}→${new_b}"
+    # Several changes merged into one union each raise the same row from the same old value, so no single marker
+    # names the sum: accept when the markers sharing <path> and <old> add up (new-old) exactly.
+    msum=0
+    for n in $( { printf '%s\n' "$range_msgs"; printf '%s\n' "$added_log"; } \
+        | grep -F -- "size-budget-raise: $p ${old_b}→" | sed -n "s/.*${old_b}→\([0-9][0-9]*\).*/\1/p" | sort -u); do
+      # a marker only in the base's CHANGELOG (re-worded or re-added) never counts, as above
+      grep -qF -- "size-budget-raise: $p ${old_b}→${n}" <<<"$range_msgs" \
+        || ! grep -qF -- "size-budget-raise: $p ${old_b}→${n}" <<<"$base_log" || continue
+      [ "$n" -gt "$old_b" ] && msum=$((msum + n - old_b))
+    done
     # here-strings, not `printf | grep -q`: under pipefail grep -q's early exit SIGPIPEs printf (141) on a big log
     if grep -qF -- "$marker" <<<"$range_msgs" \
        || { grep -qF -- "$marker" <<<"$added_log" \
-            && ! grep -qF -- "$marker" <<<"$base_log"; }; then
+            && ! grep -qF -- "$marker" <<<"$base_log"; } \
+       || [ "$msum" -eq $((new_b - old_b)) ]; then
       printf 'size-ratchet: %s raised %s->%s with a documented marker (ok)\n' "$p" "$old_b" "$new_b"
     else
       printf 'RATCHET FAIL: %s raised %s->%s bytes with no "%s <reason>" line in the %s..HEAD commit range or among CHANGELOG.md / changelog.d lines added since base\n' \

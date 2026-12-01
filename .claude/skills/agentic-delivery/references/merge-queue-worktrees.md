@@ -212,6 +212,8 @@ not-red threshold applied at whatever cadence — they do not overlap. It is exa
 serial-fallback carve-out already states: wait for the base between merges only where a true dependency stack
 cannot share one union.
 
+**Pre-check the union while the heads wait.** `scripts/union-check.sh --base REF HEAD...` cherry-picks every waiting head into one throwaway detached tree (a conflicting head is printed `CONFLICT` and skipped), runs the whole-repo gate battery once, and pins each failure by re-running it on REF plus each head alone (`gate FAIL union-only`, `gate FAIL <head>` or `gate FAIL base`). It never pushes or deletes; it prints the tree path for you to remove. Run it again after each landing round; the train stays the authority.
+
 **🚩** a seat that requeries the base's full check suite to **green** before admitting each next member — paying
 a base-CI cycle per merge inside what was supposed to be one draining window — or a batch that closes with no
 post-drain check confirming the union of merges actually landed green.

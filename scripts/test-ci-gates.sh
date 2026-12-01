@@ -469,6 +469,30 @@ else
   record 1 "size-ratchet: FIRES on an undocumented raise and names the row (planted RED)"
 fi
 
+# Case B1: two merged changes each raised the same row from the same old value: markers summing to the growth pass; a short sum fails.
+git -C "$ratchetroot" reset --hard "$ratchet_base" -q >/dev/null 2>&1
+printf '# unit: bytes\n.claude/skills/demo/SKILL.md\t15\n.claude/skills/demo/references/ref.md\t3\n' >"$ratchetroot/scripts/size-budgets.tsv"
+git -C "$ratchetroot" add -A >/dev/null 2>&1
+git -C "$ratchetroot" commit -qm "head a" -m "size-budget-raise: .claude/skills/demo/SKILL.md 12→15 a" >/dev/null 2>&1
+printf '# unit: bytes\n.claude/skills/demo/SKILL.md\t21\n.claude/skills/demo/references/ref.md\t3\n' >"$ratchetroot/scripts/size-budgets.tsv"
+git -C "$ratchetroot" add -A >/dev/null 2>&1
+git -C "$ratchetroot" commit -qm "head b" -m "size-budget-raise: .claude/skills/demo/SKILL.md 12→18 b" >/dev/null 2>&1
+gate "$GATES" size-ratchet --base "$ratchet_base" --config "$ratchetroot/scripts/size-budgets.tsv" "$ratchetroot"
+if [ "$GATE_RC" -eq 0 ]; then
+  record 0 "size-ratchet: a raise equal to the sum of several same-row markers passes"
+else
+  record 1 "size-ratchet: a raise equal to the sum of several same-row markers passes"
+fi
+printf '# unit: bytes\n.claude/skills/demo/SKILL.md\t22\n.claude/skills/demo/references/ref.md\t3\n' >"$ratchetroot/scripts/size-budgets.tsv"
+git -C "$ratchetroot" add -A >/dev/null 2>&1
+git -C "$ratchetroot" commit -qm "one more byte" >/dev/null 2>&1
+gate "$GATES" size-ratchet --base "$ratchet_base" --config "$ratchetroot/scripts/size-budgets.tsv" "$ratchetroot"
+if [ "$GATE_RC" -ne 0 ] && grep -q 'RATCHET FAIL: .claude/skills/demo/SKILL.md raised 12->22' "$WORK/last.log"; then
+  record 0 "size-ratchet: a raise above the marker sum still FAILS (planted RED)"
+else
+  record 1 "size-ratchet: a raise above the marker sum still FAILS (planted RED)"
+fi
+
 # Case B2: generated INDEX.md growth needs no raise line; same growth in a non-INDEX .md still fails.
 git -C "$ratchetroot" reset --hard "$ratchet_base" -q >/dev/null 2>&1
 printf '# unit: bytes\n.claude/skills/demo/SKILL.md\t12\n.claude/skills/demo/INDEX.md\t10\n.claude/skills/demo/NOTES.md\t10\n' \
