@@ -184,6 +184,7 @@ contention the memory counters read straight through (the sharpening below, 84% 
 nothing landed for hours). It prints one line, `SPAWN`, `HOLD <reason,...>`, or
 `COULD_NOT_CHECK <what>`; a could-not-check never authorizes a spawn, same as a hold. `--selftest`
 exercises every branch with injected readings, no real sleeping or OS calls.
+Opt-in `--window-limit N` (the `token_report.py --limit` unit) adds the usage-window check: it prints `SPAWN window=<min to empty with one more lane>`, `HOLD window` when one more lane empties the 5-hour window before it resets, and `COULD_NOT_CHECK window` when usage is unreadable (#2227).
 
 The predicate with its probe commands, as `full-map.md` **Environment probe** routes it here:
 
