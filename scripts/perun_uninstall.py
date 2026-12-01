@@ -19,7 +19,7 @@ Plan, built and validated before anything is touched:
   * skill-backups dirs install created: removed only when every file in them is a shipped copy
     (an older release, or an identical one). Any backup with a file that is not shipped, was edited,
     or sits behind a symlink is kept and listed as "kept: user content".
-  * Slash commands, house-defaults.md and settings .bak.<ts> files: removed only if install
+  * Slash commands, house-defaults.md, .perun/run-budget.json and settings .bak.<ts> files: removed only if install
     wrote them and they are unchanged.
   * delivery-lane.md is removed only if Perun created it and it is unchanged.
   * AGENTS.md: the blocks install wrote are cut out; the file goes if install created it and nothing else is left.
@@ -41,7 +41,7 @@ SRC = Path(__file__).resolve().parent.parent
 SKILL_RE = re.compile(r"^\.\w[\w.-]*/skills/\w[\w.-]*$")  # names start with a word char: "." and ".." never match
 BACKUP_RE = re.compile(r"^\.\w[\w.-]*/skill-backups/(\w[\w.-]*)-\d{8}-\d{6}(-\d+)?$")
 # The only loose files install writes (the marker `files` and `agent` keys): anything else in a marker is forged.
-OWN_FILE_RE = re.compile(r"^(\.claude/(commands/\w[\w.-]*\.md|house-defaults\.md|settings\.local\.json\.bak\.[\w.-]+|agents/delivery-lane\.md)|\.\w[\w.-]*/skills/INDEX\.md)$")
+OWN_FILE_RE = re.compile(r"^(\.claude/(commands/\w[\w.-]*\.md|house-defaults\.md|settings\.local\.json\.bak\.[\w.-]+|agents/delivery-lane\.md)|\.perun/run-budget\.json|\.\w[\w.-]*/skills/INDEX\.md)$")
 
 
 def plain(rel):

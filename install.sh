@@ -110,6 +110,7 @@ on re-install). Overlay skills are opt-in.
                        ceo_altitude_guard.py hook (an applied install writes policy role=ceo, warn, unless the policy has a role or PERUN_ROLE is set; role=off silences it, ceo-strict blocks), the
                        outcome_claim_guard.py Stop + UserPromptSubmit + PreToolUse hook (unmeasured "fixed/faster" claims; policy outcome_guard), the
                        stall_guard.py Stop hook (one nudge when a turn ends "stopped / waiting on you" with no lane launched; PERUN_STALL_GUARD=off), the
+                       run_budget.py PreToolUse hook (stops the run on .perun-stop, PERUN_KILL=1 or a cap in .perun/run-budget.json; install writes every cap 0 if absent), the
                        landing_watchdog.py UserPromptSubmit + PreToolUse(Agent|Task) hook (nothing merged for an hour while green PRs wait; policy landing_watchdog), the
                        SubagentStart house-default injector, the
                        SubagentStop handback_cap, and the subagent model pin
@@ -657,6 +658,14 @@ HOUSE
     COMMAND_FILES+=(".claude/house-defaults.md")
     echo "wrote default ${OPLAYER_HOUSE} (edit freely; an existing file is never overwritten)"
   fi
+  # run_budget.py fails closed on a missing config: write the all-0 (never stops) default, only if absent.
+  OPLAYER_BUDGET="${TARGET_DIR}/.perun/run-budget.json"
+  if [[ "${APPLY_OPLAYER}" -eq 1 && ! -e "${OPLAYER_BUDGET}" && ! -L "${OPLAYER_BUDGET}" ]]; then
+    mkdir -p "$(dirname "${OPLAYER_BUDGET}")"
+    printf '{"max_turns": 0, "max_input_equivalent": 0, "max_minutes": 0}\n' > "${OPLAYER_BUDGET}"
+    COMMAND_FILES+=(".perun/run-budget.json")
+    echo "wrote default ${OPLAYER_BUDGET} (every cap 0 = off; an existing file is never overwritten)"
+  fi
   if [[ "${APPLY_OPLAYER}" -eq 1 ]]; then
     OPLAYER_LOCAL="${TARGET_DIR}/.claude/settings.local.json"
     [[ -f "${OPLAYER_LOCAL}" ]] || { echo '{}' > "${OPLAYER_LOCAL}"; OPLAYER_LOCAL_NEW=1; }
@@ -796,7 +805,7 @@ if [[ "${WITH_OPERATING_LAYER}" -eq 1 && "${APPLY_OPLAYER}" -eq 1 ]]; then
 
 What changed in ${TARGET_DIR}:
   1. Skills copied to .claude/skills (+ .cursor, .agents); any existing copy moved to <host>/skill-backups/.
-  2. .claude/settings.local.json: operating-layer hooks (PreToolUse incl. heavy_gate.py + lane_resume_nudge.py + landing_watchdog.py + ceo_altitude_guard.py + outcome_claim_guard.py, PostToolUse lane_cap.py, Stop outcome_claim_guard.py + stall_guard.py, SessionStart session_brief.py + handoff_inject.py + auto-update, UserPromptSubmit context_nudge.py + auto-update + ceo_altitude_guard.py + outcome_claim_guard.py + landing_watchdog.py, SubagentStart, SubagentStop), env (incl. LANE_TOOL_CAP=150), the model pin ${OPLAYER_MODEL_NOTE}, autoCompactWindow=200000 (only if no settings file sets it; policy auto_compact=off skips) and a cost statusLine (cost_statusline.py; only if no settings file sets one; policy statusline=off skips) merged in; previous file saved as .bak.<timestamp>.
+  2. .claude/settings.local.json: operating-layer hooks (PreToolUse incl. run_budget.py + heavy_gate.py + lane_resume_nudge.py + landing_watchdog.py + ceo_altitude_guard.py + outcome_claim_guard.py, PostToolUse lane_cap.py, Stop outcome_claim_guard.py + stall_guard.py, SessionStart session_brief.py + handoff_inject.py + auto-update, UserPromptSubmit context_nudge.py + auto-update + ceo_altitude_guard.py + outcome_claim_guard.py + landing_watchdog.py, SubagentStart, SubagentStop), env (incl. LANE_TOOL_CAP=150), the model pin ${OPLAYER_MODEL_NOTE}, autoCompactWindow=200000 (only if no settings file sets it; policy auto_compact=off skips) and a cost statusLine (cost_statusline.py; only if no settings file sets one; policy statusline=off skips) merged in; previous file saved as .bak.<timestamp>.
      Skills and permissions apply to open sessions without a restart; a hook change (new entries, or old relative paths upgraded to "\$CLAUDE_PROJECT_DIR" paths) and a model change reach already-running sessions only after a restart.
      Auto-update: that hook runs release code from the Perun remote in the background (newest vX.Y.Z tag, at most every 6h).
      Opt out: re-run install.sh with --no-auto-update, or set "auto_update": "off" in .perun/policy.json.
@@ -1042,7 +1051,7 @@ perun_summary() (
   for r in "${HOSTS[@]}"; do roots+=("${r}/skills/INDEX.md"); done
   roots+=("${INSTALLED_DIRS[@]}" .claude/commands .claude/agents/delivery-lane.md .claude/house-defaults.md .claude/.perun-install.json
     .claude/.dcr-install-flags* .claude/settings.local.json* .claude/settings.*.json.new* .github/workflows/dcr-gates.yml*
-    scripts/dcr-gates.sh* scripts/integrator-gate.sh* .githooks/pre-push* .perun/policy.json AGENTS.md)
+    scripts/dcr-gates.sh* scripts/integrator-gate.sh* .githooks/pre-push* .perun/policy.json .perun/run-budget.json AGENTS.md)
   local list
   list="$({ find "${roots[@]}" -type f -newer "${STAMP}" 2>/dev/null || true; } | LC_ALL=C sort -u | awk -F/ '
     $2 == "skills" && NF >= 4 { c[$1 "/skills/" $3 "/"]++; next }
