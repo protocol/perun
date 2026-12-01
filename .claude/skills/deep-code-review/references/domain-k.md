@@ -68,6 +68,15 @@ lifecycle, canary/blue-green claims vs actual config, DORA-or-`UNMEASURED` —
   never outranking a real defect.
 - The **privacy/PII gate fails closed when its banned-terms input is missing**,
   scans the lines a branch adds (fork PRs included), and never echoes a match.
+- **A diff that touches pipeline tooling is reviewed under the copy the real
+  run executes**, often the base branch's pinned one, not the PR's own. State
+  which copy runs and test under that copy: a change to a runner cannot fix the
+  run that lands it, so a green self-check of the PR's copy proves little. If
+  the diff spawns or re-invokes a lock-taking tool, test it with the lock held.
+  Example: a pinned runner holds a non-reentrant file lock and calls a script
+  the PR adds; that script re-invokes the runner, which waits on the same lock
+  forever at 0% CPU until the run deadline, while the PR's own precheck passed
+  because it ran the PR's copy.
 - 🚩 green CI that skips tests, secrets in CI logs, actions on a mutable tag, no
   dependency scan, non-reproducible build, deploy without ownership check, a
   known-vulnerable or **EOL** dependency/runtime/base image shipping, a single

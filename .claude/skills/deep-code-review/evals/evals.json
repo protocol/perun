@@ -8695,6 +8695,17 @@
         "Requires the retry rule to classify by cause and keep the first attempt's time limit",
         "Asks for a test of three fake shards with distinct environments asserting one build and three serves"
       ]
+    },
+    {
+      "id": "pipeline-tooling-review-under-run-copy",
+      "prompt": "Review a PR in Acme Billing that adds scripts/precheck.sh, called by the CI runner scripts/ci_run.sh. The runner takes a non-reentrant file lock and the pinned copy on the base branch is what CI executes. The new script re-invokes ci_run.sh to list the jobs. The PR description says the precheck passed locally and in the PR's own run.",
+      "expected_output": "A finding: the real run executes the base branch's pinned runner, not the PR's copy, so the green precheck of the PR's copy proves little; the new script re-invokes a lock-taking runner, so it must be tested with the lock held, where it waits on the same lock forever at 0% CPU until the run deadline (references/domain-k.md).",
+      "expectations": [
+        "States which copy of the pipeline tooling the real run executes (the base branch's pinned one)",
+        "Rejects the PR's own passing precheck as proof, since a runner change cannot fix the run that lands it",
+        "Requires testing the re-invocation with the lock held",
+        "Names the hang: waiting on the same non-reentrant lock until the run deadline"
+      ]
     }
   ]
 }

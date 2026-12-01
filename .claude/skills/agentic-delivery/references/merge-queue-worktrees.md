@@ -125,6 +125,10 @@ user-executed shell prefix — e.g. Claude Code's `! <command>` — that command
 agent's own auto-mode classifier: a legitimate escape hatch, **not** permission-laundering, because the human
 issues it — the agent must not run the prefix itself or re-route the denied action through any agent-controlled
 path) or one GUI action, surfaced prominently and repeated, not buried under status ticks.
+**Keep any line a human pastes short** (under the terminal width): a wrapped paste can put a newline right after a
+`>` redirect and fail before anything runs. A longer command goes into a script file checked with `bash -n`, its
+full content shown in the same message (nothing hidden), and the human gets one short line, `bash <path>` (with the
+host's `!` prefix where it has one).
 **Make the one action a query the human can re-run, not a snapshot list that goes stale.** A command hard-coded
 to today's green PR numbers is correct once and wrong an hour later, forcing a re-issued command every batch —
 the repeated pinging this section exists to stop. Hand over a **self-updating, idempotent** command instead:
