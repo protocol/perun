@@ -649,6 +649,8 @@ the **diff scope** — did `VERSION`/`CHANGELOG`/`SHA256SUMS` move when the brie
 The honest verdict is *"no forbidden effect on surfaces A, B, C,"* never a bare *"complied"*; a surface you did
 not or could not inspect stays `UNVERIFIED`.
 
+A read-only reviewer's own repro is an effect surface too. One observed run: a reviewer made a scratch directory, changed into it, then ran git commands as separate steps; `mktemp` failed, the `cd` failed, and the git commands ran in the lane worktree under review (a foreign commit on the lane branch, HEAD on an unborn branch). Only the HEAD move was reported; the branch tip differing from the handed-back SHA found it. So brief reviewers to run repros only in a scratch directory made by one chain, `d=$(mktemp -d) && cd "$d" && ...` (never `;` after a `cd`; if `mktemp` fails, stop and report it; the chain is in `templates/lane-preamble.md`). Before reusing a lane's worktree, the orchestrator re-runs `lane_guard.py handback --sha <handed-back sha> --base <base> --branch <lane>` and `lane_guard.py --expect-branch <lane>`, which compare the tip with the handed-back SHA and HEAD with the expected branch. Not proven: the one run shows the mechanism, not a rate; the measure is foreign commits or HEAD moves found at hand-back (1 observed, target 0), and the chain rule can be dropped if reviewer shells always start in a fresh scratch directory.
+
 **Where the drift clusters.** It is not uniform across the run — it concentrates at **idle moments** (a worker
 blocked on CI or a slow step, filling the gap) and on **long runs** (more turns, more chances for a reflex to
 fire). Two consequences: give a waiting worker an explicit *"while blocked, do nothing / end the turn"* line,

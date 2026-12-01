@@ -116,7 +116,7 @@ BUILTIN_RULES = (
     ("cloud access key", r"(?:AKIA|ASIA)[0-9A-Z]{16}"),
     ("forge token", r"gh[pousr]_[A-Za-z0-9]{36,}"),
     ("chat token", r"xox[baprs]-[A-Za-z0-9-]{10,}"),
-    ("api key", r"sk-[A-Za-z0-9]{20,}"),
+    ("api key", r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}"),
     ("private key block", r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----"),
 )
 ACK_ONLY = {"ack", "acked", "ok", "okay", "thanks", "thank you", "ty", "+1", "noted", "roger", "ready", "done", "lgtm"}
