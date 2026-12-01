@@ -3,6 +3,30 @@
 All notable changes to this repository are documented here. Format loosely
 follows Keep a Changelog; versioning follows Semantic Versioning.
 
+## [1.677.0] — 2026-12-01
+
+### Added
+
+- `conflict_graph.py` (agentic-delivery) plans merge-train batches from the full pairwise conflict graph: it merges only pairs that share a changed file, prints every conflicting pair, suggests batches by greedy vertex cover, and chain-checks batch 1 as objects only, exiting non-zero if the chain stops. `merge_train.py` is unchanged (#2559).
+
+size-budget-raise: .claude/skills/deep-code-review/references/merge-operations.md 80777→81108 two sentences routing to conflict_graph.py
+size-budget-raise: .claude/skills/INDEX.md 20005→20079 derived index row for conflict_graph.py
+size-budget-raise: .claude/skills/agentic-delivery/INDEX-scripts.md 19468→19571 derived index row for conflict_graph.py
+
+### Added
+
+- `domain-k.md` says a diff that touches pipeline tooling is reviewed under the copy the real run executes (often the base branch's pinned one), and a diff that spawns or re-invokes a lock-taking tool is tested with the lock held, with the non-reentrant runner-lock hang as the example. One eval.
+- `merge-queue-worktrees.md` (one-action ask) says a line a human pastes stays shorter than the terminal width, since a wrapped paste can break after a `>` redirect; a longer command goes into a `bash -n` checked script shown in full in the same message, and the human gets one short `bash <path>` line. One eval.
+
+size-budget-raise: .claude/skills/deep-code-review/references/domain-k.md 5674→6335 one pipeline-tooling bullet with the lock-held example
+size-budget-raise: .claude/skills/agentic-delivery/references/merge-queue-worktrees.md 49228→49609 short pasted-line rule
+
+### Fixed
+
+- A decision that raises, or holds above the written rule, a score, gate, metric or limit that grades its own decider now goes to the operator: council seats and the twin answer `self_scoring` (`raises`, `holds`, `neither`) against the written rule, any `raises` or `holds` turns REVISE into PASS_TO_USER, and `--delegated` never rewrites it. The decision gate lists self-scoring as hard-gated (#2629). Test: `test_veche_self_scoring.py`. Eval: `veche-self-scoring-asks-operator`.
+
+size-budget-raise: .claude/skills/idea-critic/references/council.md 11585→12091 self_scoring practice row
+
 ## [1.676.0] — 2026-12-01
 
 ### Fixed
