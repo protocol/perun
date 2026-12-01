@@ -139,8 +139,8 @@ code-review skill inside it is still called `deep-code-review`, after what it do
 
 - [Perun for leaders](docs/for-leaders.md): what it gives your team, a pilot plan, limits and an FAQ.
 - [Getting started](docs/getting-started.md): every install option, optional skills, updating and removing.
-- [Perun vs other skill bundles](docs/perun-vs-rivals.md): measured ties, losses and token overhead.
 - [Scoreboard](docs/scoreboard.md): one generated row per skill or feature and rival, with win/tie/loss, cost and token ratios, and UNMEASURED where no result exists.
+- [Perun vs other skill bundles](docs/perun-vs-rivals.md): the evidence log behind the scoreboard, with measured ties, losses and token overhead.
 - [Technical overview](docs/technical-overview.md): mechanisms and engineering detail.
 
 Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md), rules in [`CLAUDE.md`](CLAUDE.md), verified standards in [`docs/standards-index.md`](docs/standards-index.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), [CI status](https://github.com/protocol/perun/actions/workflows/ci.yml). The [test method](scripts/bench_corpus.py) and [cases](scripts/eval-fixtures/bench/) behind the numbers are in the repo. [MIT](LICENSE). Credits and sources: [`docs/standards-index.md`](docs/standards-index.md).

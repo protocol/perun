@@ -86,7 +86,7 @@ def check_doc_anchors(text, docs=None):
             for a in re.findall(r"README\.md#([^)\s]+)", d) if a not in have]
 
 
-GENERATED = {"scoreboard.md"}  # header says generated: exempt from the opener check
+GENERATED = set()  # generated docs whose header cannot hold an opener: exempt from the opener check (the scoreboard script writes its own)
 OPENER_MAX = 50
 NOT_PROSE = re.compile(r"^(\||<|```|~~~|#|>|!\[|\[!\[|[-*+] |\d+\. |-{3,}\s*$|\*{3,}\s*$|    |\t)")
 
@@ -120,7 +120,36 @@ def check_openers(text, docs=None):
     return [p for n in names for p in check_opener(n, docs[n])]
 
 
-CHECKS = (check_install_early, check_top, check_sections, check_links, check_update, check_openers)
+def check_details(name, md):
+    """Every `<details>` in a README-linked doc has a `<summary>` on its line (or the next), a blank line after that line, a matching
+    `</details>`, and no Markdown heading inside, so every heading anchor stays visible."""
+    out, open_at, lines = [], [], md.splitlines()
+    for i, ln in enumerate(lines):
+        if "<details" in ln:
+            j = i if "<summary>" in ln else i + 1  # the summary sits on the <details> line or the line right after it
+            if j >= len(lines) or "<summary>" not in lines[j] or "</summary>" not in lines[j]:
+                out.append(f"{name}:{i + 1}: <details> without a <summary> on its line")
+            elif j + 1 >= len(lines) or lines[j + 1].strip():
+                out.append(f"{name}:{i + 1}: no blank line after the <summary> line")
+            open_at.append(i + 1)
+        elif "</details>" in ln:
+            if open_at:
+                open_at.pop()
+            else:
+                out.append(f"{name}:{i + 1}: </details> without an opening <details>")
+        elif open_at and re.match(r"#{1,6}\s", ln):
+            out.append(f"{name}:{i + 1}: heading inside <details>")
+    return out + [f"{name}:{n}: <details> never closed" for n in open_at]
+
+
+def check_all_details(text, docs=None):
+    """check_details over every docs/*.md the README links."""
+    names = sorted(set(re.findall(r"\(docs/([\w-]+\.md)[)#]", text)))
+    docs = docs if docs is not None else {n: (ROOT / "docs" / n).read_text(encoding="utf-8") for n in names}
+    return [p for n in names for p in check_details(n, docs[n])]
+
+
+CHECKS = (check_install_early, check_top, check_sections, check_links, check_update, check_openers, check_all_details)
 
 
 class ReadmeFrontDoor(unittest.TestCase):
@@ -144,6 +173,7 @@ class ReadmeFrontDoor(unittest.TestCase):
             check_links: self.text + "\n[x](docs/no-such-file.md) [y](docs/getting-started.md#no-such-heading)\n",
             check_update: self.text.replace("## Update Perun", "## Updating"),
             check_openers: self.text,
+            check_all_details: self.text,
         }
         self.assertTrue(check_install_early(prose_only))
         self.assertEqual(check_doc_anchors(self.text), [])
@@ -162,6 +192,12 @@ class ReadmeFrontDoor(unittest.TestCase):
         for check, text in bad.items():
             if check is check_openers:
                 self.assertTrue(check(self.text, long) and check(self.text, table), check.__name__)
+            elif check is check_all_details:
+                d = "<details><summary>S</summary>\n\nbody\n\n</details>\n"
+                self.assertEqual(check(self.text, {**ok, names[0]: "# T\n\n" + d}), [])
+                for bad_doc in (d.replace("</summary>\n\n", "</summary>\n"), d.replace("</details>\n", ""),
+                                d.replace("body", "## Head"), d.replace("<summary>S</summary>", "")):
+                    self.assertTrue(check(self.text, {**ok, names[0]: "# T\n\n" + bad_doc}), bad_doc)
             else:
                 self.assertTrue(check(text), check.__name__)
 

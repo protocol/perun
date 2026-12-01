@@ -36,7 +36,7 @@ class Scoreboard(unittest.TestCase):
         for r in rows:
             self.assertEqual(r["v"], sb.EQ)
             self.assertTrue(r["q"].startswith(sb.EQ) and r["cost"].endswith("x"))
-        head = sb.build().split("\n\n")[2]
+        head = sb.build().split("\n\n")[3]
         self.assertIn(f"4 {sb.EQ}", head)
         self.assertNotIn("tie: recall", sb.build())
 
@@ -48,7 +48,7 @@ class Scoreboard(unittest.TestCase):
         self.assertIn("tie (outcome): Perun minus rival -0.001", page)
 
     def test_header_counts_separate_clean_outcome_wins(self):
-        head = sb.build().split("\n\n")[2]
+        head = sb.build().split("\n\n")[3]
         self.assertIn("Clean outcome wins: 0 (Perun has no clean outcome win)", head)
         self.assertIn("Preference proxy (blind judge)", head)
         self.assertIn("1 outcome win with a rule deviation", head)
