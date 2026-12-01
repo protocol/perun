@@ -14,11 +14,16 @@ Optional top-level `"require_files": [".env.production"]`: each missing path pri
 Output, one line per gate: PASS | FAIL (exit N) | TIMEOUT | COULD_NOT_RUN (command not startable) | SKIPPED.
 `--check-held BASE` first refuses (exit 1) a HEAD that carries a held PR's work (`held_refusals`), exit 3 when it cannot read the hold state.
 Exit: 0 all ran and passed; 1 any FAIL/TIMEOUT; 3 any COULD_NOT_RUN or SKIPPED with no FAIL; 2 bad config.
+`--unattended [--repo DIR] [--home DIR]` is the run-start gate for an agent running alone (references/unattended-operating-mode.md): one line per check,
+`PASS name` or `FAIL name: <one fix>`, exit 1 on any FAIL, including a check that cannot be evaluated. It reuses sandbox_preflight (sandbox on, ask/deny on
+push/merge/release), the destructive_guard.py PreToolUse hook wiring (operating_selfcheck's hook reader), gitleaks for secrets (history, working tree,
+staged and untracked files; config and .gitleaksignore pinned as of origin/HEAD, else HEAD, never the working tree; a working-tree .gitleaksignore differing from that ref = FAIL, since gitleaks would honor it; gitleaks missing = FAIL, no fallback),
+and `.perun/policy.json` fields `paid_api_calls` (a number), `kill_switch`, `rollback_command`, `credential_scope`. The human gate reads only ~/.claude/settings.json, .claude/settings.json and .claude/settings.local.json (managed/enterprise settings are NOT read), fails on `disableAllHooks: true`, and counts destructive_guard.py only under a PreToolUse matcher that fires on Bash. No CONFIG is read.
 After the gates, `clock_lint.py` and `env_lint.py` (`--base origin/main`) run as advisory steps (`WARN clock_lint ...` / `WARN env_lint ...` lines; no exit effect; silently skipped when origin/main or a repo is absent).
 A gate that cannot start is never a pass. Timeouts use subprocess timeout only: the direct child is killed, but
 grandchildren it spawned are NOT (no process-group kill); keep gate commands single-process or self-limiting.
 """
-import argparse, json, os, shlex, subprocess, sys, tempfile, time
+import argparse, json, os, re, shlex, subprocess, sys, tempfile, time
 
 
 def _git(*a, inp=None, env=None):
@@ -101,6 +106,127 @@ def preflight(gates, run_all=False):
     return res
 
 
+def _gitleaks(repo, td, ref):
+    """Run the pinned gitleaks scans; return (hits, error): hits = [(RuleID, where, File, line)], error = "scan: reason" or "". Never reads Secret or Match."""
+    import shutil
+    g = lambda *a: subprocess.run(["git", "-C", repo, *a], capture_output=True, text=True)
+    wt = os.path.join(repo, ".gitleaksignore")  # gitleaks loads <source>/.gitleaksignore in addition to -i
+    if os.path.lexists(wt):
+        r = subprocess.run(["git", "-C", repo, "show", f"{ref}:.gitleaksignore"], capture_output=True)
+        if os.path.islink(wt) or not os.path.isfile(wt) or r.returncode or open(wt, "rb").read() != r.stdout:
+            return [], f"working-tree .gitleaksignore differs from {ref}; gitleaks would honor it"
+    def pin(name, text):
+        f = os.path.join(td, name)
+        shown = g("show", f"{ref}:.{name}")
+        open(f, "w").write(shown.stdout if shown.returncode == 0 else "")
+        if name == "gitleaks.toml":
+            c = os.path.join(td, "cfg.toml")  # same pattern as review_checks.sh: extend the ref's config, else the defaults
+            open(c, "w").write(f'[extend]\npath = "{f}"\n' if shown.returncode == 0 else "[extend]\nuseDefault = true\n")
+            return c
+        return f
+    cfg, ign = pin("gitleaks.toml", ""), pin("gitleaksignore", "")
+    env = {k: v for k, v in os.environ.items() if k not in ("GITLEAKS_CONFIG", "GITLEAKS_CONFIG_TOML")}
+    new = os.path.join(td, "untracked")
+    os.mkdir(new)
+    n = 0
+    for rel in g("ls-files", "-z", "-o", "--exclude-standard").stdout.split("\0"):
+        src = os.path.join(repo, rel)
+        if rel and os.path.isfile(src) and not os.path.islink(src):
+            os.makedirs(os.path.dirname(os.path.join(new, rel)), exist_ok=True)
+            shutil.copy2(src, os.path.join(new, rel))
+            n += 1
+    scans = [("history", ["git", "--log-opts=--all", repo]), ("worktree", ["git", "--pre-commit", repo]),
+             ("staged", ["git", "--pre-commit", "--staged", repo])] + ([("untracked", ["dir", "."])] if n else [])
+    hits = []
+    for name, cmd in scans:
+        rep = os.path.join(td, name + ".json")
+        c = [shutil.which("gitleaks"), cmd[0], "-c", cfg, "-i", ign, "--ignore-gitleaks-allow", "--redact", "--no-banner", "--exit-code", "0",
+             "-f", "json", "-r", rep, *cmd[1:]]
+        try:
+            p = subprocess.run(c, capture_output=True, text=True, env=env, timeout=300, cwd=new if name == "untracked" else None)  # relative File paths
+            rows = json.load(open(rep))
+        except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+            return hits, f"{name}: {type(e).__name__}"
+        if p.returncode or not isinstance(rows, list):
+            return hits, f"{name}: " + (f"exit {p.returncode}" if p.returncode else "report is not a list")
+        hits += [(r.get("RuleID"), (r.get("Commit") or "worktree")[:12], r.get("File"), r.get("StartLine")) for r in rows if isinstance(r, dict)]
+    return hits, ""
+
+
+def unattended(repo=".", home=None):
+    """Run-start checks for an unattended run: [(name, fix, note)] with fix "" = PASS. A check that raises is a FAIL ("cannot evaluate"), never a pass.
+    Side effects: reads files, runs git and gitleaks read-only, writes temp files only."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import operating_selfcheck, perun_policy, sandbox_preflight as sp
+    import shutil
+    from pathlib import Path
+    repo = os.path.abspath(repo)
+    note = {}
+    try:
+        pol = perun_policy.load(Path(repo, ".perun", "policy.json"))
+    except ValueError as e:
+        pol = e
+    def policy(ok, fix):
+        if isinstance(pol, Exception):
+            raise ValueError(f"policy unreadable: {pol}")
+        return "" if ok(pol) else fix
+    def sandbox():
+        eff = sp._effective(Path(repo), Path(home) if home else Path.home())
+        return "" if eff["enabled"] and eff["retry"] is False else "set sandbox.enabled true and sandbox.allowUnsandboxedCommands false in .claude/settings.json"
+    def secrets():
+        if not shutil.which("gitleaks"):
+            return "not checked: gitleaks missing (install: brew install gitleaks)"
+        ref = "origin/HEAD" if subprocess.run(["git", "-C", repo, "rev-parse", "--verify", "-q", "origin/HEAD"], capture_output=True).returncode == 0 else "HEAD"
+        note["secrets"] = f"config pinned to {ref}"
+        with tempfile.TemporaryDirectory() as td:
+            hits, err = _gitleaks(repo, td, ref)
+        if err:
+            return f"cannot evaluate ({err})"
+        if not hits:
+            return ""
+        r, w, f, l = hits[0]
+        return (f"{r} {w}:{f}:{l}" + (f" (+{len(hits) - 1} more)" if len(hits) > 1 else "")
+                + ": rotate it if real; a test fixture is cleared only by a fingerprint in .gitleaksignore or a path rule in .gitleaks.toml merged to " + ref)
+    def human():
+        gates = ("git push *", "gh pr merge *", "gh release create *")
+        home_p = Path(home) if home else Path.home()
+        eff = sp._effective(Path(repo), home_p)
+        miss = [x for x in gates if not sp._covers(eff["ask"] + eff["deny"], x)]
+        if miss:
+            return "add to permissions.ask: " + ", ".join(f"Bash({x})" for x in miss)
+        wired = False
+        for s in (home_p / ".claude/settings.json", Path(repo, ".claude/settings.json"), Path(repo, ".claude/settings.local.json")):
+            try:
+                cfg = json.loads(s.read_text())
+                hooks = cfg.get("hooks", {})
+            except (OSError, ValueError, AttributeError):
+                continue
+            if cfg.get("disableAllHooks") is True:
+                return f"remove disableAllHooks from {s}: it switches off destructive_guard.py"
+            for m in (hooks.get("PreToolUse") or []):
+                try:
+                    fires = m.get("matcher", "") in ("", "*") or re.fullmatch(m["matcher"], "Bash")
+                except (AttributeError, TypeError, re.error):
+                    continue
+                wired = wired or (fires and any("destructive_guard.py" in c for c in operating_selfcheck._flatten_commands([m])))
+        if wired:
+            return ""
+        return "register destructive_guard.py under hooks.PreToolUse with a matcher that fires on Bash (see templates/operating-layer.settings.json)"
+    checks = [("sandbox", sandbox), ("secrets", secrets),
+              ("credentials", lambda: policy(lambda p: p["credential_scope"], 'set "credential_scope" (none, read-only or project) in .perun/policy.json')),
+              ("spend-cap", lambda: policy(lambda p: isinstance(p["paid_api_calls"], (int, float)), 'set "paid_api_calls" to a number in .perun/policy.json')),
+              ("kill-switch", lambda: policy(lambda p: p["kill_switch"].strip(), 'set "kill_switch" (a stop-file path) in .perun/policy.json')),
+              ("rollback", lambda: policy(lambda p: p["rollback_command"].strip(), 'set "rollback_command" in .perun/policy.json')),
+              ("human-gate", human)]
+    out = []
+    for name, fn in checks:
+        try:
+            out.append((name, fn(), note.get(name, "")))
+        except Exception as e:  # noqa: BLE001  fail closed: an unevaluable check is a FAIL
+            out.append((name, f"cannot evaluate: {e}", note.get(name, "")))
+    return out
+
+
 def selftest():
     py = lambda c, **k: {"name": c[:6], "command": f"{shlex.quote(sys.executable)} -c {shlex.quote(c)}", **k}
     gates = [py("import sys;sys.exit(1)", cheap=True), py("pass", cheap=True), {"name": "nope", "command": "/no/such/bin x", "cheap": True},
@@ -157,7 +283,15 @@ def main(argv=None):
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--check-held", metavar="BASE", help="first refuse (exit 1) when HEAD carries the work of an open hold-labelled PR; "
                     "BASE is the ref it branched from (origin/main); with no CONFIG, only this check runs")
+    ap.add_argument("--unattended", action="store_true", help="run-start gate for an unattended run (see the module doc)")
+    ap.add_argument("--repo", default=".")
+    ap.add_argument("--home")
     a = ap.parse_args(argv)
+    if a.unattended:
+        res = unattended(a.repo, a.home)
+        for n, fix, nt in res:
+            print((f"FAIL {n}: {fix}" if fix else f"PASS {n}") + (f" ({nt})" if nt else ""))
+        return 1 if any(r[1] for r in res) else 0
     if a.selftest:
         return selftest() or 0
     if a.check_held:
