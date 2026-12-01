@@ -19,7 +19,7 @@ merge, rebase, cherry-pick or train lock (`MERGE_HEAD`, `CHERRY_PICK_HEAD`, `reb
 file differs from the hash install recorded, or when `git status` shows uncommitted changes to a
 managed path or `.claude/settings.local.json`. It finds the newest `vX.Y.Z` tag on the remote
 (`git ls-remote`); when it is newer it fetches the tag into a cache clone
-(`$XDG_CACHE_HOME/perun/src`) with a forced tag refspec (a stale cached tag cannot stall updates; the sha seen at ls-remote must match the fetched tag), aborts unless
+(`$XDG_CACHE_HOME/perun/src`, which never checks out `docs/bench`: classic non-cone sparse checkout, see `skip_bench`) with a forced tag refspec (a stale cached tag cannot stall updates; the sha seen at ls-remote must match the fetched tag), aborts unless
 the tag's commit is an ancestor of the remote's `main` and the tree's `SHA256SUMS` verifies, then
 runs that tag's `scripts/update-installed.sh TARGET` (`DCR_NO_PULL=1`), which replays the recorded
 install flags. SHA256SUMS covers the skill files only (not install.sh or scripts/) and ships in the same tag, so it
@@ -129,6 +129,28 @@ def version(s: str) -> tuple | None:
 def git(*args: str, timeout: int = 120) -> subprocess.CompletedProcess:
     return subprocess.run(["git", *args], capture_output=True, text=True, timeout=timeout,
                           env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+
+
+def skip_bench(src: Path) -> str:
+    """Make the cache clone skip `docs/bench` (raw bench runs, most of the clone; nothing at update time reads
+    them): classic non-cone sparse checkout, patterns `/*` and `!/docs/bench/`. Plain config plus the sparse file,
+    no `git sparse-checkout` subcommand (missing `--no-cone` in older gits) and no blob filter (lazy fetches fail
+    behind some proxies). Idempotent; '' on success else the failure line."""
+    for k, v in (("core.sparseCheckout", "true"), ("core.sparseCheckoutCone", "false")):
+        r = git("-C", str(src), "config", k, v)
+        if r.returncode:
+            return (r.stderr.strip().splitlines() or ["?"])[-1]
+    r = git("-C", str(src), "rev-parse", "--git-path", "info/sparse-checkout")
+    if r.returncode:
+        return (r.stderr.strip().splitlines() or ["?"])[-1]
+    try:
+        f = Path(r.stdout.strip())
+        f = f if f.is_absolute() else src / f
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("/*\n!/docs/bench/\n")
+    except OSError as e:
+        return str(e)
+    return ""
 
 
 LOCKS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "rebase-merge", "rebase-apply", "train-land.lock")
@@ -513,6 +535,11 @@ def run(target: Path, now: float | None = None) -> int:
              "+refs/heads/main:refs/remotes/origin/main"],  # forced tag: a stale cached tag must not stall; moves are caught by the sha check below
             ["-C", str(src), "-c", "advice.detachedHead=false", "checkout", "-q", "-f", "--detach", newest]]
         for step in steps:
+            if step is steps[-1]:  # the checkout: sparse first, on fresh and existing clones alike
+                e = skip_bench(src)
+                if e:
+                    log(target, f"failed {marker['version']} -> {newest}: sparse checkout: {e}")
+                    return 1
             r = git(*step, timeout=600)
             if r.returncode != 0:
                 log(target, f"failed {marker['version']} -> {newest}: git {next(x for x in step if x in ('clone', 'fetch', 'checkout'))}: "
