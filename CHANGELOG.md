@@ -3,6 +3,80 @@
 All notable changes to this repository are documented here. Format loosely
 follows Keep a Changelog; versioning follows Semantic Versioning.
 
+## [1.675.0] — 2026-12-01
+
+### Added
+
+- Review doctrine: a commit hook's fast pre-scan must call the gate's own per-file function on each staged path under its real name and read its config from the index, never a parallel copy or another checkout; a pre-scan verdict that differs from the gate's is the finding (#2541). Eval: `prescan-parity-with-gate`.
+- Review doctrine: when a resume or retry path restores saved state, list every reader of it and check each against the restore point, since a reader before the restore sees the fresh default (0/empty), which reads as green (#2526). Eval: `resume-restore-stale-default-reader`.
+
+size-budget-raise: .claude/skills/deep-code-review/references/parallel-audit.md 40669→41150 the pre-scan parity clause on the canonical path-to-gate manifest bullet
+size-budget-raise: .claude/skills/deep-code-review/references/reliability-error-handling.md 46842→47341 the restored-state reader check on the crash/resume item
+
+### Added
+
+- `testing-situational.md` says a guard's skip env var or command override is a bypass, and a shared test helper that sets it voids every test reaching the guard; it requires one test per outcome (pass, refuse, could not run) against stubbed tools with the variable unset, pinned tool paths, and remaining operator switches listed with a reason. One eval.
+- `verification-handback.md` says a re-cut of a reviewed fix names the review's mutant set and hands back "killed X of Y", the coordinator refuses a lower count, and a gate-rejected test value gets an exact reviewed gate entry landed first. One eval.
+- `merge-queue-worktrees.md` (affected-only selection) says a per-change check must never cap the selector's run-everything fallback list (full suite, or a visible skip with the reason) and judges each failure against a base-branch run, reporting one already red there as pre-existing. One eval.
+
+size-budget-raise: .claude/skills/deep-code-review/references/testing-situational.md 41728→42282 one guard-bypass bullet and one trigger phrase
+size-budget-raise: .claude/skills/agentic-delivery/references/verification-handback.md 62305→62757 one re-cut kill-count bullet
+size-budget-raise: .claude/skills/agentic-delivery/references/merge-queue-worktrees.md 48157→48515 extend selector fallback line, add base-baseline item
+
+### Fixed
+
+- The machine-wide heavy gate no longer counts the merge pool's short pre-push checks as heavy work while load is under half the core count and fewer than 3 are held, so fix lanes stop spending their whole wait budget without running a test. The train lease and every other lease kind still close the gate (#2523).
+
+### Added
+
+- `scripts/land_pr.py N` lands one PR: it rebases once if the PR is only behind base, squash-merges pinned to the head commit with the account's noreply author, and fails closed when it cannot verify either (#2471).
+
+size-budget-raise: .claude/skills/agentic-delivery/SKILL.md 7665→7770 one route row for land_pr.py
+
+### Added
+
+- New `lane_cwd_guard.py` PreToolUse hook denies edit tools and git write commands aimed at a main checkout by a subagent that earlier worked in a linked worktree, so a resumed lane cannot stage files in the shared checkout. Best effort, not a boundary. Wired into the operating-layer template, guard registry and doctor hook list (#2536).
+
+### Added
+
+- `task_ledger.py status` and `next --check` take `--resolved N[,N...]` (merged pull requests, closed issues the caller already knows). A blocked row whose evidence names a listed number as a whole word (`#N` or `PR N`; `#120` does not match 12) prints `<id> blocked on #N, which is resolved: re-check`, and `next --check` returns 0 instead of 3 while such a row exists. Offline; the ledger never calls a tracker (#2542).
+
+### Fixed
+
+- `mcp_config_check.py` now flags a server in `.mcp.json` whose command or args feed a curl or wget download to a shell (it checked hook commands only), and the pipe rule also matches `| /bin/bash`, `| env -i bash`, `| sudo -E bash`, `| /usr/bin/sudo bash`, `| busybox sh`, `| ksh`, one `| tee f` hop, `bash -c "$(curl ...)"` or backticks, `eval "$(curl ...)"` and `sh <(wget ...)`; `| bash-completion` and `echo bash $(curl ...)` do not match. The two approval leads fire only for `.claude/settings*.json`. Rule id `hook-pipe-shell` is unchanged.
+
+### Added
+
+- `mcp-auto-approve` lead for a settings file with `enableAllProjectMcpServers: true`, and `mcp-preapproved` lead for a non-empty `enabledMcpjsonServers` list. Tests in `scripts/test_mcp_pipe_widen.py`; `scripts/test_cost_advice.py` also unsets every upper-case lever env var so a host `LANE_TOOL_CAP` cannot leak in.
+
+### Added
+
+- `post_deploy_check.py` (agentic-delivery) runs G9 after a deploy: it GETs the declared health and smoke URLs, and on a failure runs the declared rollback argv (no shell, with a timeout). Exit 0 all pass, 1 failed and rolled back (or `platform_rollback`, verify and report only), 3 rollback failed, 2 config missing or invalid. `scripts/test_post_deploy_check.py` covers each case against a local stub server.
+- size-budget-raise: .claude/skills/agentic-delivery/SKILL.md 7770→7803 one G9 row route to the script
+
+### Added
+
+- `review_gate.py approve` posts the review marker itself and refuses a reviewer or author the marker regex cannot read back. `check` now warns when a comment approves in prose without the marker (#2557).
+
+### Changed
+- `review_checks.sh` rates every gitleaks, trufflehog and detect-secrets row with a deterministic structured `severity` field (no message suffix). High: a documented provider token format or a JWT whose claims grant service_role, admin or write (even in a test path); a non-placeholder value of a credential-named key (password, secret, token, api/access/private key, auth, credential, Bearer) or a URL userinfo password that has at least 8 characters and at least 3.0 bits/char of Shannon entropy; a history or unreadable-line row from the gitleaks `generic-api-key` rule. Low: fixture or test paths (generic hits only), lines whose every candidate is a placeholder word or a 40/64-hex hash in hash context, and anon-role JWTs. Medium: the rest, so a pure entropy hit with no credential context stays medium. Every true secret in the test corpus ranks high; a credential value under 8 characters or under 3.0 bits/char (a repeated-character password) rates medium. Context, not format, cuts the noise. The source line is read only to classify and is never printed, and no liveness check is made. Closes the unrated-secret-row gap (#2473).
+
+### Added
+
+- `lint_ui_slop.py` gains `emoji-icon`, `transition-all` and `live-figure` rules and flags CSS `scroll-behavior: smooth`, JS `behavior: 'smooth'` and `.animate(` under `no-reduced-motion` when the file has no reduced-motion mention. `--hook` keeps reporting only the earlier rules until precision on real repos is measured.
+
+### Changed
+
+- The capability matrix impeccable row now states what ships: model-free rules in `lint_ui_slop.py`, run by review domain P or an opt-in hook, not called by `review_checks.sh`, precision on real repos not yet measured.
+
+### Fixed
+
+- `landing_watchdog.py` now reads an issue's reopen state with one GraphQL call for the last reopen or close event, instead of page 1 of the oldest-first events list. Issues with more than 100 events are no longer judged on stale state. A malformed response fails closed (#2524).
+
+### Fixed
+
+- Worktree cleanup (`clean_finished.sh`, `_clean_union.sh`, `reclaim_disk.sh`, and the lane reaper in `handback_cap.py`) now checks that git's worktree admin directories are writable before removing a worktree. When they are not, it skips the remove, leaves every file intact and prints the plain `git worktree remove <path>` for a human, instead of deleting the files and then failing (#2544).
+
 ## [1.674.0] — 2026-11-30
 
 ### Fixed
