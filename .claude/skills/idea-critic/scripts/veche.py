@@ -48,6 +48,7 @@ CONTRACT = (
     '"objection": {"scenario": "the input or state", "bad_outcome": "what goes wrong", "existing_check": "the check still in the packet that should catch it, or none", '
     '"why_it_misses": "why that check does not"} (required for REVISE or HOLD: an objection that an existing check already catches is a note, not a vote), '
     '"premortem": "assume it failed in six months: the likely cause", '
+    '"self_scoring": "raises|holds|neither: judged against the written rule, not the last review, does the claim raise, or hold above the rule, a score, gate, metric or limit that grades the decider or its own work", '
     '"kill_criterion": "one measurable tripwire with a date", "leading_metric": "one metric to watch"}. '
     "Verdict meanings: HOLD = do not recommend the claim; REVISE = recommend it only with the changes your claims name; PASS_TO_USER = recommend it as stated, with any dissent recorded. "
     "Every claim needs evidence and a short verbatim quote of the cited line "
@@ -68,7 +69,7 @@ TWIN = (
     "STAGE: TWIN\nThe council decided as below. It is six months later and the decision failed badly: write the "
     "pre-mortem, then argue the strongest case against the decision, never a convenient weak one. Reply with ONE JSON "
     'object: {"dissent": "...", "kill_criterion": "one measurable tripwire with a date", "claims": [{"text": "...", '
-    '"evidence": "path:line or URL", "quote": "..."}]}. Output only the JSON object, never tool-call markup.'
+    '"evidence": "path:line or URL", "quote": "..."}], "self_scoring": "raises|holds|neither: against the written rule, not the last review, does the decision raise, or hold above the rule, a score, gate, metric or limit that grades the decider or its own work"}. Output only the JSON object, never tool-call markup.'
 )
 
 
@@ -148,6 +149,8 @@ def parse(text: str, key: str) -> dict:
     for k in ("would_change_it", "premortem", "kill_criterion", "leading_metric"):
         v = d.get(k)
         d[k] = v.strip() if isinstance(v, str) and v.strip() else None
+    v = d.get("self_scoring")
+    d["self_scoring"] = v.strip().lower() if isinstance(v, str) and v.strip().lower() in ("raises", "holds", "neither") else None
     return d
 
 
@@ -417,7 +420,7 @@ def run(a, st=None) -> dict:
             d["verdict"] = "PASS_TO_USER"
         answers.append({"lens": lenses[k], "cmd": cmd, "raw": raw.strip(), "verdict": d["verdict"], "would": d["would_change_it"],
                         "premortem": d["premortem"], "kill": d["kill_criterion"], "metric": d["leading_metric"],
-                        "scores": d.get("scores"), "checkable": str(d.get("would_change_it_kind")).strip().lower() == "checkable_now", "share": states.count("verified") / len(states) if states else 0.0})
+                        "scores": d.get("scores"), "self": d["self_scoring"], "checkable": str(d.get("would_change_it_kind")).strip().lower() == "checkable_now", "share": states.count("verified") / len(states) if states else 0.0})
     if CAP in why:  # a cap hit anywhere fails closed, as in the sequential council
         return giveup(CAP)
     n = len(answers)
@@ -479,7 +482,13 @@ def run(a, st=None) -> dict:
     if a.origin == "owner-request" and verdict == "HOLD":
         verdict = "REVISE"  # schema: owner-request + HOLD is illegal
         basis += "; owner-request cannot HOLD, so HOLD becomes REVISE"
-    if a.delegated and verdict == "PASS_TO_USER":
+    selfs = [x["lens"] for x in answers if x["self"] in ("raises", "holds")]
+    if selfs:
+        rec["self_scoring"] = selfs
+        if verdict == "REVISE":
+            verdict = "PASS_TO_USER"  # a decision that grades its decider is the operator's own call, delegation or not
+            basis += f"; self-scoring: {', '.join(selfs)} flagged that the claim raises or holds above the written rule a score that grades the decider, so REVISE becomes PASS_TO_USER"
+    if a.delegated and verdict == "PASS_TO_USER" and not selfs:
         verdict = "REVISE"  # the operator delegated every decision: the agent may not park work on the user
         basis += "; delegated: PASS_TO_USER becomes REVISE; the reasons to ask the user stay in dissent"
     dissent = [x for x, f in zip(answers, final) if f != verdict]
@@ -502,10 +511,18 @@ def run(a, st=None) -> dict:
             if twin is None:
                 raise ValueError("no dissent")
             twin = {"dissent": twin["dissent"].strip(), "kill_criterion": twin.get("kill_criterion"),
-                    "claims": [dict(c, state=cite_state(c, root)) for c in twin.get("claims", []) if isinstance(c, dict)]}
+                    "claims": [dict(c, state=cite_state(c, root)) for c in twin.get("claims", []) if isinstance(c, dict)],
+                    "self_scoring": next((v for v in ("raises", "holds", "neither") if str(twin.get("self_scoring") or "").strip().lower() == v), None)}
         except (ValueError, KeyError, Stop) as e:  # a failed twin never voids a decided verdict
             twin = {}
             rec["dropped"].append(["evil-twin", str(e) if isinstance(e, Stop) else "unparseable or empty dissent"])  # a Stop carries the real reason
+    if twin.get("self_scoring") in ("raises", "holds"):
+        rec["self_scoring"] = rec.get("self_scoring", []) + ["evil-twin"]
+        if rec["verdict"] == "REVISE":
+            rec["verdict"] = "PASS_TO_USER"  # same rule as the seats; also undoes a --delegated rewrite
+            dissent = [x for x, f in zip(answers, final) if f != rec["verdict"]]
+            rec["dissent"] = [text(x, "raw") for x in dissent]
+            rec["verdict_basis"] += f"; self-scoring: evil-twin flagged {twin['self_scoring']}, so REVISE becomes PASS_TO_USER"
     rec["check_before_acting"] = uniq([x["would"] for x in answers if x["checkable"] and x["would"]])
     if rec["check_before_acting"]:
         print("check before acting: " + "; ".join(rec["check_before_acting"]), file=sys.stderr)

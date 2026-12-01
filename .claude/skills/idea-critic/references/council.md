@@ -28,6 +28,7 @@ neither and it convenes (legacy behavior), so declare them.
 | The caller checks before acting | each seat tags its `would_change_it` as `checkable_now` or `future`; the checkable-now ones fill `check_before_acting` and print on stderr (`check before acting: ...`), with a one-line `twin dissent: ...`. Run those checks first; if one holds, take the alternative it names and log why |
 | Distinct twin | `--twin-cmd <cmd>` (needs `--twin`, not blank) sets the twin command; `twin_cmd_distinct` is true when its `shlex.split` argv differs from every seat command: a different command, not necessarily model |
 | Follow-through | `veche.py --due DIR` lists records with ISO `review_date` <= today and no outcome (`null` = none); bad files get `error`; non-dir exits 2; no model calls |
+| A pick that grades its decider goes to the operator | every seat answers `self_scoring` per pick (`raises`, `holds` or `neither`), and the twin answers it too: against the written rule, not the last review, does the pick raise, or hold above the rule, a score, gate, metric or limit that grades the convener or its own work? Any `raises` or `holds` turns REVISE into PASS_TO_USER (record key `self_scoring` lists the seats), and `--delegated` never rewrites it: delegation does not cover self-approval |
 | Convene only when it matters | the gate above |
 
 ## Run
