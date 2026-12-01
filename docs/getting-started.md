@@ -42,6 +42,8 @@ The default install copies `deep-code-review` into `.claude/skills/`,
 a marked block in `AGENTS.md` that records the installed version and commit. It
 makes no network calls and needs no `sudo`.
 
+The installer prints, for example (shortened): `installed: deep-code-review 1.535.0 (@ 84acfb19) -> your-project/.claude/skills/deep-code-review`, then a `safety:` line, then `Perun installed 1 skill(s) into 3 tool folder(s) of your-project.` The "safety" line is the sandbox setting to switch on for that agent. The "3 tool folders" are where different agents look for skills, so one install works for several of them.
+
 ### Choose where it lands
 
 | Flag | Effect |
@@ -169,4 +171,5 @@ installer replaced an older copy, that copy is under `.<host>/skill-backups/` (a
 ## Next
 
 - Running several agents in parallel: [`for-fleets.md`](for-fleets.md).
+- Token cost tips: [`token-cost-tips.md`](token-cost-tips.md). Roadmap: [`roadmap.md`](roadmap.md).
 - Install safety and verification: [`SECURITY.md`](../SECURITY.md).
