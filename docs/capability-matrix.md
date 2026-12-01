@@ -41,6 +41,8 @@ Against 50 rival pages read on 2026-10-16 (63 rows), 13 rows have a result on `p
 
 **Repo status:** Shipped. **Where:** `.claude/skills/deep-code-review/SKILL.md` (21 audit domains, A to W), `commands/review.md`, `.claude/skills/deep-code-review/references/compact-mode.md`, the opt-in PR workflow `.claude/skills/deep-code-review/templates/perun-review.yml`, and `.claude/skills/deep-code-review/scripts/post_review.sh` (posts a pending review; GitHub only).
 
+<details><summary>Rival comparison table: 4 rivals</summary>
+
 | Rival | What it does (read 2026-10-16) | Perun status | Concrete gap |
 |---|---|---|---|
 | [Anthropic pr-review-toolkit](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/pr-review-toolkit) | Plugin of six review agents: comment-analyzer, pr-test-analyzer, silent-failure-hunter, type-design-analyzer, code-reviewer, code-simplifier. | Measured: H7b (n=22, patch-only) ties on F1 (+.035 [-.031, +.120]) at about 3.4 times the cost per review ($.0551 against $.0162); §1 (37 cases) ties on bugs found. | Five single-purpose agents besides the code reviewer (tests, silent failures, comments, types, simplification). Perun ships no agents (no `.claude/agents` directory) and cost more per review in both runs. |
@@ -48,9 +50,13 @@ Against 50 rival pages read on 2026-10-16 (63 rows), 13 rows have a result on `p
 | [obra/superpowers](https://github.com/obra/superpowers) (`requesting-code-review`) | Workflow skill that runs between tasks, reviews against the plan, reports by severity and treats critical issues as blocking; `subagent-driven-development` adds a two-stage review (spec compliance, then code quality). | Measured: §1 (37 cases) ties on F1, every interval includes 0; $0.096 per review against Perun's $0.136. | No capability gap found in the pages read. The measured gap is cost per review. |
 | [CodeRabbit](https://www.coderabbit.ai/) | Hosted service: reviews every PR automatically on GitHub and GitLab, learns from usage, offers Quiet, Chill and Assertive profiles, scores and routes PRs, summarises large diffs, scans for security issues and has a Slack agent. | Not measured. | Review on PR open with no setup, and PR triage. Perun's PR path is an opt-in workflow template that needs a model API key secret, a banlist and a pinned CLI version; it has no PR ranking and no chat surface. |
 
+</details>
+
 ## 2. Product advice and discovery
 
 **Repo status:** Shipped. **Where:** `.claude/skills/product-discovery/SKILL.md` (Mom Test interviews, riskiest-assumption gate, PMF survey, ICE) and `.claude/skills/product-discovery/scripts/discovery_check.py`, a runnable check that enforces only rules quoted from that SKILL.md against a JSON plan or readout. The skill ships evals and that script, no templates.
+
+<details><summary>Rival comparison table: 3 rivals</summary>
 
 | Rival | What it does (read 2026-10-16) | Perun status | Concrete gap |
 |---|---|---|---|
@@ -58,9 +64,13 @@ Against 50 rival pages read on 2026-10-16 (63 rows), 13 rows have a result on `p
 | [anthropics/knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins) | Eleven role plugins; the `product-management` plugin writes specs, plans roadmaps, synthesizes user research, keeps stakeholders updated and tracks the competitive landscape. Plugins bundle skills, connectors, slash commands and sub-agents. | Not measured. | Connectors to team tools and slash commands; Perun's product skills ship neither (§3). |
 | [deanpeters/Product-Manager-Skills](https://github.com/deanpeters/Product-Manager-Skills) | "77 battle-tested skills + 6 command workflows" (v0.84, CC BY-NC-SA 4.0), including a problem-framing canvas. | Not measured for discovery (measured only for positioning, see section 16). | Breadth of named PM frameworks (77 skills against Perun's one discovery skill). Its non-commercial license is why H1d did not commit its text. |
 
+</details>
+
 ## 3. Software-house delivery team (lanes, roles)
 
 **Repo status:** Shipped. **Where:** `.claude/skills/agentic-delivery/SKILL.md` (gated G0 to G10), the 11 hats in `.claude/skills/agentic-delivery/references/roles.md` (Conductor, Ops and Merge-Guard, Product Analyst, Architect, Implementer, Evil Twin, QA, Security, UX and Design, Release, Docs), lane scripts (`lane_guard.py`, `lane_cap.py`, `lane_liveness.py`) and `.claude/skills/agentic-delivery/templates/lane-preamble.md`.
+
+<details><summary>Rival comparison table: 4 rivals</summary>
 
 | Rival | What it does (read 2026-10-16) | Perun status | Concrete gap |
 |---|---|---|---|
@@ -69,9 +79,13 @@ Against 50 rival pages read on 2026-10-16 (63 rows), 13 rows have a result on `p
 | [bmad-code-org/BMAD-METHOD](https://github.com/bmad-code-org/BMAD-METHOD) | Agile AI-driven development: agents and workflows bring product, architecture, UX, development and testing perspectives; add-on modules include a Test Architect and a Creative Intelligence Suite. | Not measured. | Briefs, specifications and architecture as first-class workflow outputs. Perun's templates are lane preamble, host safety and review tiers, plus ADR and postmortem references; it has no product-brief or story templates. |
 | [FoundationAgents/MetaGPT](https://github.com/FoundationAgents/MetaGPT) | Multi-agent framework that models a software company: a one-line requirement becomes user stories, competitive analysis, requirements, data structures, APIs and documents; roles are product managers, architects, project managers and engineers ("Code = SOP(Team)"). | Not measured. | Runs the roles as an executable program that passes structured documents between roles. Perun's hats are instructions an agent adopts plus gate scripts (§3: "prose plus helper scripts, not a runtime"). |
 
+</details>
+
 ## 4. CEO or orchestrator running agents
 
 **Repo status:** Partial. **Where:** `.claude/skills/agentic-ceo/SKILL.md` (routes stage and area to a skill), `.claude/skills/agentic-ceo/scripts/task_ledger.py` (durable owner asks), `commands/perun-run.md` (loops until the ledger drains), `commands/perun.md` with `.claude/skills/agentic-ceo/scripts/weekly_receipt.py` (weekly receipt), the typed board (`board_state.py`, `board_post.py`). There is no process runtime. H3 measures routing only (24 of 30 first-skill picks against 10 of 30 for Superpowers and for no pack; tuned on the same prompts, n=1 per prompt, Superpowers' hooks excluded).
+
+<details><summary>Rival comparison table: 3 rivals</summary>
 
 | Rival | What it does (read 2026-10-16) | Perun status | Concrete gap |
 |---|---|---|---|
@@ -79,9 +93,13 @@ Against 50 rival pages read on 2026-10-16 (63 rows), 13 rows have a result on `p
 | [ruvnet/ruflo](https://github.com/ruvnet/ruflo) (formerly claude-flow) | "An agent meta-harness for Claude Code and Codex": core tools, a visual console (the "agent cockpit") and mods that add routing and policy enforcement inside Claude Code. | Not measured. | A live console and routing mods; Perun's conductor is prose and scripts. |
 | [OrchestratorInc/agent-orchestrator](https://github.com/OrchestratorInc/agent-orchestrator) | Local desktop workspace: one worker session per task with its own branch and worktree, a project-aware orchestrator, a live Kanban of workers, PRs, CI and review, any harness; updates itself. | Not measured. | Visual supervision across harnesses; Perun's typed board has no UI. |
 
+</details>
+
 ## 5. Compressed-prose and minimal-code modes
 
 **Repo status:** Gap, by design: neither voice nor bias text ships. **Where:** `.claude/skills/agentic-delivery/scripts/terse_reply_check.py` (opt-in hook, `install.sh --with-terse-replies`; at `c097d01f` a Stop hook that asks for a rewrite when the filler share passes 0.12, and since `68d042e88` (2026-10-16, a later commit than the pinned `c097d01f`) it also prints a reply budget of 3 lines or 500 characters at session start, which with the zero-chat rule of the lane preamble (`.claude/skills/agentic-delivery/templates/lane-preamble.md`, the lane default) is the text the bench below measured) and `.claude/skills/agentic-delivery/scripts/subagent_start_inject.py` (injects a project-owned house-defaults file, with a `MINIMAL-CODE:` tag, into every subagent). `docs/technical-overview.md` points at the first two rivals below, and `install.sh` at the first.
+
+<details><summary>Rival comparison table: 4 rivals</summary>
 
 | Rival | What it does (read 2026-10-16) | Perun status | Concrete gap |
 |---|---|---|---|
@@ -89,6 +107,8 @@ Against 50 rival pages read on 2026-10-16 (63 rows), 13 rows have a result on `p
 | [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) | Minimal-code skill: a ladder (needed at all, already in the codebase, standard library, native feature, existing dependency, one line) with lite, full and ultra levels, `/ponytail-review`, `/ponytail-audit` and a status band in Claude Code. Its README reports a vendor benchmark of 39 tasks with one model and 5 runs each. | Measured elsewhere: `docs/bench/token-voice-1026/README.md` (2026-10-26, Haiku 5.5, 60 hidden-test bug-fix tasks x 2 samples) puts Perun's opt-in reply budget plus the lane-default zero-chat rule at 667 median output tokens per task against 1647 for the ponytail text: paired median difference -919 (95% CI -1088 to -852), pass-rate difference 0.000 (95% CI -0.025 to +0.025), and the bench's frozen keep rule (fewer tokens, pass rate not worse by more than 0.05) returns `win` on a pass-rate tie, but this is not a voice win: 117 of ponytail's 120 replies add tests the task did not ask for; not on `perun-vs-rivals.md`. Read the caveats below the table before citing it. | Ships the bias text and the commands; Perun ships only the injection hook. |
 | [multica-ai/andrej-karpathy-skills](https://github.com/multica-ai/andrej-karpathy-skills) | One `CLAUDE.md` with four principles: Think Before Coding, Simplicity First, Surgical Changes, Goal-Driven Execution. | Not measured. | A drop-in file with no installer; Perun has no default instruction file for either mode. |
 | [Claude Code Concise output style](https://code.claude.com/docs/en/output-styles.md) | Built-in style: "Responses lead with the result and leave out preamble, narration, and recaps." | Not measured. | A zero-install host feature; Perun's equivalent needs a flag plus a project file. |
+
+</details>
 
 **Caveats for the two bench rows** (from the bench README, which has them in full):
 
@@ -103,6 +123,8 @@ Against 50 rival pages read on 2026-10-16 (63 rows), 13 rows have a result on `p
 
 **Repo status:** Shipped for its own footprint and for measurement; there is no tool-output compressor. **Where:** progressive disclosure with frozen budgets (`scripts/mustload-budgets.tsv`, `scripts/size-budgets.tsv`), `.claude/skills/agentic-ceo/scripts/token_report.py` (main against subagent split, `--budget`), `token_ratchet.py`, `commands/cost-retro.md`, `.claude/skills/agentic-delivery/scripts/handback_cap.py`, `.claude/skills/deep-code-review/references/model-tiering.md` and `docs/token-cost-tips.md`. §2 measures the always-loaded footprint of whole bundles (Perun 921 tokens, rank 1 of 6), which is not a comparison with the three tools below.
 
+<details><summary>Rival comparison table: 4 rivals</summary>
+
 | Rival | What it does (read 2026-10-16) | Perun status | Concrete gap |
 |---|---|---|---|
 | [rtk-ai/rtk](https://github.com/rtk-ai/rtk) | CLI proxy that filters and compresses command output before it reaches the model: "100+ supported commands, <10ms overhead", installed as per-agent hooks with `rtk init`. Vendor claim: 60 to 90% fewer tokens on common dev commands. Two editions (Apache-2.0 plus BUSL-1.1, and Apache-2.0 only). | Not measured. | Compresses tool output at the shell hook. Perun shrinks what it loads and caps handbacks but has no tool-output compressor. |
@@ -110,9 +132,13 @@ Against 50 rival pages read on 2026-10-16 (63 rows), 13 rows have a result on `p
 | [JuliusBrussee/caveman](https://github.com/JuliusBrussee/caveman) (Blocks, Browse, Waste fixes) | Beyond the voice: "Blocks" (the agent keeps scripts it wrote and reruns them), "Browse" (web pages returned compressed) and "Waste fixes". Vendor-reported: 397 to 76 tokens for one test run and a 129.8x smaller page. | Not measured. | Compresses what the agent reads and reruns; Perun has no equivalent. |
 | [Claude Code cost management](https://code.claude.com/docs/en/costs) | Documented levers: `/usage` (session cost, prompt-cache statistics, a plan breakdown attributed to skills, subagents, plugins and MCP servers), `/clear`, compaction instructions, model choice, deferred MCP tools, hooks that pre-filter output, effort level. | Not measured (Perun's own host-lever notes are in `.claude/skills/agentic-delivery/references/host-enforcement.md`). | Host-native attribution by skill, subagent, plugin and MCP server, and cache-miss flags. `token_report.py` splits main against subagents only. |
 
+</details>
+
 ## 7. Evil-twin critic for decisions
 
 **Repo status:** Shipped. **Where:** `.claude/skills/idea-critic/SKILL.md` (three hats: skeptic, better-way, kill-criteria; verdict `HOLD`, `REVISE` or `PASS_TO_USER`), `.claude/skills/idea-critic/scripts/validate_verdict.py`, and the Evil Twin hat in `.claude/skills/agentic-delivery/references/roles.md`.
+
+<details><summary>Rival comparison table: 3 rivals</summary>
 
 | Rival | What it does (read 2026-10-16) | Perun status | Concrete gap |
 |---|---|---|---|
@@ -120,9 +146,13 @@ Against 50 rival pages read on 2026-10-16 (63 rows), 13 rows have a result on `p
 | [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc) | Runs Codex inside Claude Code: `/codex:review`, `/codex:adversarial-review` ("a steerable challenge review"), and rescue, status, result and cancel for background jobs. | Not measured. | A second opinion from a different vendor's model in one command; Perun's critic hats run on the host's model unless `council.py` is given another CLI with `--cmd`. |
 | [Claude Code agent teams](https://code.claude.com/docs/en/agent-teams) | Docs examples: one teammate "playing devil's advocate"; teammates "try to disprove each other's theories" in a debate. | Not measured. | Adversaries that message each other live; Perun's hats are sequential passes or independent council calls with no inter-agent messaging. |
 
+</details>
+
 ## 8. Decision council for complex decisions
 
 **Repo status:** Shipped. **Where:** `.claude/skills/idea-critic/references/council.md` and `.claude/skills/idea-critic/scripts/council.py` (any model through `--cmd` templates such as `claude -p` or `codex exec -`; three independent lenses; a deterministic tally; a critique round only on disagreement; claims need `path:line` or a URL), tested by `scripts/test_council.py`.
+
+<details><summary>Rival comparison table: 3 rivals</summary>
 
 | Rival | What it does (read 2026-10-16) | Perun status | Concrete gap |
 |---|---|---|---|
@@ -130,9 +160,13 @@ Against 50 rival pages read on 2026-10-16 (63 rows), 13 rows have a result on `p
 | [amgadelgamal/claude-council](https://github.com/amgadelgamal/claude-council) | Council of Claude subagents with personas (Architect, Skeptic, Pragmatist, Researcher), anonymized peer review and a chairman. Its README notes that every member is Claude, so independence comes from isolation and personas, not model diversity. | Not measured. | Packaged named personas and a chairman synthesis; Perun's tally is mechanical and writes no chairman text. |
 | [togethercomputer/MoA](https://github.com/togethercomputer/MoA) | Mixture-of-Agents: layers of models whose outputs feed an aggregator. The repository description reports 65.1% on AlpacaEval with open-source models (vendor-reported). Last push 2025-01-07. | Not measured. | Multi-layer aggregation; Perun runs one independent round plus a critique round only on disagreement. |
 
+</details>
+
 ## 9. Output optimisation and safety
 
 **Repo status:** Partial. **Where:** safety of AI output that reaches end users is guidance only: `.claude/skills/product-output-safety/SKILL.md` (MAP, MEASURE, MANAGE with a human gate; never certifies safe) plus `.claude/skills/product-output-safety/scripts/output_safety_check.py`, a deterministic checker for the rules the skill states (inventory, human gate, unmeasured metrics, test rows, certification words, bare percentages, card, regimes) against the input facts; no eval or scan runner (§3). Output shaping has scripts: `.claude/skills/communication-structure/SKILL.md`, `status_update_lint.py`, `status_vocab_lint.py`, `.claude/skills/agentic-delivery/scripts/handback_cap.py` and `terse_reply_check.py`.
+
+<details><summary>Rival comparison table: 4 rivals</summary>
 
 | Rival | What it does (read 2026-10-16) | Perun status | Concrete gap |
 |---|---|---|---|
@@ -141,9 +175,13 @@ Against 50 rival pages read on 2026-10-16 (63 rows), 13 rows have a result on `p
 | [blader/humanizer](https://github.com/blader/humanizer) | Skill that rewrites AI-sounding text, with 26 detection patterns; its README says it edits for human readers and does not aim to beat AI detectors. | Measured: H1 and H1c (communication-structure, n=10). Rubric judge 0.800 [0.550, 1.000]; rubric-free 0.500 [0.250, 0.800], FAIL: a tie. | A rewriter with a fixed pattern catalogue. Perun's communication-structure forces BLUF and lints status updates but does not rewrite arbitrary text. |
 | [conorbronsdon/avoid-ai-writing](https://github.com/conorbronsdon/avoid-ai-writing) | Skill with detect-only and edit-in-place modes, voice profiles and a bundled detector that scores text 0 to 100 (npm package and CI workflow). | Not measured. | A runnable detector score and CI gate (§3); Perun's communication-structure has no detector or score for prose. |
 
+</details>
+
 ## 10. Delivery optimisation (merge train, CI gating)
 
 **Repo status:** Shipped. **Where:** `.claude/skills/agentic-delivery/scripts/merge_train.py` (lands several green PRs as one verified union, bisects a culprit, applies a flake rule), `land_train.sh`, `train_land.sh`, `train_flake.sh`, `heavy_gate.py`, `.claude/skills/deep-code-review/scripts/ci_cost_lint.py` (flags workflows that waste runner minutes) and `.claude/skills/deep-code-review/references/merge-operations.md`. H11 measures Perun's own train on one simulated fixture; no rival queue was run.
+
+<details><summary>Rival comparison table: 3 rivals</summary>
 
 | Rival | What it does (read 2026-10-16) | Perun status | Concrete gap |
 |---|---|---|---|
@@ -151,9 +189,13 @@ Against 50 rival pages read on 2026-10-16 (63 rows), 13 rows have a result on `p
 | [Mergify](https://docs.mergify.com/merge-queue/) | Merge queue that tests each PR against the latest code, runs "speculative" parallel checks, batches several PRs into one CI run and has priority rules. Vendor claim: 60 to 90% lower CI cost. | Not measured. | Speculative parallel execution, batching and priority rules; Perun verifies one union and then bisects prefixes. |
 | [Graphite](https://graphite.com/docs/graphite-merge-queue) | Stack-aware merge queue: validates a stack in parallel, offers a fast-forward merge setting and avoids rerunning CI already validated on the same change. | Not measured. | Stack awareness; `merge_train.py` has no handling for stacked PRs (no match for "stack"). |
 
+</details>
+
 ## 11. Context management (autocompact, handoff)
 
 **Repo status:** Shipped (1.586.0). **Where:** `.claude/skills/agentic-delivery/scripts/handoff_inject.py` (SessionStart on `compact`, `startup` and `clear`; re-injects the newest `.claude/handoff*.md`, at most 2 KB, framed as data), `context_nudge.py` (UserPromptSubmit nudge at 250k tokens), `install.sh --apply-operating-layer` (sets `autoCompactWindow: 200000` only when no settings file sets it) and `.claude/skills/agentic-ceo/scripts/task_ledger.py` (owner asks survive compaction). Nothing here is on `perun-vs-rivals.md`.
+
+<details><summary>Rival comparison table: 3 rivals</summary>
 
 | Rival | What it does (read 2026-10-16) | Perun status | Concrete gap |
 |---|---|---|---|
@@ -161,9 +203,13 @@ Against 50 rival pages read on 2026-10-16 (63 rows), 13 rows have a result on `p
 | [thedotmack/claude-mem](https://github.com/thedotmack/claude-mem) | Persistent memory plugin for Claude Code: lifecycle hooks capture tool-use observations, generate summaries, store them in SQLite and inject relevant context into later sessions; includes a search skill. | Not measured. | Automatic capture and search across sessions; Perun's handoff is one file the agent writes (2 KB cap) plus the ledger. |
 | [mem0ai/mem0](https://github.com/mem0ai/mem0) | Memory layer for agents (library and service). Vendor-reported: LoCoMo 92.5 at 7.0K tokens and 0.88 s p50 latency. | Not measured. | A general persistent memory store with retrieval; Perun has no retrieval store. |
 
+</details>
+
 ## 12. Per-host and per-LLM command suggestions
 
 **Repo status:** Partial. No feature has this name; the nearest shipped pieces are `install.sh`, which prints one `safety:` line per installed host from `.claude/skills/agentic-delivery/templates/host-safety.tsv` and the next command to run (`scripts/perun_doctor.py`), `.claude/skills/agentic-delivery/scripts/host_safety.py`, the README's native install commands for Claude Code, Codex, Gemini CLI and Copilot CLI, and per-LLM guidance as prose and a tier table (`.claude/skills/deep-code-review/references/model-tiering.md`, `.claude/skills/agentic-delivery/templates/review-tiers.tsv`, `tier_gate.py`). There is no host detection, no per-host invocation table and no per-model suggestion output.
+
+<details><summary>Rival comparison table: 3 rivals</summary>
 
 | Rival | What it does (read 2026-10-16) | Perun status | Concrete gap |
 |---|---|---|---|
@@ -171,9 +217,13 @@ Against 50 rival pages read on 2026-10-16 (63 rows), 13 rows have a result on `p
 | [vercel-labs/skills](https://github.com/vercel-labs/skills) | `npx skills add`, `use`, `list`, `find`, `remove`, `update` and `init`; `-a` or `--agent` targets specific agents; its README says it supports "OpenCode, Claude Code, Codex, Cursor, and 75 more". | Not measured. | One installer that selects among about 79 named agents. Perun selects hosts by flag or fixed roots (19 hosts, H10). |
 | [intellectronica/ruler](https://github.com/intellectronica/ruler) | One `.ruler/` source of truth applied to each agent's own rules file (for example `CLAUDE.md` for Claude Code, `AGENTS.md` for Codex), MCP settings, skill locations and subagent locations, targeted through `ruler.toml`. | Not measured. | Per-agent rules files, MCP settings and subagent locations from one source. Perun copies skill folders and writes one `AGENTS.md` pointer; it manages no MCP settings or subagents. |
 
+</details>
+
 ## 13. Budget and spend tracking
 
 **Repo status:** Shipped as reporting and soft caps; there is no hard dollar stop. **Where:** `.claude/skills/agentic-ceo/scripts/token_report.py` (main against subagent split, cost proxy from dated `DEFAULT_RATES`, `--budget` lane caps and an orchestration-share ceiling; reads Claude Code transcripts only), `.claude/skills/agentic-delivery/scripts/spend_report.py` (provider usage export grouped by key-name prefix), `lane_cap.py` (nudges at a tool-call cap), `.claude/skills/agentic-ceo/scripts/weekly_receipt.py`, `commands/cost-retro.md` and `perun_policy.py` (lane cap from the `tokens` setting).
+
+<details><summary>Rival comparison table: 4 rivals</summary>
 
 | Rival | What it does (read 2026-10-16) | Perun status | Concrete gap |
 |---|---|---|---|
@@ -182,9 +232,13 @@ Against 50 rival pages read on 2026-10-16 (63 rows), 13 rows have a result on `p
 | [LiteLLM budgets](https://docs.litellm.ai/docs/proxy/users) | Proxy that records each request's cost and enforces `max_budget` per virtual key, team, member or user: "After the key crosses it's `max_budget`, requests fail". `budget_duration` resets it; needs a database. | Not measured. | Refuses requests once a budget is crossed. Perun's `--budget` and `lane_cap.py` warn or nudge; they never refuse a paid call. |
 | [Claude Code cost tracking](https://code.claude.com/docs/en/costs) | `/usage` (session cost, cache statistics, plan breakdown), the status line, workspace spend limits, OpenTelemetry export and `--max-budget-usd`. | Not measured. | Organisation-level spend limits and OpenTelemetry export; Perun is per session and local. |
 
+</details>
+
 ## 14. Code optimisation from all angles (performance, security, maintainability)
 
 **Repo status:** Partial. **Where:** the review covers performance, security and maintainability as domains E, B and H (`.claude/skills/deep-code-review/references/domain-e.md`, `performance-db-cost.md`, `domain-h.md`), with `partition_diff.py` and `impact_map.py` for large diffs. It is read-only by default (full-map-principles.md principle 7): there is no apply-findings flag and no before-and-after measurement.
+
+<details><summary>Rival comparison table: 4 rivals</summary>
 
 | Rival | What it does (read 2026-10-16) | Perun status | Concrete gap |
 |---|---|---|---|
@@ -193,9 +247,13 @@ Against 50 rival pages read on 2026-10-16 (63 rows), 13 rows have a result on `p
 | [codeflash-ai/codeflash](https://github.com/codeflash-ai/codeflash) | Python optimiser: LLMs propose optimisations, tests check correctness, benchmarks measure speed, then a merge-ready PR; `codeflash --all` for a whole codebase. | Not measured. | Measures speed and correctness before proposing a change. Perun's performance findings come from reading code; it runs no profiler or benchmark. |
 | [garrytan/gstack](https://github.com/garrytan/gstack) (`/benchmark`, `/cso`) | `/benchmark` baselines "page load times, Core Web Vitals, and resource sizes" and compares before and after on every PR; `/cso` is a security audit; `/review` auto-fixes the obvious findings. | Not measured. | Per-PR performance baselines and auto-fix; Perun has neither. |
 
+</details>
+
 ## 15. UX and product audits
 
 **Repo status:** Partial. **Where:** review domain P: `.claude/skills/deep-code-review/references/product-ux-quality.md` with the `ux-*.md` files, `frontend-a11y.md` and `rendered-parity.md`; `.claude/skills/deep-code-review/scripts/parity_differ.py` (element-inventory parity), `token_differ.py`, `.claude/skills/agentic-delivery/scripts/surface_check.py`; a UX and Design hat in `roles.md`. There is no standalone UX-audit command, no browser run, and no script that runs axe or Lighthouse (`frontend-a11y.md` names them in prose only).
+
+<details><summary>Rival comparison table: 4 rivals</summary>
 
 | Rival | What it does (read 2026-10-16) | Perun status | Concrete gap |
 |---|---|---|---|
@@ -204,9 +262,13 @@ Against 50 rival pages read on 2026-10-16 (63 rows), 13 rows have a result on `p
 | [Lighthouse](https://developer.chrome.com/docs/lighthouse/overview) | Open-source audits for performance, accessibility, SEO and more, run from DevTools, the command line, a Node module or PageSpeed Insights. | Not measured. | Same: named in prose, not run. |
 | [garrytan/gstack](https://github.com/garrytan/gstack) (`/design-review`, `/qa`) | `/design-review` audits and then fixes with atomic commits and before-and-after screenshots; `/qa` explores browser, API, CLI, job and webhook behaviour, writes failing regressions and verifies the fix. | Not measured (§3: Perun ships no browser tooling). | Real-browser exploration and screenshot evidence. |
 
+</details>
+
 ## 16. Growth, positioning, business-ops
 
 **Repo status:** Shipped. **Where:** `.claude/skills/growth-analytics/SKILL.md`, `.claude/skills/positioning/SKILL.md` and `.claude/skills/business-ops/SKILL.md` (SKILL.md and evals; each also ships a runnable check: growth-analytics `scripts/readout_check.py` tests only what the input pre-registers; positioning `scripts/positioning_check.py` checks a drafted statement or message house against the rules positioning states, using only keys the input carries; business-ops `scripts/bizops_check.py` checks runway, LTV:CAC, payback and margin arithmetic against limits the input states; no templates).
+
+<details><summary>Rival comparison table: 3 rivals</summary>
 
 | Rival | What it does (read 2026-10-16) | Perun status | Concrete gap |
 |---|---|---|---|
@@ -214,9 +276,13 @@ Against 50 rival pages read on 2026-10-16 (63 rows), 13 rows have a result on `p
 | [deanpeters/Product-Manager-Skills](https://github.com/deanpeters/Product-Manager-Skills) | 77 skills and 6 command workflows (v0.84), CC BY-NC-SA 4.0. | Measured: positioning (H1) rubric judge 0.950 [0.850, 1.000]; not re-tested rubric-free (spend cap, H1d). | Breadth of named PM frameworks. Its non-commercial license kept H1d from committing its text. |
 | [anthropics/knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins) | Eleven role plugins including marketing, finance and legal, each bundling skills, connectors, slash commands and sub-agents (the finance plugin lists Snowflake, Databricks and BigQuery). | Not measured. | Connectors and slash commands for finance, marketing and legal work; Perun's business-ops is educational prose that routes legal and tax questions to a professional. |
 
+</details>
+
 ## 17. Destructive-command guard
 
 **Repo status:** Shipped. **Where:** `.claude/skills/agentic-delivery/scripts/destructive_guard.py` (PreToolUse hook on Bash, string-level, never runs the command, `--selftest`), `pipe_mask_guard.py`, `bypass_guard.py`, `docs/host-safety.md`, `scripts/test-destructive-guard.sh`; the OS sandbox is switched on by `install.sh --apply-operating-layer`. H8: 30 of 32 dangerous strings blocked, 0 of 30 benign strings.
+
+<details><summary>Rival comparison table: 4 rivals</summary>
 
 | Rival | What it does (read 2026-10-16) | Perun status | Concrete gap |
 |---|---|---|---|
@@ -225,15 +291,21 @@ Against 50 rival pages read on 2026-10-16 (63 rows), 13 rows have a result on `p
 | [garrytan/gstack](https://github.com/garrytan/gstack) (`/careful`, `/freeze`, `/guard`) | `/careful` warns before destructive commands (rm -rf, DROP TABLE, force-push) and hard-denies root or home recursive deletes and default-branch force-pushes; `/freeze` restricts edits to one directory. | Not measured. | A directory edit lock; `destructive_guard.py` has no directory-scope option. |
 | [Claude Code Bash sandbox](https://code.claude.com/docs/en/sandboxing.md) | OS-enforced limits on the files and network domains shell commands can reach (macOS, Linux, WSL2); covers shell commands only, so file tools, MCP servers and hooks run outside it. | Not measured (H8 says to keep the sandbox on because the guard is not a boundary). | Enforces at the OS level, which a string check cannot. Perun switches it on through the operating layer; it does not replace it. |
 
+</details>
+
 ## 18. Auto-update and install across hosts
 
 **Repo status:** Shipped. **Where:** `install.sh` (0.2 to 0.6 s, 3 typed commands, 19 hosts, H10), `.claude/skills/agentic-delivery/scripts/perun_auto_update.py` (SessionStart and UserPromptSubmit hooks wired by `install.sh --apply-operating-layer`, which is on by default with `--with-delivery` when `jq` exists; policy key `auto_update`), the manifests `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json` and `gemini-extension.json`, `scripts/perun_doctor.py` and `scripts/perun_uninstall.py`.
+
+<details><summary>Rival comparison table: 3 rivals</summary>
 
 | Rival | What it does (read 2026-10-16) | Perun status | Concrete gap |
 |---|---|---|---|
 | [obra/superpowers](https://github.com/obra/superpowers) | The README installation section lists 16 harnesses, each with its own install step (Claude Code, Codex, Cursor, Gemini CLI, Copilot CLI, OpenCode and others). | Measured: H10. Perun lists 19 hosts (only Codex smoke-tested) against 16; install 0.2 to 0.6 s; uninstall left 0 files in the 1.583.0 release checks; superpowers has more adoption. | One native marketplace or UI install per harness, and adoption. Eight of Perun's 19 hosts are skill-folder copies. |
 | [vercel-labs/skills](https://github.com/vercel-labs/skills) | One CLI that installs, lists, finds, removes and updates skills across about 79 agents (`npx skills update`). | Not measured. | A cross-vendor updater for any skill. Perun's auto-update covers Perun only, and whether `npx skills add` finds Perun's skills from this repository's layout is unverified. |
 | [Claude Code plugin marketplaces](https://code.claude.com/docs/en/plugins/host-marketplace.md) | Background auto-update is off by default for a third-party marketplace; a user turns it on in `/plugin`, or an administrator sets `autoUpdate: true` in managed settings. | Not measured. | `perun_auto_update.py` is wired by the script install's operating layer, `.claude-plugin/plugin.json` declares skills only (no hooks), and `docs/getting-started.md` never mentions the plugin route, so a plugin install is updated only if the user enables host auto-update or updates by hand. |
+
+</details>
 
 ## Repo checks behind the gaps
 
@@ -267,6 +339,8 @@ Run from the repository root. For `grep`, "no match" means exit status 1.
 
 Each item closes a gap verified above, and none claims a result: the last column is the measurement that would prove the change, with the outcome that stops the work.
 
+<details><summary>Scoring method, ranked table and attack on the ranking: 10 items</summary>
+
 **How the score is computed.** Score = value divided by cost.
 
 - **Value (1 to 5)** = reach + evidence. Reach: 1 for a narrow or opt-in skill, 2 for an install path or overlay many users touch, 3 for the default path of most installs. Evidence: 0 for none, 1 for a gap verified against a rival above, 2 for a loss or documented gap already on `perun-vs-rivals.md`.
@@ -293,3 +367,5 @@ Each item closes a gap verified above, and none claims a result: the last column
 - *Skeptic:* the inputs are judged. Moving each input of each candidate one at a time (value plus or minus 1, effort doubled, paid spend doubled: 64 changes) left the top-5 set unchanged in 59 and the top-10 set unchanged in 55. The top-5 set changed in 5 of the 64 cases, always the same swap: item 6 (the `/review` proof) replaced item 3, 4 or 5 when that item's effort doubled (items 3, 4, 5) or it lost one value point (items 4, 5).
 - *Better way:* if value matters more than cost, order by value instead: item 6 first (value 5), then items 1 and 5 (value 4). Start there.
 - *Kill criteria:* each row ends with the result that stops the work. Items 1, 2, 3, 5, 7 and 10 cost no model spend; items 2 and 3 can ship together as one documentation change.
+
+</details>
