@@ -125,6 +125,8 @@ DEFAULT_SAMPLE_SECONDS = 0.5
 
 
 OWN_TREE_ONLY = "occupancy scope: own process tree only"
+# pid -> parent pid from lsof's R field, refilled by each lsof scan; a pid with no R field is absent.
+PPIDS = {}
 
 
 def _pid_alive(pid: int) -> bool:
@@ -141,7 +143,7 @@ def _pid_alive(pid: int) -> bool:
 
 
 def _cwd_pids_via_lsof(root: str):
-    """pids whose cwd resolves inside `root`, via `lsof -a -d cwd -F pn`.
+    """pids whose cwd resolves inside `root`, via `lsof -a -d cwd -F pnR` (R = parent pid, kept in PPIDS).
 
     Returns (pids, note) on a scan that succeeded, or (None, reason) when the
     scan is blind: lsof erroring, timing out, or not seeing this process's own
@@ -150,10 +152,11 @@ def _cwd_pids_via_lsof(root: str):
     process's own ancestor or descendant (a per-command sandbox hides all
     others, so "no foreign process" was not actually checked).
     """
+    PPIDS.clear()
     try:
         # cwd="/" so lsof never lists itself as a process inside the lane.
         proc = subprocess.run(
-            ["lsof", "-a", "-d", "cwd", "-F", "pn"],
+            ["lsof", "-a", "-d", "cwd", "-F", "pnR"],
             capture_output=True, text=True, timeout=10, cwd="/",
         )
     except subprocess.TimeoutExpired:
@@ -176,6 +179,8 @@ def _cwd_pids_via_lsof(root: str):
                 pid = None
                 continue
             seen.add(pid)
+        elif tag == "R" and pid is not None and value.isdigit():
+            PPIDS[pid] = int(value)
         elif tag == "n" and pid is not None and same_tree(value, root):
             pids.add(pid)
     if os.getpid() not in seen:
@@ -685,6 +690,18 @@ def _selftest() -> int:
                 failures.append(f"foreign-cwd-pids-blind-stays-blind: {found_blind!r} ({detail_blind})")
         finally:
             _module.cwd_pids = _orig_cwd_pids
+
+        # lsof R field: a stubbed lsof listing records each pid's parent in PPIDS; a pid without R is absent.
+        _real_run = subprocess.run
+        fake = f"p{os.getpid()}\nR1\nfcwd\nn/elsewhere\np4242\nR77\nfcwd\nn{tmp}/lane-x\np4243\nfcwd\nn{tmp}/lane-x\n"
+        subprocess.run = lambda *a, **k: subprocess.CompletedProcess(a, 0, fake, "")
+        try:
+            got_pids, _ = _cwd_pids_via_lsof(f"{tmp}/lane-x")
+        finally:
+            subprocess.run = _real_run
+        total[0] += 1
+        if got_pids != {4242, 4243} or PPIDS.get(4242) != 77 or 4243 in PPIDS:
+            failures.append(f"lsof-r-field-parsed: {got_pids!r} {PPIDS!r}")
 
         # process_ancestors: always includes the caller's own pid, and a
         # broken `ps_bin` fails closed (returns the seed pid plus its getppid
