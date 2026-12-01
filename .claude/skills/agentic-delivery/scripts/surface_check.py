@@ -106,7 +106,13 @@ Modes (stdlib only, no third-party dependency):
       none of those files is a PASS that says it skipped. Yarn Plug'n'Play
       (no node_modules) always FAILs here: judge it by hand. The FAIL
       prints the install command to copy (`npm ci`; the frozen install for
-      a yarn/pnpm/bun lockfile): this mode only reads, it never installs. A
+      a yarn/pnpm/bun lockfile): this mode only reads, it never installs.
+      For an npm project it then runs `npm install-scripts ls --json` and FAILs
+      naming every installed package (direct or transitive) whose install script
+      is neither approved nor denied in allowScripts. Only directories holding a
+      changed manifest or lockfile are checked. It prints one COULD-NOT-CHECK
+      note per directory where npm is missing, lacks the command, fails, times
+      out or prints non-JSON; that directory passes. A
       lockfile-only change compares no versions (no spec changed): it
       proves a node_modules exists inside the worktree, not that it matches
       the lock.
@@ -568,6 +574,27 @@ def _specs(doc, p):
     return out
 
 
+def _uncovered_scripts(dirs, timeout):
+    """npm's own report of installed packages (direct or transitive) whose install script is neither approved nor denied in `allowScripts`.
+
+    Runs `npm install-scripts ls --json` in each dir (read-only). Returns (pending keys, note): note joins one COULD-NOT-CHECK note per dir where
+    npm is missing, lacks the command, fails, times out or prints non-JSON; that dir passes, the others still count. The exit code is ignored
+    when stdout holds the documented JSON.
+    """
+    keys, notes = [], []
+    for d in dirs:
+        try:
+            r = subprocess.run(["npm", "install-scripts", "ls", "--json"], cwd=d, capture_output=True, text=True, timeout=timeout,
+                               stdin=subprocess.DEVNULL)
+            # parse first whatever the exit code: a future npm may exit nonzero on pending packages; nonzero with no valid JSON is unusable
+            for grp in json.loads(r.stdout)["allowScripts"]:
+                keys += [c["key"] for c in grp["changes"]]
+        except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as exc:
+            notes.append(f"COULD-NOT-CHECK: `npm install-scripts ls --json` unusable in {d} ({type(exc).__name__}: {str(exc)[:80]}); install scripts not verified")
+            continue
+    return sorted(set(keys)), "; ".join(notes) or None
+
+
 def check_deps(repo, base, timeout=DEFAULT_GIT_TIMEOUT):
     """Judge that a lane diff touching dependency files has its deps installed INSIDE the worktree (see `deps` in the module docstring)."""
     def git(*a):
@@ -645,10 +672,17 @@ def check_deps(repo, base, timeout=DEFAULT_GIT_TIMEOUT):
                 ok += 1
     if bad:
         return FAIL, None, "; ".join(bad) + f"; {todo}"
+    note = None
+    if fix == "npm ci":  # npm project: every installed install script must be a recorded decision (approved or denied), not a silent skip
+        pending, note = _uncovered_scripts(sorted({(root / p).parent for p in touched if (root / p).is_file() and "node_modules" not in Path(p).parts}), timeout)
+        if pending:
+            return FAIL, None, (f"install scripts neither approved nor denied in allowScripts: {', '.join(pending)}; run `npm install-scripts approve <pkg>` "
+                                f"(re-pins the version) or `npm install-scripts deny <pkg>`, then re-install{f'; {note}' if note else ''}")
+    note = f"; {note}" if note else ""
     if not n:
-        return PASS, None, f"{', '.join(touched)} changed, worktree has its own node_modules; no dependency spec changed, so no version was compared (a lockfile-only bump is unverified; {todo})"
+        return PASS, None, f"{', '.join(touched)} changed, worktree has its own node_modules; no dependency spec changed, so no version was compared (a lockfile-only bump is unverified; {todo}){note}"
     tail = f"; {unj} unjudged (range/tag), version not compared" if unj else ""
-    return PASS, None, f"{ok} changed spec(s) resolve inside the worktree at a version satisfying the spec{tail}"
+    return PASS, None, f"{ok} changed spec(s) resolve inside the worktree at a version satisfying the spec{tail}{note}"
 
 
 def _gh_default(args, timeout):
