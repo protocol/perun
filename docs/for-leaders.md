@@ -86,7 +86,7 @@ Inbound webhook accepts unsigned body
 
 | You are | You get | Where to look |
 |---|---|---|
-| **Engineer** | A repeatable review of a PR, a branch or a whole repo, with evidence per finding, in any language. | [Start in 60 seconds](../README.md#start-in-60-seconds), [`SKILL.md`](../.claude/skills/deep-code-review/SKILL.md) |
+| **Engineer** | A repeatable review of a PR, a branch or a whole repo, with evidence per finding, in any language. | [Install in 60 seconds](../README.md), [`SKILL.md`](../.claude/skills/deep-code-review/SKILL.md) |
 | **Engineering manager** | A report ranked by severity and a measured view (each area PASS, below target, FAIL or UNMEASURED), so "reviewed" has a visible meaning. | [Example report](example-review-report.md) |
 | **Security** | Checks against public web, AI-model and agent security guidance, with `unverified` marked rather than asserted. It complements scanners and human review; it does not replace them. | [`standards-index.md`](standards-index.md), [Limits](#limits) |
 | **Finance** | No licence fee. The only spend is your assistant's model usage: about $0.12 per case for one pass in the benchmark, about $0.24 for two. Your own cost depends on size and model. | [Measured numbers](#measured-numbers), [FAQ](#faq) ([source](../.claude/skills/deep-code-review/references/method-situational.md)) |
@@ -114,7 +114,8 @@ Inbound webhook accepts unsigned body
 - **Scope:** how much to review. `FILE` is one file, `DIFF` is a change since a
   branch, `FULL` is the whole repository.
 - **Severity:** Blocker, Critical, High, Medium, Low, Nit, from most to least
-  serious.
+  serious. A six-step scale from Blocker (stops the software working) to Nit
+  (style only).
 - **Gate:** an automatic check that passes or fails, rather than advice an
   agent may skip.
 - **Token:** the unit an AI model reads and bills by, roughly a word fragment.
@@ -122,6 +123,7 @@ Inbound webhook accepts unsigned body
 - **Adversarial pass:** a step where the reviewer tries to break the change.
 - **Overlay:** an optional skill added on top of the default review.
 - **Fleet:** several agents working on one project at the same time.
+- **Sandbox:** a fence around what an agent's commands can touch.
 
 ## FAQ
 
