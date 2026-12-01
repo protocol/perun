@@ -361,7 +361,9 @@ orchestrator keeps dispatching lanes onto doomed fixes that collide the instant 
   **cross-check its length against the PR's own reported changed-file count** before trusting any membership
   test — a returned length short of the reported total means the list is truncated and every *absent* answer is
   `UNVERIFIED`, not safe. Count-reconciliation is **threshold-independent**: it holds whatever the page size is,
-  where "pass a bigger `--limit`" only patches the one number you happened to know.
+  where "pass a bigger `--limit`" only patches the one number you happened to know. Under `--paginate`, `--jq` runs once per
+  page, so keep it to per-element filters; count or aggregate with `gh api --paginate --slurp URL | jq 'add | length'`
+  (a per-page `length` inside `--jq` prints one count per page), and for the newest N ask the API (GraphQL `last: N`).
 - **Enumerate the contested set once, then dispatch against the cache.** Compute the release PR's full file set
   a single time (re-fetch on a stated staleness bound) and check each candidate lane against that cache — not a
   fresh truncated probe per dispatch, which re-pays the fail-open on every lane.
