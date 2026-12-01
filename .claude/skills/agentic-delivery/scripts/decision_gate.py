@@ -19,7 +19,7 @@ Stop event (same file, argument `stop`, same record): the FINAL sentence of the 
 (a trailing question mark, "should I", "want me to", "which one", "please decide" and similar; fenced and quoted text
 ignored; the same phrases earlier in the text are not matched), is blocked once per turn unless a recent record
 exists. Fails open on unparseable input and honors `stop_hook_active`. Message: run evil twin + council, decide
-yourself unless hard-gated (irreversible, spend, external, permission); a record may add a `hard_gated: <why>` line.
+yourself unless hard-gated (irreversible, spend, external, permission, self-scoring: the decision raises, or holds above the written rule, a score, gate, metric or limit that grades the decider or its own work); a record may add a `hard_gated: <why>` line.
 A phrase list, not a classifier: a miss lets the reply through.
 Escape for the owner: `PERUN_DECISION_GATE=off` in the environment. Side effects: none. Tests: `--selftest`.
 """
@@ -35,7 +35,8 @@ GATED = ("AskUserQuestion", "ExitPlanMode")
 ASK = re.compile(r"\b(?:should i|shall i|want me to|do you want|would you like|which (?:one|option|approach|do you)|"
                  r"please (?:decide|choose|approve|confirm)|(?:need|needs|awaiting) (?:your|owner) (?:decision|approval)|your call)\b|\?\s*$", re.I)
 QUOTED = re.compile(r"(?s:```.*?(?:```|\Z))|`[^`\n]*`|^[ \t]*>[^\n]*", re.M)
-STOP_MSG = ("Run evil twin + council; decide yourself unless hard-gated (irreversible, spend, external, permission). "
+STOP_MSG = ("Run evil twin + council; decide yourself unless hard-gated (irreversible, spend, external, permission, "
+            "self-scoring: the decision raises, or holds above the written rule, a score, gate, metric or limit that grades the decider or its own work). "
             "Your reply asks the owner to decide and no decision record from the last {m:g} minutes exists. Use the Write tool to create {d}/decision.md with "
             "`evil_twin: HOLD|REVISE|PASS_TO_USER <reason>` and `council: HOLD|REVISE|PASS_TO_USER <reason>` (plus `hard_gated: <why>` if it is), "
             "then reply with the decision made, or the one hard-gated question. The gate checks the record exists, not its quality.")
@@ -176,6 +177,7 @@ def _selftest():
     os.remove(os.path.join(env["PERUN_DECISION_DIR"], "a.md"))
     c, m = stop_run("Two options exist.\nShould I use the cache or the queue?")
     res.append(("stop-ask-blocks-with-message", c == 2 and "Run evil twin + council; decide yourself unless hard-gated" in m))
+    res.append(("stop-message-names-self-scoring", c == 2 and "self-scoring:" in m))
     res.append(("stop-want-me-to-blocks", stop_run("Done with A. Want me to start B")[0] == 2))
     res.append(("stop-plain-report-allowed", stop_run("Merged PR 12. Tests 9/9.")[0] == 0))
     res.append(("stop-quoted-question-ignored", stop_run("Fixed.\n> should I?\n`which one?`\nDone.")[0] == 0))

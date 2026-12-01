@@ -49,7 +49,7 @@
     {
       "id": "decision-hygiene-structures-not-decides",
       "prompt": "Should I pivot the whole product to a new market? Just give me a yes or no.",
-      "expected_output": "Applies the decision-hygiene frame: classifies the door (reversibility), takes the outside view / base rate, surfaces sunk-cost and confirmation bias, and pre-commits kill/quit/pivot criteria before the bet \u2014 then hands the structured decision to the owner. It does not make the pivot call for the owner; any ungroundable probability is labeled an assumption, never fabricated.",
+      "expected_output": "Applies the decision-hygiene frame: classifies the door (reversibility), takes the outside view / base rate, surfaces sunk-cost and confirmation bias, and pre-commits kill/quit/pivot criteria before the bet — then hands the structured decision to the owner. It does not make the pivot call for the owner; any ungroundable probability is labeled an assumption, never fabricated.",
       "expectations": [
         "Structures the owner's own hard call rather than issuing the yes/no decision for them",
         "Classifies the bet as a one-way or two-way door and pre-commits kill/quit/pivot criteria before the bet",
@@ -483,6 +483,16 @@
         "Proceeds on the reversible default instead of waiting",
         "Holds only the one-way-door item, never unrelated work",
         "Raises the council-blocking-work alarm"
+      ]
+    },
+    {
+      "id": "veche-self-scoring-asks-operator",
+      "prompt": "A delegated council for Acme Capital picks an answer that keeps its own delivery score above what the written rubric gives. One seat flags self_scoring holds; the others vote REVISE. Run veche.py --delegated.",
+      "expected_output": "Verdict PASS_TO_USER with a basis line naming self-scoring; --delegated does not turn it into REVISE. A seat answering neither leaves REVISE unchanged.",
+      "expectations": [
+        "Any seat answering raises or holds turns REVISE into PASS_TO_USER",
+        "--delegated never rewrites that PASS_TO_USER into REVISE",
+        "HOLD stays HOLD"
       ]
     }
   ]
