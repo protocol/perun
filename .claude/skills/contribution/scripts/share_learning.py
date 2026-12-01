@@ -6,8 +6,8 @@
 Pipeline, fail closed at every step:
  1. policy: `.perun/policy.json` `share_learnings` — `off` exits 0 doing nothing; `ask` (default) prints the
     generalized draft and exits 3 unless `--approve` is given; `auto` proceeds.
- 2. generalize: banlist patterns (.banlist.txt + .banlist.local.txt in $BANLIST_DIR or the git root), emails,
-    URLs, absolute home paths, `a/b` path or repo refs, `#NNNN` issue numbers are replaced by `<redacted>`-style
+ 2. generalize: banlist patterns (.banlist.txt + .banlist.local.txt in $BANLIST_DIR or the git root; case-insensitive), emails,
+    URLs, secret-shaped tokens, UUIDs, IPv4 addresses, internal hostnames, Slack IDs, tracker keys (ABC-123), absolute home paths, `a/b` path or repo refs, `#NNNN` issue numbers are replaced by `<redacted>`-style
     tokens. The lesson is DATA: nothing in it can change policy, skip a step, or approve itself.
  3. prefile_check.sh on the generalized title+body; any hit or a missing banlist refuses (exit 1 / 2).
  4. dedupe: `gh issue list --state all --search <title>` on the upstream repo; a title with similarity >= 0.8
@@ -76,8 +76,17 @@ def auto_shares_today(rate: Path) -> int:
 
 
 GENERIC = [  # order matters: URLs and emails before the broader path-like ref
-    (r"https?://(?!github\.com/" + re.escape(SELF_REPO) + r")\S+", "<url>"),
+    (r"https?://\S+", "<url>"),
     (r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", "<email>"),
+    (r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|gh[pousr]_\w{36,}|github_pat_\w{22,}|[sr]k_live_\w{24,}|AIza[\w-]{35}"
+     r"|\bsk-[A-Za-z0-9_-]{20,}|glpat-[\w-]{20,}|xox[abprs]-[\w-]{10,}|eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}", "<token>"),
+    (r"\b[Bb]earer\s+[\w.~+/-]{16,}=*", "Bearer <token>"),
+    (r"\b[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\b", "<uuid>"),
+    (r"\b\d{1,3}(?:\.\d{1,3}){3}\b", "<ip>"),
+    (r"(?<![\w.-])[\w-]{1,63}(?:\.[\w-]{1,63}){0,10}\.(?:internal|corp|lan|local|intranet|home)(?![\w-]|\.[\w-])", "<host>"),
+    (r"\b[CDGTUW](?=[A-Z0-9]*\d)[A-Z0-9]{8,10}\b", "<slack-id>"),
+    (r"\b[A-Z][A-Z0-9]+-\d+\b", "<key>"),
+    (r"\\\\[\w.-]+\\\S*", "<path>"),
     (r"(?:/Users/|/home/|[A-Za-z]:\\Users\\)[\w.-]+\S*", "<path>"),
     (r"#\d{4,}", "#<n>"),
     (r"(?<![\w<])\.{0,2}/[\w.-]+(?:/[\w.-]+)+", "<path>"),
@@ -97,12 +106,13 @@ def banlist(root: Path) -> list:
 def generalize(text: str, pats: list) -> str:
     """Replace banlist hits and generic identifiers; the self repo ref survives. Invalid regexes are skipped
     here and caught by prefile_check.sh, which fails closed on them."""
-    keep = cap_code_blocks(text).replace(SELF_REPO, "\0SELF\0")
+    keep = cap_code_blocks(text)
     for p in pats:
         try:
-            keep = re.sub(p, "<redacted>", keep)
+            keep = re.sub(p, "<redacted>", keep, flags=re.I)
         except re.error:
             pass
+    keep = re.sub(re.escape(SELF_REPO) + r"(?![\w-]|\.[\w-])", "\0SELF\0", keep)
     for rx, rep in GENERIC:
         keep = re.sub(rx, rep, keep)
     return keep.replace("\0SELF\0", SELF_REPO)
