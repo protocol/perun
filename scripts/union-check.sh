@@ -8,6 +8,11 @@
 #   <gate> FAIL union-only   fails only with the heads together
 #   <gate> FAIL <head>       fails with that head alone (every such head is printed)
 #   <gate> FAIL base         already fails on REF
+# A union-only failure is then re-run once per applied head on REF plus every other applied head (that head left out;
+# one extra tree per head, only when a union-only failure exists). Each head whose left-out tree passes the gate is
+# needed by it, printed after the union-only line, one per head in head order:
+#   <gate> FAIL <head> with <other needed heads>   (`with another head` when it is the only one needed)
+# A left-out tree that cannot be built or replayed prints `union-check: leave-out <head> inconclusive` on stderr.
 # Exit 1 when any gate fails or any head conflicts, else 0. Never pushes and never deletes: the tree paths are
 # printed for the caller to remove (`git worktree remove --force <path>`). Needs a clean-able git repo as cwd.
 #
@@ -112,11 +117,32 @@ if [ "${#failed[@]}" -gt 0 ]; then
       [ "$g" = regen ] || run_gate "$d" "pin-$i" "$g" "$(cmd_of "$g")" || echo "$i $g" >>"$T/failhits"
     done
   done
+  uo=()
+  if [ "$unpinned" = 0 ]; then
+    for g in "${failed[@]}"; do [ -n "$(awk -v g="$g" '$2==g' "$T/failhits" 2>/dev/null)" ] || uo+=("$g"); done  # awk-v-ok
+  fi
+  # ponytail: one tree per applied head, linear in heads; bisect the left-out set when many heads wait
+  [ "${#uo[@]}" -eq 0 ] || for i in "${!ok[@]}"; do
+    d="$(mktree "out-$i")" || { echo "union-check: leave-out ${ok[$i]} inconclusive" >&2; continue; }
+    bad=0; for j in "${!ok[@]}"; do [ "$j" = "$i" ] || pick "$d" "${ok[$j]}" || bad=1; done
+    [ "$bad" = 0 ] || { echo "union-check: leave-out ${ok[$i]} inconclusive" >&2; continue; }
+    rcmd="$(cmd_of regen)"; rr=0; [ -z "$rcmd" ] || run_gate "$d" "out-$i" regen "$rcmd" || rr=1
+    for g in "${uo[@]}"; do
+      if [ "$g" = regen ]; then [ "$rr" = 0 ] && echo "$g $i" >>"$T/need"
+      else run_gate "$d" "out-$i" "$g" "$(cmd_of "$g")" && echo "$g $i" >>"$T/need"; fi
+    done
+  done
   for g in "${failed[@]}"; do
     # awk-v-ok: g is a gate name from the battery
     who="$(awk -v g="$g" '$2==g{print $1}' "$T/failhits" 2>/dev/null)"
     if [ "$unpinned" = 1 ]; then echo "$g FAIL unpinned"
-    elif [ -z "$who" ]; then echo "$g FAIL union-only"
+    elif [ -z "$who" ]; then
+      echo "$g FAIL union-only"
+      for i in "${!ok[@]}"; do
+        grep -qFx "$g $i" "$T/need" 2>/dev/null || continue
+        p=(); for j in "${!ok[@]}"; do [ "$j" = "$i" ] || ! grep -qFx "$g $j" "$T/need" || p+=("${ok[$j]}"); done
+        echo "$g FAIL ${ok[$i]} with ${p[*]:-another head}"
+      done
     elif grep -qx base <<<"$who"; then echo "$g FAIL base"
     else for w in $who; do echo "$g FAIL ${ok[$w]}"; done; fi
   done
