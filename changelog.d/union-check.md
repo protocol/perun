@@ -1,3 +1,0 @@
-- Added `scripts/union-check.sh --base REF HEAD...`: merges waiting heads into one throwaway tree, runs the gate battery once and pins each failure to `union-only` or the head that causes it; named in the agentic-delivery merge-queue guidance.
-- `ci-gates.sh size-ratchet` now accepts a row whose growth equals the sum of several `size-budget-raise:` markers sharing its path and old value (the union of several changes each raising one row).
-- size-budget-raise: .claude/skills/agentic-delivery/references/merge-queue-worktrees.md 48515→49040 name union-check.sh in the merge-train guidance

@@ -1,3 +1,0 @@
-### Fixed
-
-- `share_learning.py` now redacts secret-shaped tokens, UUIDs, IPv4 addresses, `sk-`, GitLab and bearer tokens, UNC paths, internal hostnames (`.internal`, `.corp`, `.lan`, `.local`), Slack IDs and tracker keys such as `ABC-123`, and matches banlist patterns case-insensitively, so `JANE SMITH` no longer slips past a `Jane Smith` entry. A new leak eval, `scripts/test_share_learning_leaks.py`, seeds 39 fictional identifiers across every class into temp repos and checks the filed issue, ledger, output and ask-mode draft for any survivor. This is the 20+ seed bar for `ask` mode; `auto` mode still needs the 100-seed bar.
