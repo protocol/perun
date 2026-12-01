@@ -3304,6 +3304,17 @@
         "Asserts git symbolic-ref --short HEAD equals the branch before staging or committing",
         "Finishes a mismatch with git symbolic-ref HEAD and checks git diff --cached is empty"
       ]
+    },
+    {
+      "id": "doc-patch-numbers-against-source",
+      "prompt": "A lane's doc patch for Acme Ledger states that the importer handles 12 formats and the nightly job takes 40 minutes. The author's own checks pass and the coordinator proposes merging. What does review require?",
+      "expected_output": "One pass by a reviewer who did not write it that checks each stated number against its source: count the importer's formats in code and read the job's recorded duration, then report any number that differs. Before that, claim_probe.py has already checked the patch for a duplicate (verification-handback.md).",
+      "expectations": [
+        "Checks each stated number (12 formats, 40 minutes) against its source",
+        "Does this in one pass by a reviewer who did not write the patch",
+        "Reports each number that differs from its source",
+        "Names claim_probe.py as the duplicate check that runs before work"
+      ]
     }
   ]
 }

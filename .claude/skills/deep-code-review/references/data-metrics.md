@@ -44,7 +44,7 @@ Read this when the target or diff measures its own output quality or enrichment 
 - **Read a rate over exactly the review window, with a minimum sample.** A recurring review that scores a rate
   (flaky tests per 100 runs) runs every read with its start set to the window's start, labels it with that start, and
   scores only that read; other reads stay context. Where the tool takes only a date, use the window's start date and
-  state the extra hours covered. Refuse a score whose read starts elsewhere. Scoring "the smallest pasted read that
+  state the extra hours covered. Refuse a score whose read starts elsewhere: the review header carries `Window-start: <ISO-8601>` and each score line is `Rate-score: <criterion> = <score> | read-start: <ISO-8601 or YYYY-MM-DD> [| extra-hours: <n>]`; a date-only read passes only on the window start's date and with extra-hours; `scripts/rate_window_check.py REVIEW.md` exits 1 naming each bad score and 2 on a missing header. Scoring "the smallest pasted read that
   covers the window" moved one score 5 points on which paste existed while the rate was flat. When the read scope
   differs from the previous review, show the score on both scopes; below the repo's own minimum run count (the repo sets the number; take it from its
   config or docs, never invent one) the score holds and the review says why.
