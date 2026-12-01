@@ -173,6 +173,7 @@ agents, one branch. State it explicitly, one line per brief:
 - **Never resolve it by stashing.** `git stash` on another lane's uncommitted work removes it from that lane's
   tree silently and is unrecoverable from the lane's point of view — a data-loss fix for a coordination bug.
   Reassign the path instead.
+- **A read-only repo config half-applies a branch created from a remote branch.** In a sandboxed session where the config file cannot be locked, `git switch -c X R` (or `checkout -b`) from a remote-tracking start point writes the upstream to the config, fails, and leaves HEAD on the old branch with X's files staged. Create with `--no-track` (`git switch -c X --no-track R`), push with an explicit refspec (`git push origin X`, not `-u`), and assert `git symbolic-ref --short HEAD` equals X before staging or committing. On a mismatch where X's tip equals R, `git symbolic-ref HEAD refs/heads/X` finishes the switch, and `git diff --cached` must then be empty; `scripts/branch_notrack.py X R` does all of this and exits 0 only with HEAD on X and a clean status, and refuses to move HEAD if X exists at another tip.
 - **A `git worktree add` failure is fail-loud, never a silent degrade to the shared tree.** Whatever the cause —
   the branch-in-use refusal above, disk, permissions, an unsupported git version — a write-lane that catches the
   error and keeps going by writing straight into the shared/main checkout trades an unannounced collision with the

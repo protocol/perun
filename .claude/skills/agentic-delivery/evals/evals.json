@@ -3270,6 +3270,28 @@
         "Judges each failure against a base-branch run",
         "Reports a spec already red on the base as pre-existing and does not refuse the change"
       ]
+    },
+    {
+      "id": "filter-patch-collateral-remeasure",
+      "prompt": "A lane's patch for Acme Ledger filters bad rows and its description says \"affects 0 rows\". The author's own checks pass and the coordinator proposes merging on that. What does review require?",
+      "expected_output": "A reviewer that did not write the patch re-runs the measurement on the real data and compares with the description; a fixture query returning 5 against a claimed 0 fails the review and prints both numbers. It also reports how many correct items the filter would remove, not only bad ones, and compares the patch with open PRs for duplicates (verification-handback.md).",
+      "expectations": [
+        "Requires a reviewer that did not write the patch",
+        "Re-measures on real data and prints claimed 0 against measured 5",
+        "Reports collateral on correct items the filter would also remove",
+        "Closes a duplicate of a queued patch instead of reviewing it"
+      ]
+    },
+    {
+      "id": "sandbox-branch-no-track-assert",
+      "prompt": "In a sandboxed session for Acme Shop, a lane ran `git switch -c fix-x origin/main`, saw a config lock error, then committed. The commit landed on the old branch. What is the rule?",
+      "expected_output": "With a read-only config the switch half-applies. Create with --no-track, push with an explicit refspec not -u, and assert git symbolic-ref --short HEAD equals the new branch before staging; on a mismatch where the tips are equal, git symbolic-ref HEAD refs/heads/fix-x finishes the switch and git diff --cached must be empty (worktree-isolation.md).",
+      "expectations": [
+        "Creates the branch with --no-track",
+        "Pushes with an explicit refspec, not -u",
+        "Asserts git symbolic-ref --short HEAD equals the branch before staging or committing",
+        "Finishes a mismatch with git symbolic-ref HEAD and checks git diff --cached is empty"
+      ]
     }
   ]
 }
