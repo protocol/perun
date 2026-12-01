@@ -139,6 +139,12 @@ Phase 5 can state, per unit, **who actually covered it — finder id *and* lead-
 — the "no silent caps" principle applied to the fan-out's own completeness, not
 only to sampling inside a unit.
 
+**Build the to-read list from tracked files minus transcript-verified reads.** A lane's report that it read a file
+is never an input: count a file read only when a tool call in that lane's transcript opened it or a content-mode Grep returned
+its lines. After each wave re-run the subtraction and dispatch the remainder until it is empty or each leftover
+has a stated reason (generated, binary, vendored). Report the count of files with no verified read beside the
+findings. `.claude/skills/deep-code-review/scripts/read_coverage.py --repo . --transcript <jsonl>` prints that subtraction.
+
 - **A collision check reads a PR's file list *paginated*, never `gh … --json files` (100-file
   cap).** `gh pr view/list --json files` silently truncates a PR's file list (**100 files** on the current `gh`
   client — an open client-side bug, `cli/cli#13338`, not the REST API's documented page limit) — no error, no

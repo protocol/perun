@@ -41,6 +41,13 @@ Read this when the target or diff measures its own output quality or enrichment 
   the highest-volume users" — no weight resurrects a stratum never sampled). A pipeline that aggregates
   raw sampled counts with no reweighting and no recorded sampling design is the finding; state the
   design where the metric is defined.
+- **Read a rate over exactly the review window, with a minimum sample.** A recurring review that scores a rate
+  (flaky tests per 100 runs) runs every read with its start set to the window's start, labels it with that start, and
+  scores only that read; other reads stay context. Where the tool takes only a date, use the window's start date and
+  state the extra hours covered. Refuse a score whose read starts elsewhere. Scoring "the smallest pasted read that
+  covers the window" moved one score 5 points on which paste existed while the rate was flat. When the read scope
+  differs from the previous review, show the score on both scopes; below the repo's own minimum run count (the repo sets the number; take it from its
+  config or docs, never invent one) the score holds and the review says why.
 - **Self-consistency / inter-model agreement is not precision.** Treat output
   quality as *unmeasured* until an expert rates a frozen, labeled cohort; don't
   stack features on an unvalidated base. See `testing-ai-evals.md` for the
