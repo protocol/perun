@@ -2,8 +2,9 @@
 
 Read this when reviewing races, TOCTOU, file/DB shared writers, async
 fire-and-forget, agent/worker locking, tests/jobs that touch real shared
-paths, or a perf/leak gate judged on error rate alone rather than
-heap-slope. Expands section G of
+paths, a perf/leak gate judged on error rate alone rather than
+heap-slope, or a pinned job that slows with no code change (whole-core CPU
+sets, hyperthread siblings). Expands section G of
 `SKILL.md`. Cross-ref J / `testing-and-evals.md` for the hermetic-test
 special case.
 
@@ -556,3 +557,11 @@ Raising the worker (or replica) count from 1 to N silently changes every guarant
 Profile per-section handler or loader time and behaviour under concurrent load before touching code. A service whose warm loaders take single-digit milliseconds but whose p95 collapses at 50 concurrent users is saturating its event loop (or worker pool), not running slow code; in one measurement, 4 workers instead of 1 gave a 5.8× better p95. Optimizing the loaders would have fixed nothing. Run scalability audits by dimension (data layer; runtime, memory and streaming connections; frontend and rendering; external dependencies and failure modes; multi-worker behaviour; see the section above) and give each finding a severity, a file:line, a fix, and the regression test or budget that catches it.
 
 **A bundle-size budget must stay green, and a red one drifts silently.** Report the per-PR delta, and never raise the ceiling just to pass; shrink or lazy-load instead. A test asserting that something opens "instantly" is not a reason to block lazy-loading: assert it opens within N ms.
+
+## CPU pinning: build sets from whole physical cores
+
+Read this when a job is pinned to a CPU set (`taskset`, `cpuset`, a container CPU list) and a long run slows, or when one host carries several pinned jobs.
+
+- A logical CPU is a hyperthread. Build each job's CPU set from whole physical cores: read each logical CPU's `/sys/devices/system/cpu/cpu<N>/topology/thread_siblings_list` and take every sibling of a core or none. Never give a job a logical CPU whose sibling sits in another job's set, because the two jobs then share one core's execution units.
+- A per-CPU load check on the pinned CPUs can look clean while the sibling CPUs are busy, so it does not clear this. When a pinned job slows with no code change, check sibling-core load before blaming tests or workers.
+- Not proven: the source evidence is a correlation across runs, not a same-commit comparison, and host load and failed-test retries moved with it. The test that settles it: rerun the same commit with whole-core pinning while the host is equally busy; if time per test stays about as slow, sibling sharing is not the cause. Do not report sibling sharing as the cause without that rerun.

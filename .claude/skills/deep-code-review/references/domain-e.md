@@ -31,6 +31,8 @@ Read this when domain E (Performance, efficiency & cost) is applicable in Phase 
   `SELECT sum()` then check-then-act (or an in-process singleton shared across
   multiple processes) is not concurrency-safe: the spend-safety checklist is in
   `references/performance-db-cost.md`.
+- A CPU-pinned job that slows with no code change: check hyperthread siblings;
+  see `references/concurrency-shared-state.md` (CPU pinning section).
 - 🚩 queries in a loop, `SELECT *`, missing `LIMIT`, identical repeated
   HTTP/LLM calls, an external call in a `no-store`/dynamic render body, a fresh
   SDK/HTTP client per call, a prompt-cache marker on per-call-varying content, no

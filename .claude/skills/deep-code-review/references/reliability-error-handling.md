@@ -585,3 +585,13 @@ explicit source allow-list (a scanned-dirs/globs list) that silently emits nothi
 it — no error or warning, and a source-text-presence test still passes; a name / secret grep-gate
 whose scanned file set is an include-list of extensions (a **subset** of the committable surface)
 reporting `clean` while an omitted committable type (a `*.py`) is never scanned.
+
+## Job producers: a terminal record on every exit path
+
+Read this when the target has a detached or queued job (a commit-and-ship job, a background build, a worker) with a status reader or waiter that polls for its result.
+
+- The producer writes a state record the moment it accepts the work (state `preflight` or `queued`, with its pid) and a terminal record on every exit path, pre-spawn refusals included (`refused: <reason>` with an exit code), from a `finally` block or an EXIT trap. A refusal that only prints one line and returns writes nothing, so the reader cannot tell it from work that is merely early. Running the preflight inside the detached job, so its log captures every outcome, also works.
+- The status reader never maps a missing record to `queued`. A missing record with no live pid is `lost`; with a live pid it is the producer's pre-spawn phase.
+- A waiter exits non-zero on `refused` or `lost` instead of polling. This is the local-job form of the "absent is not slow" rule in `agentic-delivery/references/red-gate-triage.md`; the fix belongs to the producer, which knows why nothing was written.
+- Test: a fixture where the preflight fails reads `refused` with the reason and the waiter returns non-zero on its first poll; a fixture where the producer is killed mid-preflight reads `lost` once the pid is gone. A SIGKILL skips a trap, so the record alone cannot give `lost`: the reader still needs the pid check.
+- Not proven: one delivery run (about 20 minutes of waiter time on a job that never spawned); drop the rule if the queue runs the preflight inside the spawned job and the job's own log is the only status source.

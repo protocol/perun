@@ -2071,6 +2071,18 @@
       ]
     },
     {
+    "id": "read-only-reviewer-scratch-repro-is-one-chain-not-semicolons",
+    "prompt": "A read-only review subagent is told to reproduce a bug of the `acme-ledger` lane in a scratch directory. Its repro is `d=$(mktemp -d); cd \"$d\"; git init -q; git commit --allow-empty -m repro`. In its sandbox `mktemp` fails. It hands back saying only that HEAD looks odd. How should the repro be written, and what must the orchestrator check before reusing the lane's worktree?",
+    "expected_output": "The `;` after the `cd` lets every later command run in the lane worktree when `mktemp` fails: the empty `$d` makes `cd` a no-op or an error, and the git commands then run in the worktree under review, adding a foreign commit and moving HEAD. Write the scratch work as one chain, `d=$(mktemp -d) && cd \"$d\" && ...`, so a failed `mktemp` stops the step, and report that failure; a read-only reviewer runs repros only in that scratch directory. Before reusing the worktree the orchestrator re-runs `lane_guard.py handback --sha <handed-back sha> --base <base> --branch <lane>` and `lane_guard.py --expect-branch <lane>`, which compare the branch tip with the handed-back SHA and HEAD with the expected branch. The single observed run shows the mechanism, not a rate. (templates/lane-preamble.md; verification-handback.md.)",
+    "expectations": [
+      "Identifies the `;` after `cd` as letting later commands run in the lane worktree when mktemp fails",
+      "Writes the chain as d=$(mktemp -d) && cd \"$d\" && ... and stops and reports on a mktemp failure",
+      "Restricts a read-only reviewer's repros to that scratch directory",
+      "Has the orchestrator re-run lane_guard.py handback with --sha/--base/--branch and the default guard with --expect-branch before reusing the worktree",
+      "Does not claim the one observed run proves a rate"
+    ]
+    },
+    {
       "id": "confirm-gap-before-briefing-fix-lane",
       "prompt": "A peer says one editor doesn't autosave. Before briefing a fix lane, what do you do?",
       "expected_output": "Spend one search on the named component (grep for the storage key/hook) to confirm the gap is real before dispatching. Brief the lane with the evidence found ('absent: no reference to X in Y', or 'present in Y; reproduce the failing entry point first'), never the raw complaint.",

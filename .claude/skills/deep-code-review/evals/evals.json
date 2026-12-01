@@ -314,6 +314,19 @@
       ]
     },
     {
+    "id": "job-refused-before-spawn-must-write-terminal-record-not-read-as-queued",
+    "prompt": "A detached `ship` command runs a 15-minute lint-and-coverage preflight in the calling process, then spawns the job. If the preflight fails it prints one line and returns 1. `ship status` prints `queued` when the job log does not exist yet, and `ship wait` polls for a `done` file. A lane reported `queued` for 20 minutes on a change that was refused in minute 15. Review the design.",
+    "expected_output": "A pre-spawn refusal writes no record, so `queued`, `preflight still running` and `refused before it spawned` read the same, and the reader maps the missing record to `queued` forever. Fix at the producer: write a state record when the work is accepted (state `preflight`, with its pid) and a terminal record on every exit path, pre-spawn refusals included (`refused: <reason>`, exit code), from a `finally` block or trap; running the preflight inside the detached job also works. The status reader never maps a missing record to `queued`: missing with no live pid is `lost`. The waiter exits non-zero on `refused` or `lost` instead of polling. This is the local-job form of the `absent is not slow` rule in agentic-delivery's red-gate-triage.md. Tests: a failing-preflight fixture reads `refused` with the reason and the waiter exits non-zero on its first poll; a producer killed mid-preflight reads `lost` once the pid is gone (a SIGKILL skips a trap, so the pid check is still needed). (reliability-error-handling.md.)",
+    "expectations": [
+      "Finds that a pre-spawn refusal writes no record, so it reads queued forever",
+      "Fixes the producer: a state record on accept and a terminal record on every exit path including refusals, from a finally block or trap",
+      "Says the status reader maps a missing record with no live pid to lost, never queued",
+      "Says the waiter exits non-zero on refused or lost",
+      "Links the absent-is-not-slow rule in red-gate-triage.md instead of restating it",
+      "Names the two fixture tests (failing preflight, producer killed mid-preflight)"
+    ]
+    },
+    {
       "id": "preflight-degrade-to-last-good-not-abort",
       "prompt": "Our weekly job has a required preflight that live-refreshes a data mirror and aborts the whole run if the refresh fails (5xx, rotated key, whatever). Fail-closed = safe, right? Sign off?",
       "expected_output": "Fail-closed is right only if the abort isn't stricter than the system's own downstream trust model. Check whether the SAME mirror data is consumed downstream through a staleness-tolerant gate (e.g. 'accept a <=48h snapshot'). If it is, a preflight that demands a fresh live read turns every transient blip AND every credential rotation into a total outage while a valid recent local snapshot the downstream would happily use sits unused. Fix: on a preflight read failure, degrade to the last-good snapshot iff it passes the system's own downstream staleness gate; fail closed only when none is valid (preserving 'never operate on absent/stale data'). Reuse the exact downstream gate/check path so preflight and downstream can't diverge. Distinct from retry -- a rotated key survives every retry; a cached snapshot doesn't. (reliability-error-handling.md.)",
@@ -5876,6 +5889,18 @@
         "Explains why each half passed review separately: the cache's refresh-every-read design is legitimate in isolation, and the composite primary key reasonably reads as 'the table is indexed' without checking whether its leading column matches the query's sort column",
         "Recommends adding an index matching the actual `ORDER BY` shape (verified via EXPLAIN) and, independently, gating `reload()` behind a short TTL so read volume stops multiplying query volume one-to-one"
       ]
+    },
+    {
+    "id": "cpu-pinned-job-slows-check-hyperthread-siblings-before-blaming-tests",
+    "prompt": "A nightly browser test run is pinned to logical CPUs 8-15 on a hypothetical 16-core, 32-thread host whose thread-sibling layout has not been read; the merge train job is pinned to CPUs 0-7. Nothing in the run's config or code changed, but over several days it slowed from about 1.6 s to about 2.1 s per test and now hits its time cap. A per-CPU load check on CPUs 8-15 shows only the run. Review the pinning and say what you can and cannot conclude.",
+    "expected_output": "Check the topology: read `thread_siblings_list` for each logical CPU. If CPUs 8-15 are the hyperthread siblings of cores 0-7, the two jobs share physical cores, so a busy train slows the run even though the per-CPU load on 8-15 looks clean. Build each job's CPU set from whole physical cores (every sibling of a core or none) and never give a job a logical CPU whose sibling is in another job's set; when a pinned job slows with no code change, check sibling-core load before blaming tests or workers. State that sibling sharing is a correlation until settled: rerun the same commit with whole-core pinning while the host is equally busy; if time per test stays as slow, sibling sharing is not the cause (general host load and failed-test retries are confounders). (concurrency-shared-state.md.)",
+    "expectations": [
+      "Reads thread_siblings_list and notes CPUs 8-15 may be siblings of the train's cores 0-7",
+      "Explains a clean per-CPU load on the pinned CPUs does not clear sibling load",
+      "Recommends CPU sets built from whole physical cores, never a CPU whose sibling is in another job's set",
+      "Checks sibling-core load before blaming tests or workers",
+      "Names the settling test (same commit, whole-core pinning, equally busy host) and does not call the cause proven"
+    ]
     },
     {
       "id": "regression-test-oracle-independent-of-code-under-test",
