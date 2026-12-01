@@ -47,7 +47,7 @@
 # Self-limit (no outside stop needed): TRAIN_BUDGET_MIN (policy train_budget_min, default 90, 0 = off) is the whole train's wall clock and TRAIN_MAX_BISECT_ROUNDS (policy
 # train_max_bisect_rounds, default 8, 0 = off) caps whole gate rounds (a split re-gates halves; per-PR bisect steps are not counted, only the clock bounds them); each stage timeout is clamped to the budget left. On exhaustion it prints
 # "DEFER: train budget spent ...; culprit suspects #...", exits 5 (the EXIT trap frees locks and leases; 5 is not 4, which means the lease was held and nothing was built), lands nothing more. A red base ends the train at once with BASE_RED_FAILFAST=enforce (default shadow: logs only).
-# Exit: 0 landed, 1 base/browser red or lock held, 4 DEFER (lease still held after LEASE_WAIT_SECS; nothing built), 5 DEFER (own budget spent; see Self-limit), 6 STALE (this script changed on disk and STALE_SELF_EXIT=enforce: checked only before a gate starts, a running gate drains and lands; or `touch $LOG.cancel` once the train runs = urgent stop at the next tick, file consumed; one left from an earlier run of the tag is cleared at start), 2 usage/refused (also a live tag, TRAIN_UNIQUE_RUN=enforce), 3 something not landed (see the SPLIT done line; some PRs may have landed): no GREEN union or CANT
+# Exit: 0 landed, 1 base/browser red or lock held, 4 DEFER (lease still held after LEASE_WAIT_SECS; nothing built), 5 DEFER (own budget spent; see Self-limit), 6 STALE (this script changed on disk and STALE_SELF_EXIT=enforce: checked only before a gate starts, a running gate drains and lands; or `touch $LOG.cancel` once the train runs = urgent stop at the next tick, file consumed; one left from an earlier run of the tag is cleared at start), 2 usage/refused (also a live tag, TRAIN_UNIQUE_RUN=enforce), 7 UI DATA refused (UI_DATA_GLOBS matched and BROWSER_CMD unset or skip; nothing built), 3 something not landed (see the SPLIT done line; some PRs may have landed): no GREEN union or CANT
 # (CANT = a real browser failure not attributed: not re-failing alone, pre-existing on the base, or not pinned to a culprit PR; flaky-only bisects print FLAKY, never blame). Without a split, 3 means nothing landed.
 # Every started train (a gate ran) is appended to the yield ledger on exit (train_yield.py; landing_watchdog.py alarms on low yield or a PR that re-rides). A train ended by BASE RED or CULPRIT is recorded as red and left out of both.
 # Optional: CLEAN_ROOT (your own worktree tree: runs reap_own.sh and clean_finished.sh on it first), BASE_AUDIT_CMD (run via bash -c on the bare fresh base before verifying; non-zero prints
@@ -58,6 +58,8 @@
 # before anything lands: the AFFECTED browser specs plus the smoke set, NEVER the full suite (a full run against a base that
 # is already red blocks every train for nothing); non-zero prints "BROWSER RED" and lands
 # nothing. Unset = loud "WARN" that the union's browser specs were NOT run; BROWSER_CMD=skip is the explicit opt-out).
+# UI_DATA_GLOBS (space-separated case globs of data or config paths that feed rendered pages): a PR touching one is refused (exit 7, nothing built) when BROWSER_CMD is unset or skip, and otherwise never takes the disjoint, one-PR or solo fast path.
+# BROWSER_CMD then also gets UI_DATA_PATHS (the "#<pr> <path>" lines), so it can run the full browser suite for them.
 set -euo pipefail
 # Run from a private copy: the train's own checkouts rewrite this file (bash reads a script incrementally), and a copy is what STALE_SELF_EXIT compares the repo file against.
 if [ -z "${TRAIN_LAND_COPY:-}" ]; then
@@ -160,6 +162,21 @@ for n in "$@"; do
   HEADS+="$n:$("$GH" pr view "$n" --json headRefOid -q .headRefOid </dev/null 2>/dev/null || true) "  # a failed lookup leaves no sha: that PR never counts toward a solo landing
 done
 
+UI_DATA_PATHS=  # "#<pr> <path>" per changed path matching UI_DATA_GLOBS (data that feeds rendered pages needs browser specs)
+if [ -n "${UI_DATA_GLOBS:-}" ]; then
+  read -ra GLOBS <<<"$UI_DATA_GLOBS"  # split without pathname expansion: each glob is only ever a case pattern
+  for n in "$@"; do
+    fl=$("$GH" pr diff "$n" --name-only </dev/null) || { UI_DATA_PATHS+="#$n (file list unavailable)"$'\n'; continue; }  # fail closed: an unreadable list counts as page data
+    while IFS= read -r f; do
+      for g in "${GLOBS[@]}"; do case $f in $g) UI_DATA_PATHS+="#$n $f"$'\n'; break;; esac; done
+    done <<<"$fl"
+  done
+  if [ -n "$UI_DATA_PATHS" ] && { [ -z "${BROWSER_CMD:-}" ] || [ "$BROWSER_CMD" = skip ]; }; then
+    while read -r p f; do echo "UI DATA: $p touches $f (UI_DATA_GLOBS); page data needs browser specs, so BROWSER_CMD unset or skip is refused; nothing landed" >&2; done <<<"${UI_DATA_PATHS%$'\n'}"
+    exit 7
+  fi
+  export UI_DATA_PATHS
+fi
 git fetch -q "$REMOTE" "$BASE_BRANCH"
 git checkout -q --detach "$REMOTE/$BASE_BRANCH"
 # Re-ride escape (TRAIN_SOLO_AFTER, default 3, 0 = off; see the header): the first PR that rode that many culprit-less ("unpinned" or "flaky") trains AT ITS CURRENT
@@ -171,6 +188,7 @@ d=json.load(sys.stdin); r=[x for x in d["statusCheckRollup"] or [] if not _stage
 if r and all(map(_check_ok,r)): print(d["headRefOid"])
 else: sys.exit(1)' "$HERE"; }  # prints the head sha iff it has checks (the train's own perun/train-stage marker is not one) and all passed; a lookup or parse failure is not green
 cand=$(python3 "$HERE/train_yield.py" solo $HEADS 2>/dev/null) || cand=
+[ -z "$UI_DATA_PATHS" ] || cand=  # page data never lands solo
 sol= pins=
 for n in $cand; do  # at most ONE solo landing per train: the first eligible PR; the others stay in the train and are re-tested on the new base by the next one
   if h=$(ci_head "$n") && [[ " $HEADS " == *" $n:$h "* ]]; then sol=$n pins="$n:$h"; break
@@ -198,7 +216,7 @@ disjoint() { local n f all= gen=0  # 0 = no shared path and <= 1 PR touches a ge
     all+=$(sort -u <<<"$f")$'\n'; ! grep -qE "^($GEN_RE)$" <<<"$f" || gen=$((gen + 1)); done
   [ "$gen" -le 1 ] && [ -z "$(sort <<<"$all" | uniq -d | grep . || true)" ]; }
 stage queued "" "$@"
-if [ "${TRAIN_UNION:-auto}" != always ] && disjoint "$@"; then
+if [ "${TRAIN_UNION:-auto}" != always ] && [ -z "$UI_DATA_PATHS" ] && disjoint "$@"; then
   PQ=$(git rev-parse --git-common-dir)/train-push.lock
   if [ $# -eq 1 ]; then echo "train_land: #$1 is a one-PR train; landing it with no union proof and no VERIFY_CMD (CI on its exact head is the gate; TRAIN_UNION=always forces one)" >&2
   else echo "train_land: #$* touch disjoint paths and share no generated file; landing back-to-back, no union proof (CI on each exact head is the gate; TRAIN_UNION=always forces one)" >&2; fi
