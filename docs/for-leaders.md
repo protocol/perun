@@ -1,6 +1,8 @@
 # Perun for leaders
 
-**Bottom line:** Perun is a free checklist that makes an AI coding assistant review software the same careful way every time. On a prompt-only benchmark of 89 held-out real bug fixes, Perun's review is not measurably better than a plain "review this" request and costs about 2 times as much per review ([source](bench/bench90-results.md)). No difference in bugs found or in real-versus-false alarms is distinguishable from zero. A small pilot will tell you whether it pays off for your team.
+**Bottom line:** Perun is a free checklist that makes an AI coding assistant review software the same careful way every time. Its review is not measurably better than a plain "review this" request and costs about 2 times as much per review ([source](bench/bench90-results.md)).
+
+That is on a prompt-only benchmark of 89 held-out real bug fixes ([source](bench/bench90-results.md)). No difference in bugs found or in real-versus-false alarms is distinguishable from zero. A small pilot will tell you whether it pays off for your team.
 
 ## What Perun does
 
@@ -90,7 +92,7 @@ Inbound webhook accepts unsigned body
 | **Engineering manager** | A report ranked by severity and a measured view (each area PASS, below target, FAIL or UNMEASURED), so "reviewed" has a visible meaning. | [Example report](example-review-report.md) |
 | **Security** | Checks against public web, AI-model and agent security guidance, with `unverified` marked rather than asserted. It complements scanners and human review; it does not replace them. | [`standards-index.md`](standards-index.md), [Limits](#limits) |
 | **Finance** | No licence fee. The only spend is your assistant's model usage: about $0.12 per case for one pass in the benchmark, about $0.24 for two. Your own cost depends on size and model. | [Measured numbers](#measured-numbers), [FAQ](#faq) ([source](../.claude/skills/deep-code-review/references/method-situational.md)) |
-| **Product and marketing** | A plain-language summary of risk and the decisions that need an owner, without reading code. Optional skills help test a positioning or a metric as hypotheses to check with real users. They never invent market data. | [Optional skills](getting-started.md#skill-catalog) |
+| **Product and marketing** | A plain-language summary of risk and the decisions that need an owner, without reading code. Optional skills help test a positioning or a metric as hypotheses to check with real users. They never invent market data. | [Optional skills](../README.md#what-you-get) |
 | **Running many agents at once** | Rules written as scripts that fail loudly: a cap on how long helpers may report back, proof that "done" means done. | [`docs/for-fleets.md`](for-fleets.md) |
 
 ## Limits
