@@ -78,7 +78,7 @@ class T(unittest.TestCase):
             bad, ok = Path(d) / "bad.sh", Path(d) / "ok.sh"
             bad.write_text("echo hi\n")
             ok.write_text(GOOD.replace("df -k . >/dev/null", 'if [ "$(df -k . | wc -l)" -lt 1 ]; then exit 1; fi'))
-            run = lambda *c: subprocess.run([sys.executable, str(SC / "job_lease.py"), "run", "--admit", "--", *c], cwd=ROOT, capture_output=True, text=True)
+            run = lambda *c: subprocess.run([sys.executable, str(SC / "job_lease.py"), "run", "--admit", "--", *c], cwd=ROOT, capture_output=True, text=True, env=dict(os.environ, PERUN_WAIT_LEDGER=str(Path(d) / "lock-wait.jsonl")))
             self.assertEqual(run("bash", str(bad)).returncode, 2)
             self.assertEqual(run(str(bad)).returncode, 2)
             self.assertEqual(run("true").returncode, 2)  # not a script file: refused

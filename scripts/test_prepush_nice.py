@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The pre-push gate runs under `nice -n 19`, outermost, and the stage exit codes 75/124 survive it."""
-import re, subprocess
+import os, re, subprocess
+os.environ.setdefault("PERUN_WAIT_LEDGER", os.devnull)  # reads source text only; a stray stage_run wait never reaches the real ledger
 s = open(".claude/skills/deep-code-review/templates/pre-push-verify.sh").read()
 m = re.search(r'gate_cmd=\(nice -n 19 "\$\{gate_cmd\[@\]\}"\)', s)
 assert m, "pre-push gate is not wrapped in nice -n 19"

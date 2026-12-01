@@ -49,7 +49,7 @@
 # "DEFER: train budget spent ...; culprit suspects #...", exits 5 (the EXIT trap frees locks and leases; 5 is not 4, which means the lease was held and nothing was built), lands nothing more. A red base ends the train at once with BASE_RED_FAILFAST=enforce (default shadow: logs only).
 # Exit: 0 landed, 1 base/browser red or lock held, 4 DEFER (lease still held after LEASE_WAIT_SECS; nothing built), 5 DEFER (own budget spent; see Self-limit), 6 STALE (this script changed on disk and STALE_SELF_EXIT=enforce: checked only before a gate starts, a running gate drains and lands; or `touch $LOG.cancel` once the train runs = urgent stop at the next tick, file consumed; one left from an earlier run of the tag is cleared at start), 2 usage/refused (also a live tag, TRAIN_UNIQUE_RUN=enforce), 7 UI DATA refused (UI_DATA_GLOBS matched and BROWSER_CMD unset or skip; nothing built), 3 something not landed (see the SPLIT done line; some PRs may have landed): no GREEN union or CANT
 # (CANT = a real browser failure not attributed: not re-failing alone, pre-existing on the base, or not pinned to a culprit PR; flaky-only bisects print FLAKY, never blame). Without a split, 3 means nothing landed.
-# Every started train (a gate ran) is appended to the yield ledger on exit (train_yield.py; landing_watchdog.py alarms on low yield or a PR that re-rides). A train ended by BASE RED or CULPRIT is recorded as red and left out of both.
+# Every started train (a gate ran) is appended to the yield ledger on exit (train_yield.py; landing_watchdog.py alarms on low yield or a PR that re-rides). A train ended by BASE RED or CULPRIT is recorded as red and left out of both. A train that ends on its own wall-clock budget (tick -> defer, exit 5) is recorded with outcome "timeout" (counts as a ride; train_yield.py report shows the share).
 # Optional: CLEAN_ROOT (your own worktree tree: runs reap_own.sh and clean_finished.sh on it first), BASE_AUDIT_CMD (run via bash -c on the bare fresh base before verifying; non-zero prints
 # "BASE RED" and exits 1, so a red base is never blamed on a PR; a PASS is cached by the base tree through gate_cache.py, shared with
 # pre-commit/pre-push, so a base that already passed this command skips it: PERUN_GATE_CACHE=0 opts out), RATCHET_CMD (run via bash -c on each PR
@@ -114,7 +114,7 @@ PERUN_GITHUB_ACTIONS=$(python3 "$HERE/perun_policy.py" get github_actions) && PE
   || { echo "train_land: bad .perun/policy.json" >&2; exit 2; }
 export PERUN_GITHUB_ACTIONS PERUN_JOBS
 . "$HERE/_lock.sh"
-rm -f "$LOG.red" "$LOG.flaky"
+rm -f "$LOG.red" "$LOG.flaky" "$LOG.wall"
 LOCK=$(git rev-parse --git-dir)/train-land.lock
 LT=${LOCK_TIMEOUT_MIN:-30}
 TB=${TRAIN_BUDGET_MIN:-$(python3 "$HERE/perun_policy.py" get train_budget_min)} TR=${TRAIN_MAX_BISECT_ROUNDS:-$(python3 "$HERE/perun_policy.py" get train_max_bisect_rounds)} T0=$SECONDS START=$(date +%s) UN=${TRAIN_BUDGET_UNIT_SECS:-60}  # UN: seconds per budget minute (a test seam)
@@ -149,7 +149,7 @@ unl() { local n; for n in $ALL; do [[ " $landed " == *" $n "* ]] || printf '%s '
 split_report() { [ "$split" -eq 1 ] || return 0; local u; u=$(unl); echo "SPLIT done: landed #${landed# }; CANT (not landed) #${u% }; gates=$gates"; }
 stage() { { [ "${TRAIN_STAGES:-1}" != 0 ] && [ $# -ge 3 ]; } || return 0; python3 "$HERE/merge_train.py" stage --base "$BASE_BRANCH" --stage "$1" ${2:+--eta "$2"} "${@:3}" </dev/null >&2 || true; }  # stage NAME ETA_SECS PR...
 stage_end() { case $1 in 0) stage done "" $landed; stage skipped "" $(unl) ;; 4|5) stage deferred "" $(unl) ;; *) stage failed "" $(unl) ;; esac; }  # EXIT: landed = done; rc 0 with PRs unlanded (SKIP/REFUSE) = skipped; DEFER = deferred; else failed
-trap 'stage_end $?; kill "$HB" 2>/dev/null; rm -f "$TRAIN_LAND_COPY"; [ -z "$OWNP" ] || rm -f "$LOG.pid"; [ "$gates" -eq 0 ] || python3 "$HERE/train_yield.py" record "$T" "$ALL" "$landed" "$([ -e "$LOG.red" ] && echo red || { [ ! -e "$LOG.flaky" ] || cat "$LOG.flaky"; })" "$HEADS" "$START" || true; rm -f "$LOG.red" "$LOG.flaky"; split_report; clean_union_dirs; lock_drop "$PQ" || true; python3 "$HERE/perun_policy.py" heavy-exclusive-release >/dev/null 2>&1 || true; lock_drop "$LOCK" || true' EXIT  # a loud foreign-claim drop must not abort the rest of the cleanup
+trap 'stage_end $?; kill "$HB" 2>/dev/null; rm -f "$TRAIN_LAND_COPY"; [ -z "$OWNP" ] || rm -f "$LOG.pid"; [ "$gates" -eq 0 ] || python3 "$HERE/train_yield.py" record "$T" "$ALL" "$landed" "$(if [ -e "$LOG.red" ]; then echo red; elif [ -e "$LOG.flaky" ]; then cat "$LOG.flaky"; elif [ -e "$LOG.wall" ]; then echo timeout; fi)" "$HEADS" "$START" || true; rm -f "$LOG.red" "$LOG.flaky" "$LOG.wall"; split_report; clean_union_dirs; lock_drop "$PQ" || true; python3 "$HERE/perun_policy.py" heavy-exclusive-release >/dev/null 2>&1 || true; lock_drop "$LOCK" || true' EXIT  # a loud foreign-claim drop must not abort the rest of the cleanup
 # A landing train holds the push lock and is moving the base: wait it out before any gate work (a union composed mid-land is stale at its own land).
 lock_take "$PQ" "$PW" "$LT" || exit 1; lock_drop "$PQ"
 if [ -n "${CLEAN_ROOT:-}" ]; then  # start-of-train cleanup of your own finished work; never blocks the train
@@ -254,7 +254,7 @@ stale() {  # STALE_SELF_EXIT=shadow|enforce|off (default shadow): the repo file 
   if [ "${STALE_SELF_EXIT:-shadow}" = enforce ]; then git merge --abort 2>/dev/null || true; echo "STALE: $(basename "$SELF") changed on disk since this train started; locks and leases released, restart to run the new code" >&2; exit 6; fi
   [ -n "${STALE_SAID:-}" ] || { STALE_SAID=1; echo "SHADOW stale-self-exit: $(basename "$SELF") changed on disk; set STALE_SELF_EXIT=enforce to exit 6" >&2; }; }
 cancelled() { [ ! -e "$LOG.cancel" ] || { rm -f "$LOG.cancel"; git merge --abort 2>/dev/null || true; echo "CANCEL: $LOG.cancel found; locks and leases released, nothing landed" >&2; exit 6; }; }  # urgent stop (human operator or owner-approved tool only)
-tick() { cancelled; ! spent || defer "$(( (SECONDS - T0) / UN ))m of ${TB}m"; }  # wall clock only: bounds every gate, stage wait and per-PR bisect step
+tick() { cancelled; ! spent || { : >"$LOG.wall"; defer "$(( (SECONDS - T0) / UN ))m of ${TB}m"; }; }  # wall clock only: bounds every gate, stage wait and per-PR bisect step
 stg() { local m=${TRAIN_STAGE_TIMEOUT_MIN:-180} r; [ "$TB" -gt 0 ] || { echo "$m"; return; }; r=$((TB - (SECONDS - T0) / UN)); [ "$r" -ge 1 ] || r=1; { [ "$m" -eq 0 ] || [ "$r" -lt "$m" ]; } && echo "$r" || echo "$m"; }
 green() { printf '%s %s\n' "$B" "$U" >"$LOG.gu"; exit 0; }  # train() success: hand B/U to the lander
 # Keep the lease fresh (TTL by mtime). train() runs in a subshell, so name the script's shell as the holder (else getppid() is the subshell and renew is a no-op).

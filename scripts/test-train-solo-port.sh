@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SC="$ROOT/.claude/skills/agentic-delivery/scripts"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/dcr-test-train-solo-port.XXXXXX")"
 trap '[ -n "$WORK" ] && rm -r "$WORK" 2>/dev/null' EXIT
-export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null PERUN_HEAVY_DIR="$WORK/hv/heavy" PERUN_TRAIN_LEDGER="$WORK/ledger.jsonl" WORK SC
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null PERUN_WAIT_LEDGER="$WORK/lock-wait.jsonl" PERUN_HEAVY_DIR="$WORK/hv/heavy" PERUN_TRAIN_LEDGER="$WORK/ledger.jsonl" WORK SC
 unset TRAIN_PORT PORT TRAIN_SOLO_AFTER
 pass=0 fail=0
 ok() { if [ "$1" -eq 0 ]; then echo "PASS  $2"; pass=$((pass + 1)); else echo "FAIL  $2"; fail=$((fail + 1)); fi; }

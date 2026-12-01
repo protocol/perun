@@ -22,7 +22,10 @@ them as RED. To keep them unambiguous, a CMD that itself exits 75 or 124 is repo
 <pid cmd | unknown>" (the holder is only reported, never signalled; the commit is not allowed through).
 The timeout is stretched by max(1, load1/cores) (capped 3x) measured when the stage starts, so a busy host does not kill a healthy
 stage; --hook is never stretched. Timeout minutes: --timeout, else $PERUN_STAGE_TIMEOUT_MIN, else policy key `stage_timeout_min` (default 120); 0 = no limit.
-A malformed policy fails closed (exit 2). Side effects: one lease file under the heavy dir, refreshed every 10 minutes.
+A malformed policy fails closed (exit 2). While it waits for a slot or the train gate it prints "stage_run: stage NAME: queued Ns (REASON)" to stderr every
+PERUN_QUEUE_NOTE_SECS seconds (default 120, defined once in serial_gate.py); the DEFER lines and exit codes are unchanged. A wait of at least 1 s that ends
+(acquired or DEFER) appends one line to the wait ledger (PERUN_WAIT_LEDGER, else <git-common-dir>/lock-wait.jsonl; see train_yield.py).
+Side effects: one lease file under the heavy dir, refreshed every 10 minutes; the wait-ledger line.
 
 Port: a `train-*` stage (VERIFY_CMD, BROWSER_CMD, each RERUN_CMD run) gets TRAIN_PORT in its environment, a free loopback port picked per stage
 by binding port 0, and PORT set to the same number when the caller left it unset. Point the server at $TRAIN_PORT (or $PORT) instead of a
@@ -52,6 +55,8 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import host_probe  # noqa: E402
 import perun_policy as pp  # noqa: E402
+import serial_gate  # noqa: E402  (QUEUE_NOTE_SECS: the one definition of the queue-line interval)
+import train_yield  # noqa: E402  (record_wait: the one wait-ledger writer)
 
 DEFER, TIMEOUT = 75, 124
 
@@ -196,6 +201,8 @@ def main(argv=None) -> int:
         kind = f"{kind}@{w}"
     gate_wait = float(os.environ.get("PERUN_TRAIN_GATE_WAIT_SECS", max(0, (tmo * 60 if tmo > 0 else 1800) - 60)))  # train_gate hold, kept under the stage's own budget
     warned = held = False
+    last = t0  # last queue line (or the start of the wait)
+    gated = False  # the wait was ever held by the train gate (names the ledger line)
     kid = [None]
 
     def stop(sig, _frame):  # SIGTERM/SIGHUP, also during the slot wait: kill our stage group, drop a lease not yet owned by `finally`
@@ -228,12 +235,20 @@ def main(argv=None) -> int:
             leased = False
             break
         if held and time.time() - t0 >= gate_wait:
+            train_yield.record_wait("train-gate", time.time() - t0, "deferred")
             print(f"DEFER: stage {a.name}: train_gate held it {gate_wait:g}s ({why}); not run, retry later (exit {DEFER}, not a RED)", file=sys.stderr)
             return DEFER
         if not held and time.time() - t0 >= wait:
+            train_yield.record_wait("train-gate" if gated else "heavy-slot", time.time() - t0, "deferred")
             print(f"DEFER: stage {a.name}: heavy slots full after {wait:g}s; not run (exit {DEFER}, not a RED)", file=sys.stderr)
             return DEFER
+        gated = gated or held
+        if time.time() - last >= serial_gate.QUEUE_NOTE_SECS:  # a waiter on a slot is never silent (#1574)
+            last = time.time()
+            print(f"stage_run: stage {a.name}: queued {int(last - t0)}s ({why if held else 'heavy slots full'})", file=sys.stderr, flush=True)
         time.sleep(1)
+    if leased:
+        train_yield.record_wait("train-gate" if gated else "heavy-slot", time.time() - t0, "acquired")
     if a.probe:  # a slot was free: report that and give it back (the caller retakes it with its own stage_run)
         if leased:
             pp.heavy_release(d, pid)

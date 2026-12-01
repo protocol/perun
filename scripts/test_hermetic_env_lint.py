@@ -34,6 +34,13 @@ class Lint(unittest.TestCase):
         self.assertEqual(h.lint(tree({"test_a.py": "import probe\n"}, "scripts/test_a.py\n")), ([], []))
         self.assertEqual(h.lint(tree({"test_a.py": "import probe\nscrub_env\n"}, "scripts/test_a.py\n")), ([], ["scripts/test_a.py"]))
 
+    def test_wait_ledger_pin_required_and_never_baselined(self):
+        bad = "import subprocess\nsubprocess.run(['python3', 'stage_run.py'])\n"
+        self.assertEqual(h.lint(tree({"test_a.py": bad, "test_b.py": bad + "env = {'PERUN_WAIT_LEDGER': 'x'}\n", "test_c.py": bad + "# PERUN_WAIT_LEDGER\n"}))[0],
+                         ["scripts/test_a.py", "scripts/test_c.py"])
+        self.assertEqual(h.lint(tree({"test_a.py": bad.replace("stage_run", "job_lease")}, "scripts/test_a.py\n"))[0], ["scripts/test_a.py"])  # a baseline row does not exempt it
+        self.assertEqual(h.lint(tree({"test_a.py": bad.replace("stage_run", "serial_gate") + "scrub_env\n"}))[0], [])
+
     def test_missing_baseline_fails_closed(self):
         r = tree({})
         os.remove(os.path.join(r, "scripts/hermetic-env-baseline.tsv"))

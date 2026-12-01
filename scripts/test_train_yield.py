@@ -157,5 +157,66 @@ class T(unittest.TestCase):
         self.assertEqual(ty.sizes_since(self.p, 0), [3, 4, 1, 2])
 
 
+class Measure(unittest.TestCase):
+    """#1574 Measure items: wall-time p50, timeout share, lock waits. Every path is a temp path; no real ledger is read or written."""
+
+    def setUp(self):
+        d = tempfile.mkdtemp(prefix="ty-")
+        self.p, self.w = os.path.join(d, "l.jsonl"), os.path.join(d, "w.jsonl")
+        self.env = {**os.environ, "PERUN_TRAIN_LEDGER": self.p, "PERUN_WAIT_LEDGER": self.w}
+
+    def report(self, env=None):
+        r = subprocess.run([sys.executable, ty.__file__, "report"], env=env or self.env, capture_output=True, text=True, timeout=5)
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        return r.stdout.splitlines()
+
+    def test_report_prints_the_measures_after_the_existing_lines(self):
+        Path(self.p).write_text("\n".join([
+            '{"prs": ["1"], "landed": ["1"], "outcome": "", "start": 100, "at": 160}',
+            '{"prs": ["2"], "landed": [], "outcome": "timeout", "start": 100, "at": 700}',
+            '{"prs": ["3"], "landed": [], "outcome": "", "at": 800}',  # no start: not in the wall-time p50
+            '{"prs": ["4"], "landed": [], "outcome": "red", "start": 1, "at": 9999}',  # red: left out of everything
+        ]) + "\n")
+        Path(self.w).write_text('{"lock": "a", "waited_s": 2, "outcome": "acquired", "at": 1}\nnot json\n'
+                               '{"lock": "a", "waited_s": 10, "outcome": "deferred", "at": 2}\n')
+        out = self.report()
+        self.assertEqual(out[:3], ["trains started=3 landed=1 yield=0.33", "re-rides: none", "ok"])
+        self.assertEqual(out[3:], ["train wall time p50=330s over 2 trains", "train timeouts=1 of 3 (33%)", "lock waits count=2 p50=6s max=10s"])
+
+    def test_report_without_ledgers_prints_the_measures_without_error(self):
+        self.assertEqual(self.report(), ["trains started=0", "re-rides: none", "ok", "train wall time p50=none over 0 trains",
+                                        "train timeouts=0 of 0 (0%)", "lock waits count=0 p50=none max=0s"])
+        Path(self.p).write_text("")
+        Path(self.w).write_text("")
+        self.assertEqual(self.report()[3:], ["train wall time p50=none over 0 trains", "train timeouts=0 of 0 (0%)", "lock waits count=0 p50=none max=0s"])
+
+    def test_timeout_outcome_counts_as_a_ride_and_never_as_solo(self):
+        for i in range(3):
+            ty.record(self.p, f"t{i}", [7], [], "timeout", {7: "abc"})
+        self.assertEqual(ty.stats(self.p), (3, 0, {"7": 2}))
+        self.assertEqual(ty.solo(self.p, {"7": "abc"}, at=1), [])
+
+    def test_record_wait_appends_only_waits_of_a_second_or_more(self):
+        os.environ["PERUN_WAIT_LEDGER"] = self.w
+        self.addCleanup(os.environ.pop, "PERUN_WAIT_LEDGER", None)
+        ty.record_wait("long", 0.9, "acquired")
+        self.assertFalse(os.path.exists(self.w))
+        ty.record_wait("long", 1.0, "acquired")
+        ty.record_wait("long", 7.9, "deferred")
+        a, b = [json.loads(ln) for ln in Path(self.w).read_text().splitlines()]
+        self.assertEqual((a["lock"], a["waited_s"], a["outcome"], b["waited_s"], b["outcome"]), ("long", 1, "acquired", 7, "deferred"))
+        self.assertIsInstance(a["at"], int)
+
+    def test_record_wait_survives_an_unwritable_path_and_no_repo(self):
+        os.environ["PERUN_WAIT_LEDGER"] = os.path.join(self.w, "no", "such", "dir", "x.jsonl")
+        self.addCleanup(os.environ.pop, "PERUN_WAIT_LEDGER", None)
+        self.assertIsNone(ty.record_wait("long", 5, "acquired"))
+        os.environ.pop("PERUN_WAIT_LEDGER")
+        with tempfile.TemporaryDirectory() as nogit:  # outside a git repo with no env var: nothing recorded, no error
+            r = subprocess.run([sys.executable, "-c", f"import sys; sys.path.insert(0, {os.path.dirname(ty.__file__)!r}); import train_yield as t; t.record_wait('x', 5, 'acquired')"],
+                               cwd=nogit, env={**self.env, "PERUN_WAIT_LEDGER": "", "GIT_CEILING_DIRECTORIES": nogit}, capture_output=True, text=True, timeout=5)
+            self.assertEqual((r.returncode, r.stderr, os.listdir(nogit)), (0, "", []))
+
+
 if __name__ == "__main__":
     unittest.main()

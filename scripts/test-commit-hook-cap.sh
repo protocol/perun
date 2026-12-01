@@ -6,7 +6,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/dcr-test-hookcap.XXXXXX")"
 trap 'kill $(jobs -p) 2>/dev/null; [ -n "$WORK" ] && rm -rf "$WORK"' EXIT
-export PERUN_HEAVY_DIR="$WORK/heavy" PERUN_POLICY="$WORK/policy.json" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+export PERUN_WAIT_LEDGER="$WORK/lock-wait.jsonl" PERUN_HEAVY_DIR="$WORK/heavy" PERUN_POLICY="$WORK/policy.json" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 echo '{}' >"$WORK/policy.json"
 pass=0 fail=0
 ok() { if [ "$1" -eq 0 ]; then echo "PASS  $2"; pass=$((pass + 1)); else echo "FAIL  $2"; fail=$((fail + 1)); fi; }

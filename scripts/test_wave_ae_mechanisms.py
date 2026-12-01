@@ -35,7 +35,7 @@ class WaveAE(unittest.TestCase):
         self.assertIn("already exists", r.stderr)
 
     def test_run_dir_unique(self):
-        env = {**ENV, "PERUN_HEAVY_WAIT_SECS": "5", "PERUN_LANDING_DIR": str(self.d / "s"), "PERUN_HEAVY_DIR": str(self.d / "h")}
+        env = {**ENV, "PERUN_HEAVY_WAIT_SECS": "5", "PERUN_LANDING_DIR": str(self.d / "s"), "PERUN_HEAVY_DIR": str(self.d / "h"), "PERUN_WAIT_LEDGER": str(self.d / "lock-wait.jsonl")}
         rd = self.d / "run1"
         a = run(sys.executable, str(SD / "stage_run.py"), "--hook", "--run-dir", str(rd), "--", "true", env=env)
         self.assertEqual(a.returncode, 0, a.stderr)

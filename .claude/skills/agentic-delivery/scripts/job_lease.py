@@ -19,7 +19,8 @@ makes their resources differ even when something bypasses the lease.
       directory name. Name per-run resources `qa_db_$(job_lease.py suffix)` or `qa_db_$PERUN_RUN_SUFFIX`.
 
 Owner and agents honour the same lease by starting the long job through `job_lease.py run`. Side effects: creates the
-lease directory under the git common dir; deletes nothing.
+lease directory under the git common dir; deletes nothing. A wait of at least 1 s appends one line to the wait ledger
+(PERUN_WAIT_LEDGER, else <git-common-dir>/lock-wait.jsonl) through serial_gate; see train_yield.py.
 """
 from __future__ import annotations
 
