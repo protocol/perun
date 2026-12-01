@@ -152,6 +152,13 @@ batch.
   `node_modules`/vendor dirs in a tree another live process reads.
 - **A wait loop built on `pgrep -f <pattern>` can match itself** when its own command text contains the
   pattern, so it waits to its timeout. Anchor to the target's argv0 (`^bash /path/script.sh`) or track PIDs.
+  A substring match can also end the wait early on a fork of the awaited process's parent: a shell's fork
+  keeps the parent's whole command line until it execs, so the wait stops and the test asserts on state that
+  is not there yet. Filtering to the parent's children does not help, since the fork is one of them. Match
+  the whole command line (an exact-match option, or a pattern anchored at both ends) or wait on the pid the
+  start returned. The regression test forces the window: a step of about 1 s in the parent before the
+  awaited event, inside a subshell with a second command so it does not exec the sleep directly. A substring
+  match that only feeds a broader scan or confirms a known pid is safe; one that ends a wait is not.
 
 ### Committed generated docs plus a freshness check don't survive a merge train — generate at build time or serve on demand
 

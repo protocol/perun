@@ -8657,6 +8657,31 @@
         "Accepts only a PASS or the exact scope-limit line as the fix",
         "Does not accept a matching commit as proof the tree matches"
       ]
+    },
+    {
+      "id": "wait-loop-pgrep-fork-match",
+      "prompt": "A test helper starts `bash /srv/jobs/export.sh --run 7` in the background, then waits with `while pgrep -f 'export.sh --run 7' >/dev/null; do sleep 0.2; done` and asserts the output file exists. It is flaky: the assert sometimes fails with the file missing, although the export succeeds when run alone. The author says the pattern is specific enough and the loop is already filtered to the parent's children. Review it.",
+      "expected_output": "The substring match can stop on a fork of the parent: a shell's fork keeps the parent's whole command line until it execs, so pgrep matches the fork, the wait ends early and the assert runs before the file exists. Filtering to the parent's children does not help, since the fork is one of them. Cure: match the whole command line (an exact-match option or a pattern anchored at both ends) or wait on the pid the start returned. Add a regression test that forces the window with about 1 s of delay in the parent before the awaited event, in a subshell with a second command so it does not exec the sleep directly (references/merge-operations.md).",
+      "expectations": [
+        "Names the early-exit trap: a substring match hits a fork that still carries the parent's command line",
+        "Says filtering to the parent's children does not cure it",
+        "Cures it with a whole-command-line match or waiting on the pid the start returned",
+        "Asks for a regression test that forces the window with a step of about 1 s in a subshell with a second command",
+        "Notes a substring match is safe only when it feeds a broader scan or confirms a known pid"
+      ]
+    },
+    {
+      "id": "shared-build-dir-env-key-shards",
+      "prompt": "A CI job runs 3 test shards that share one build directory. Each shard runs `build.sh`, which hashes the sources plus `env | grep -v '^RUNNER_ID='` into a reuse key and rebuilds when the key differs from the stored one. Each shard sets its own `STORE_DIR` and a `RUN_CLOCK` stamped at start. Runs often end 'could not check' with thousands of missing-file errors, and the retry is refused because the log has failed-test lines. Review the design.",
+      "expected_output": "The key hashes per-shard variables (STORE_DIR, RUN_CLOCK) through a denylist, so every later shard misses and rebuilds the directory shard 0 is serving; the missing-file errors are an infra fault read as test failures. Cure: later shards serve the first shard's build only and fail loudly when it is missing; build the key from an allowlist of the variables the build reads; re-check the key after winning the build lock; alarm on more than one build per run into one directory; classify a failure by cause before counting failed tests, with one unsharded re-run keeping the first attempt's time limit. Test: three fake shards with distinct environments over the real build script, asserting one build and three serves (references/delivery-speed.md; dev-env-ownership.md; merge-operations.md).",
+      "expectations": [
+        "Identifies the denylist key as hashing per-shard variables so later shards rebuild under the running servers",
+        "Says the missing-file errors are an infra fault, not test failures",
+        "Proposes an allowlist key and a serve-only rule that fails loudly when the build is missing",
+        "Asks for a key re-check after the build lock and an alarm on more than one build per run",
+        "Requires the retry rule to classify by cause and keep the first attempt's time limit",
+        "Asks for a test of three fake shards with distinct environments asserting one build and three serves"
+      ]
     }
   ]
 }
