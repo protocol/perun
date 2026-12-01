@@ -35,6 +35,9 @@ def fake_remote(base: Path, tags=("v1.2.0", "v1.9.0", "v1.10.0")) -> Path:
     r = base / "remote"
     (r / "scripts").mkdir(parents=True)
     (r / "scripts/update-installed.sh").write_text(STUB)
+    (r / "docs/bench/run1").mkdir(parents=True)
+    (r / "docs/bench/run1/x.json").write_text("{}\n")
+    (r / "docs/standards-index.md").write_text("# index\n")
     sh("git", "init", "-q", "-b", "main", str(r))
     for t in tags:
         commit_tag(r, t)
@@ -189,6 +192,47 @@ class AutoUpdateTests(unittest.TestCase):
         while time.monotonic() < deadline and "updated" not in self.log():
             time.sleep(0.2)
         self.assertIn("updated 1.2.0 -> v1.10.0", self.log())
+
+
+class SparseBenchTests(unittest.TestCase):
+    """#2531: the cache clone never checks out docs/bench (classic non-cone sparse checkout)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        env = mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.tmp / "cache"), "HOME": str(self.tmp / "home")})
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("PERUN_POLICY", None)
+        self.remote = fake_remote(self.tmp)
+        self.proj = fake_installed(self.tmp, self.remote)
+        d = mock.patch.object(au, "delay_h", lambda t: 0)
+        d.start()
+        self.addCleanup(d.stop)
+        self.src = au.cache() / "src"
+
+    def test_fresh_clone_skips_docs_bench_and_still_updates(self):
+        self.assertEqual(au.run(self.proj), 0)
+        self.assertEqual((self.proj / ".claude/ran").read_text(), "1 v1.10.0\n")
+        self.assertFalse((self.src / "docs/bench").exists())
+        self.assertTrue((self.src / "docs/standards-index.md").is_file())
+
+    def test_preseeded_full_clone_loses_docs_bench_and_stays_clean(self):
+        sh("git", "clone", "-q", "--", str(self.remote), str(self.src))
+        self.assertTrue((self.src / "docs/bench/run1/x.json").is_file())
+        self.assertEqual(au.run(self.proj), 0)
+        self.assertFalse((self.src / "docs/bench").exists())
+        self.assertTrue((self.src / "docs/standards-index.md").is_file())
+        st = subprocess.run(["git", "-C", str(self.src), "status", "--porcelain"], capture_output=True, text=True)
+        self.assertEqual(st.stdout, "")
+
+    def test_later_release_adding_bench_files_keeps_them_absent(self):
+        self.assertEqual(au.run(self.proj), 0)
+        (self.remote / "docs/bench/run2").mkdir()
+        (self.remote / "docs/bench/run2/y.json").write_text("{}\n")
+        commit_tag(self.remote, "v1.11.0")
+        self.assertEqual(au.run(self.proj), 0)
+        self.assertEqual((self.proj / ".claude/ran").read_text().splitlines()[-1], "1 v1.11.0")
+        self.assertFalse((self.src / "docs/bench").exists())
 
 
 class CooldownAndSignerTests(unittest.TestCase):
