@@ -255,6 +255,17 @@
         "Plans around a one-unsent-draft-per-channel limit by sequencing",
         "Reports the destinations drafted, not the draft text"
       ]
+    },
+    {
+      "id": "doc-patch-figure-vs-measurement",
+      "prompt": "Your doc patch adds the line \"the suite runs 412 checks\". The measurement output you saved says 409 checks. Before you hand the patch to review, what do you do?",
+      "expected_output": "Run communication-structure/scripts/doc_figures.py --base <base> --source <measurement file>. It flags 412 as a figure not in the source. Fix the doc to the measured 409 and re-run until it exits 0.",
+      "expectations": [
+        "Runs doc_figures.py with the measurement output as --source",
+        "Reads the flag on 412 as a figure not in the source",
+        "Changes the doc to the measured 409 rather than the source or the script",
+        "Re-runs the check until it exits 0"
+      ]
     }
   ]
 }

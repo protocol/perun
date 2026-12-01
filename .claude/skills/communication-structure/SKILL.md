@@ -92,7 +92,7 @@ gave one; if two are live, name both and who decides.
 1. Read line 1 alone. Does it stand as the whole message? If not, promote it.
 2. Count the asks. More than one → split, or pick the one that blocks the reader.
 3. Every paragraph after the first changes what the reader does, or it's cut.
-4. Every number, date and name is in the source. Run `comms_lint.py`.
+4. Every number, date and name is in the source. Run `comms_lint.py`. For a doc patch, run `scripts/doc_figures.py --base <base> --source <file>`.
 5. To test a draft as a reader, run `scripts/reader_check.py` with a question set from
    `evals/reader-checks.json` (decision, headline figure, costs and consequence answerable from the text alone).
 
