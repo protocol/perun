@@ -46,12 +46,17 @@ In order, first hit wins:
    step: `load1` > cores is `HOLD load-high` unless CPU idle is known and >= 25% (IO-inflated load; load1 alone is the fallback when idle is unreadable), and the free-RAM veto in
    step 2 already defers it when RAM is low. Unreadable load never holds.
 7. Otherwise `SPAWN`.
+8. **Usage window (opt-in, `--window-limit N`).** N is a weighted-token budget per 5-hour window, the same unit as
+   `token_report.py --limit` (never guessed). It reads the newest session's active window (`token_report.burn_blocks`)
+   and prints `SPAWN window=<minutes>` (minutes to exhaustion if one more lane joins at today's per-lane burn). When
+   that is shorter than the minutes to the reset it is `HOLD window`; budget set but usage unreadable is
+   `COULD_NOT_CHECK window`. Without the flag nothing changes. Ceiling: one session's lanes, not the whole account.
 
 USAGE
 -----
   host_probe.py --lane-type {cpu,io,light,heavy} [--canary CMD --baseline-file F]
                 [--live-lanes N --max-lanes N] [--per-lane-disk-bytes N]
-                [--sample-interval SECONDS] [--swap-used-pct-hold PCT] [--why]
+                [--sample-interval SECONDS] [--swap-used-pct-hold PCT] [--window-limit N [--session F]] [--why]
   host_probe.py --selftest
 
 `--swap-used-pct-hold PCT` (off by default) adds an absolute swap ceiling after the trend check: swap used at
@@ -121,6 +126,52 @@ def decide(*, swap_samples: tuple, free_ram_pct: float | None, lane_type: str,
     if max_lanes is not None and live_lanes is not None and live_lanes >= max_lanes:
         return "HOLD lane-cap"
     return "SPAWN"
+
+
+def window_verdict(bb: dict | None, limit: float) -> str:
+    """`SPAWN window=<min>`, `HOLD window` or `COULD_NOT_CHECK window` from a `token_report.burn_blocks` result and a window budget.
+
+    One more lane is modelled as adding the measured per-lane burn (window burn x lane share / lanes open); with no lane open
+    nothing is added. Too early in the window to project is `SPAWN` with no minutes unless the window is already spent."""
+    if not bb or not bb.get("blocks"):  # no usage blocks at all (empty or unparsable transcript) is not "fresh"
+        return "COULD_NOT_CHECK window"
+    act = bb.get("active")
+    if not act:
+        return "SPAWN window=fresh"  # newest window ended: usage reset
+    if act["weighted"] >= limit:
+        return "HOLD window"
+    if act["burn_per_min"] is None:
+        return "SPAWN window=early"
+    blk = bb["blocks"][-1]
+    lanes = blk["peak_lanes"]
+    rate = act["burn_per_min"] * (1 + (blk["lane_share"] / lanes if lanes else 0))
+    eta = (limit - act["weighted"]) / rate if rate > 0 else None
+    if eta is None:
+        return "SPAWN window=idle"
+    return "HOLD window" if eta < act["remaining_min"] else f"SPAWN window={round(eta)}min"
+
+
+def read_window(limit: float, session: str | None = None) -> dict | None:
+    """`burn_blocks` for the session (default: newest transcript of this directory's Claude project); None when unreadable."""
+    try:
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "agentic-ceo", "scripts"))
+        import token_report as tr
+        if session is None:
+            d = os.path.join(tr.user_config_dir(), "projects", re.sub(r"[^A-Za-z0-9]", "-", os.path.abspath(".")))
+            session = max((os.path.join(d, f) for f in os.listdir(d) if f.endswith(".jsonl")), key=os.path.getmtime)
+        return tr.build_report(session, None, limit=limit)["burn_blocks"]
+    except Exception:  # fail closed: the caller turns None into COULD_NOT_CHECK
+        return None
+
+
+def window_gate(verdict: str, limit: float | None, session: str | None = None) -> str:
+    """Apply the opt-in window check to a `SPAWN` verdict; any other verdict, or no budget, passes through unchanged."""
+    if limit is None or verdict != "SPAWN":
+        return verdict
+    try:
+        return window_verdict(read_window(limit, session), limit)
+    except Exception:  # fail closed: a malformed burn_blocks must not escape as a traceback (exit 1 = HOLD)
+        return "COULD_NOT_CHECK window"
 
 
 def exit_code(verdict: str) -> int:
@@ -304,6 +355,8 @@ def main(argv: list | None = None) -> int:
     parser.add_argument("--per-lane-disk-bytes", type=int, help="measured disk footprint of one heavy lane")
     parser.add_argument("--swap-used-pct-hold", type=float,
                         help="optional absolute ceiling: HOLD swap-level when swap used >= PCT of swap total (off by default)")
+    parser.add_argument("--window-limit", type=float, help="weighted-token budget per 5h window (token_report.py --limit): adds the usage-window check")
+    parser.add_argument("--session", help="transcript for --window-limit (default: newest of this directory's Claude project)")
     parser.add_argument("--why", action="store_true", help="after the verdict line, print the readings and top 3 CPU processes")
     parser.add_argument("--selftest", action="store_true")
     args = parser.parse_args(argv)
@@ -311,6 +364,8 @@ def main(argv: list | None = None) -> int:
         return _selftest()
     if args.canary and not args.baseline_file:
         parser.error("--canary needs --baseline-file")
+    if args.window_limit is not None and not args.window_limit > 0:
+        parser.error("--window-limit must be above 0")
     readings: dict = {}
     # `.perun/policy.json` (perun_policy.py): local_cpu sets the lane cap when the caller gave none; a numeric
     # local_ram raises the free-RAM floor (never lowers it: the ~15% veto is a ceiling maximize must not pass).
@@ -330,6 +385,7 @@ def main(argv: list | None = None) -> int:
     verdict = probe(args.lane_type, args.canary, args.baseline_file, args.sample_interval,
                     args.live_lanes, max_lanes, args.per_lane_disk_bytes, args.swap_used_pct_hold, readings,
                     ram_floor)
+    verdict = window_gate(verdict, args.window_limit, args.session)
     print(verdict)
     if args.why:
         print("\n".join(format_why(readings)))
