@@ -90,6 +90,8 @@ mergeable PRs as false conflicts (issue #1139). `merge_train.py`
 (agentic-delivery's `scripts/`) runs this section: plan, one union verify, bisection, `#N +D marker=…`
 lines, flaky retry with bounded backoff, and a dry-run merge that halts on a moved base and never pushes.
 `--apply` still needs the integration owner or a recorded standing grant.
+A one-order union sees only the conflicts that order meets; `conflict_graph.py` (same `scripts/`) merges every pair of heads that share a changed file, reports each conflicting pair, and
+suggests batches outside a greedy vertex cover. It chain-checks batch 1 as objects only, since pairwise clean is not union clean (issue #2559).
 
 ### Bisect by single-PR merge and the narrowest failing spec set — never a full train re-run per guess
 
