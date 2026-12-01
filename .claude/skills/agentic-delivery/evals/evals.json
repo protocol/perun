@@ -3248,6 +3248,28 @@
         "Notes that drop records must name the failing spec ids for this to work",
         "Triages failures with solo re-runs on the base and subtracts base-red ones instead of blaming the PR"
       ]
+    },
+    {
+      "id": "recut-keeps-reviewed-kill-count",
+      "prompt": "Review approved a fix for Acme Ledger after killing 11 of 11 mutants. A gate rejected two fixture hosts, so a fixer lane re-cut the patch, deleted two tests it could not rewrite and handed back \"gate clean, tests green\". What does the coordinator do?",
+      "expected_output": "Refuses the re-cut: it must name the mutant set review used and hand back killed X of Y, and 9 of 11 is lower than 11 of 11; green tests are not enough. The tests that need a gate-rejected value get an exact reviewed gate entry (no wildcard) landed as its own change first, and the patch is held until it lands (verification-handback.md).",
+      "expectations": [
+        "Refuses the re-cut because its kill count is lower than review's",
+        "Requires the hand-back to name the mutant set and state killed X of Y",
+        "States green tests, lint and the gate are not sufficient",
+        "Lands an exact reviewed gate entry, no wildcard, as its own change and holds the patch until then"
+      ]
+    },
+    {
+      "id": "selector-fallback-never-sliced",
+      "prompt": "A proposed pre-push check for Acme Shop runs browser specs by keeping the first 25 entries of the selector's list. When the selector cannot map a change it lists all 1,100 specs in directory order. The check fails on the raw exit code, and one of those 25 specs is already red on main. What do you require?",
+      "expected_output": "Never slice the fallback list: it runs the full suite or skips visibly with the reason, since 25 of 1,100 is a fixed slice chosen without regard to the change. Each failing spec is judged against a base-branch run, and one already red on main is reported as pre-existing instead of refusing the push (merge-queue-worktrees.md, affected-only selection).",
+      "expectations": [
+        "Rejects capping the selector's everything fallback to the first 25 entries",
+        "Requires running the full suite or a visible skip that prints the reason",
+        "Judges each failure against a base-branch run",
+        "Reports a spec already red on the base as pre-existing and does not refuse the change"
+      ]
     }
   ]
 }

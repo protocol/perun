@@ -18,6 +18,11 @@ the checklist.
    logged with a stable error *class* (not a secret-bearing body)?
 3. **Crash mid-job.** For long runners: is there a cursor/checkpoint?
    append-only progress? resume that does not double-apply side effects?
+   **Restored state:** when a resume or retry path restores saved state (an exit code, a verdict, a
+   failure list), list every reader of it and check each against the restore point; a reader before
+   the restore sees the fresh default (0/empty), which reads as green (e.g. a step that clears a
+   "base is red" marker on a re-run's stale 0). Restore before the first consumer that acts on it,
+   not only before the last; a record saved before the change has no value, so the restore is a no-op.
 4. **Missing credential / feature off.** Does the integration become a **clean
    no-op**, or does it throw halfway / write half a record / bill a partial call?
    **Soft-no-op persistence:** returning `[]` / empty rows is clean only if the

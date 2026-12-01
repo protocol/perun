@@ -8522,6 +8522,39 @@
         "States that a mitigation lowers severity but never clears a finding, and that only a guard that blocks the input drops it",
         "Does not list the candidate under Checked and cleared"
       ]
+    },
+    {
+      "id": "prescan-parity-with-gate",
+      "prompt": "Review a diff to Acme Tools' commit hook. A fast privacy pre-scan (hooks/prescan.sh:12) runs `git diff --cached` through the scanner as one blob named `staged.diff`, and loads its allowlist from the main checkout (hooks/prescan.sh:8) while commits happen in linked worktrees. The full gate (scripts/gate.sh:40) scans each file by its real path and reads the allowlist from the repo being committed. Two PRs whose worktree gate was clean were refused at commit after an allowlist PR merged but the main checkout was not pulled. What do you report?",
+      "expected_output": "Reports the pre-scan as a second, divergent implementation of the gate: it reads config from another checkout (hooks/prescan.sh:8) instead of the index, and scans the diff as one blob under a placeholder name so per-path rules differ, so its verdict differs from the gate's on the same change (false refusals now, a missed hit once exemptions widen). Fix: call the gate's own per-file function on each staged path under its real name, read config via the index (git show :path), and add a parity test (pre-scan verdict equals gate verdict). References/parallel-audit.md, canonical path->gate manifest bullet.",
+      "expectations": [
+        "Flags that the pre-scan loads its allowlist from the main checkout (hooks/prescan.sh:8) rather than the tree being committed",
+        "Flags that the staged diff is scanned as one blob under a placeholder name, so per-path rules differ from the full gate",
+        "States that a pre-scan verdict that differs from the gate's is the finding",
+        "Recommends calling the gate's own per-file function on each staged path under its real name and reading config from the index, with a parity test"
+      ]
+    },
+    {
+      "id": "resume-restore-stale-default-reader",
+      "prompt": "Review a diff to Acme Train's merge-train runner. After an API outage the runner re-runs itself and reuses round 0's saved results. The saved gate exit code is restored from the record at train.sh:210, just before the merge step. Round 0's full-suite gate was red, so the base-red marker was set. On the re-run the exit code variable starts at 0, and train.sh:150 clears the base-red marker whenever that variable is 0. The new test only checks the merge step. What do you report?",
+      "expected_output": "Reports a false-green: on the re-run the reader at train.sh:150 runs before the restore at train.sh:210, sees the fresh default 0 and clears the base-red marker, so later trains stop treating the base as red. The fix covered only the merge step. Lists every reader of the exit code in the retry path and checks each against the restore point, restores before the first consumer that acts on it, and adds a test that reaches the marker step and fails on the old code (references/reliability-error-handling.md, crash/resume item).",
+      "expectations": [
+        "Identifies that train.sh:150 reads the exit code before the restore at train.sh:210 and sees the default 0",
+        "Names the consequence: the base-red marker is cleared on the re-run, a false green",
+        "Says to list every reader of the restored state and check each against the restore point, not only the merge step",
+        "Notes the existing test does not reach the marker step and must fail on the unfixed code"
+      ]
+    },
+    {
+      "id": "guard-skip-env-in-test-helper",
+      "prompt": "Review a diff in Acme Billing that adds a pre-push guard. scripts/prepush_guard.sh exits 0 when ACME_SKIP_GUARD is set and runs the spec command from ACME_SPEC_CMD. The shared helper tests/helpers.sh used by all 20 wrapper tests exports ACME_SKIP_GUARD=1. CI is green. What do you report?",
+      "expected_output": "A finding: the skip variable and command override are bypasses, and the shared helper sets the skip, so the 20 green tests never run the guard and no test covers refuse or could-not-run (references/testing-situational.md). Fix: drop the switches, run pinned tools, one test per outcome (pass, refuse, could not run) against stubs with the variable unset.",
+      "expectations": [
+        "Flags ACME_SKIP_GUARD and ACME_SPEC_CMD as bypasses of the guard",
+        "Notes the shared helper sets the skip so the wrapper tests never reach the check",
+        "Requires one test per outcome (pass, refuse, could not run) against stubbed tools with the variable unset",
+        "Asks for tools run from pinned paths and any remaining operator switch listed with a reason"
+      ]
     }
   ]
 }

@@ -551,6 +551,11 @@ the fan-out's *shape***, reported **once** with a remedy — not one finding per
   drift that drops a **security/privacy or correctness** gate on any surface inherits its severity
   from the gate-coverage / confidentiality canon (like the fail-open filter above), **not** this
   cost section's *Medium at most*; the pure cost/DX residue is Medium.
+  A hook's fast **pre-scan** is a surface too: it calls the gate's **own per-file function** on each
+  staged path under its **real name** (never the whole diff as one blob under a placeholder name) and
+  reads its config (allowlist, exemptions) from the tree being committed (the index, e.g.
+  `git show :path`), never a parallel copy or another checkout; a pre-scan verdict that differs
+  from the gate's on the same change is the finding (false refusals, or a hit let through).
 
 **State the residual risk — not optional.** Staged CI trades **coverage for cost**:
 the cheap path-filtered gate **will not catch browser-only regressions** until the
