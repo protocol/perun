@@ -82,11 +82,15 @@ class Reap(Base):
         got, err = self.reap(a)
         self.assertIsNone(got); self.assertIn("ignored", err); self.assertTrue(os.path.exists(a + "/.env"))
 
-    def test_unpushed_commit_or_no_upstream_kept(self):
-        a = self.mk("a"); git(a, "commit", "-q", "--allow-empty", "-m", "new")
-        self.assertIsNone(self.reap(a)[0])
-        b = self.mk("b", push=False); git(b, "branch", "--unset-upstream")
-        self.assertIsNone(self.reap(b)[0]); self.assertTrue(os.path.isdir(a) and os.path.isdir(b))
+    def test_unpushed_or_pushed_commit_rules(self):
+        a = self.mk("a"); git(a, "commit", "-q", "--allow-empty", "-m", "new")  # pushed with -u, then a new local commit
+        self.assertIsNone(self.reap(a)[0]); self.assertTrue(os.path.isdir(a))
+        b = self.mk("b", push=False)  # no commits, never pushed
+        self.assertEqual(self.reap(b)[0], b)
+        c = self.mk("c", push=False); git(c, "commit", "-q", "--allow-empty", "-m", "new")  # one commit, never pushed
+        self.assertIsNone(self.reap(c)[0]); self.assertTrue(os.path.isdir(c))
+        d = self.mk("d", push=False); git(d, "commit", "-q", "--allow-empty", "-m", "new"); git(d, "push", "-q", "origin", "lane/d")
+        self.assertEqual(self.reap(d)[0], d)  # pushed without -u
 
     def test_shared_cwd_other_agent_kept(self):
         a = self.mk("a", agent="parent")
