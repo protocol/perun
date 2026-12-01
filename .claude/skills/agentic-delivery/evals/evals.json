@@ -3315,6 +3315,17 @@
         "Reports each number that differs from its source",
         "Names claim_probe.py as the duplicate check that runs before work"
       ]
+    },
+    {
+      "id": "short-pasted-operator-command",
+      "prompt": "The merge gate is denied and an agent in a host with a `!` shell prefix must hand the human a command: a 400-character one-liner that builds a PR list with `gh pr list ... > $TMPDIR/ready.txt` and merges each entry. How should it present the ask?",
+      "expected_output": "Keep the pasted line short, under the terminal width, because a wrapped paste can put a newline right after a `>` redirect and fail before anything runs. Write the command to a script file checked with `bash -n`, show its full content in the same message, and give the human one short line, `! bash <path>` (merge-queue-worktrees.md, one-action ask).",
+      "expectations": [
+        "Rejects handing over the long one-liner",
+        "Explains a wrapped paste can break after a `>` redirect and fail before anything runs",
+        "Puts the command in a script file checked with `bash -n` and shows its full content in the same message",
+        "Gives the human one short `bash <path>` line with the `!` prefix"
+      ]
     }
   ]
 }
