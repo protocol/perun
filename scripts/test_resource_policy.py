@@ -125,9 +125,45 @@ class ShareLearning(unittest.TestCase):
         self.assertEqual((rec["status"], rec["url"]), ("created", "https://example.com/i/9"))
         self.assertNotIn("pr create", sent)
 
+    def share_notty(self, text, *extra):
+        return run([sys.executable, str(CT / "share_learning.py"), "--text", text, *extra],
+                   env=self.env, stdin=subprocess.DEVNULL)
+
     def test_approve_without_tty_refused(self):
-        self.assertEqual(self.share("Gates drift under load", "--approve").returncode, 3)
-        self.assertFalse(self.created())
+        r = self.share_notty("Gates drift under load", "--approve")
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("https://github.com/protocol/perun/issues/new?title=", r.stdout)
+        self.assertFalse(self.calls.exists())
+
+    def test_ask_without_tty_prints_issue_link(self):
+        r = self.share_notty("Gates drift under load")
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("issues/new?title=Gates+drift+under+load&body=Gates+drift+under+load", r.stdout)
+        self.assertFalse(self.calls.exists())
+
+    def test_ask_without_tty_gate_refusal_prints_no_link(self):
+        (self.d / ".banlist.local.txt").write_text("(\n")  # invalid regex: prefile_check fails closed
+        r = self.share_notty("Gates drift under load")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("issues/new", r.stdout)
+        self.assertFalse(self.calls.exists())
+
+    def test_ask_without_tty_allowed_other_repo_link_and_streams(self):
+        r = self.share_notty("Gates drift under load", "--repo", "other/repo", "--allow-repo", "other/repo")
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("https://github.com/other/repo/issues/new?title=", r.stdout)
+        self.assertNotIn("protocol/perun/issues/new", r.stdout)
+        self.assertNotIn("--approve", r.stdout)
+        self.assertIn("learning_to_pr.py", r.stderr)  # OFFER_PR
+        self.assertFalse(self.calls.exists())
+
+    def test_ask_without_tty_long_body_prints_plain_link_and_draft(self):
+        r = self.share_notty("Gates drift. " + "word " * 3000)
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("open https://github.com/protocol/perun/issues/new and paste", r.stdout)
+        self.assertNotIn("issues/new?", r.stdout)
+        self.assertIn("word word", r.stdout)
+        self.assertFalse(self.calls.exists())
 
     def _approve_on_tty(self, answer):
         import pty
