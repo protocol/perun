@@ -105,6 +105,7 @@ CONFLICT = 3
 START = "<!-- board-state:start -->"
 END = "<!-- board-state:end -->"
 RECENT_DECISIONS = 5
+REVIEW_WINDOW = 20
 
 
 class MarkerError(Exception):
@@ -118,7 +119,7 @@ def fold(comments: list, now: datetime) -> dict:
     Only posts whose header parses with zero grammar errors change state.
     """
     st = {"max_id": 0, "counts": {"typed": 0, "chatter": 0, "untyped": 0, "malformed": 0},
-          "claims": {}, "contested": [], "ignored": [], "issues": {}, "questions": {}, "decisions": [], "audits": {}}
+          "claims": {}, "contested": [], "ignored": [], "issues": {}, "questions": {}, "decisions": [], "audits": {}, "reviews": []}
     for c in sorted(comments, key=lambda c: c["id"]):
         st["max_id"] = max(st["max_id"], c["id"])
         post = bc.parse_header(bc.first_line(c["body"]))
@@ -185,6 +186,8 @@ def _apply(st: dict, c: dict, post: dict) -> None:
     elif ptype == "AUDIT":
         for ref in refs:
             st["audits"][ref] = {"verdict": fields["verdict"], "sha": fields["sha"], "agent": agent, "id": cid}
+    elif ptype == "REVIEW":
+        st["reviews"].append({"id": cid, "verdict": fields["verdict"], "resolved": int(fields["resolved"])})
     if ptype == "QUESTION" or (ptype == "BLOCKER" and fields.get("gate") == "owner"):
         st["questions"][cid] = {"agent": agent, "type": ptype, "refs": post["refs"], "gated": fields.get("gate") == "owner",
                                 "text": bc.snippet(c["body"], True), "answered_by": 0}
@@ -282,6 +285,11 @@ def render(st: dict) -> str:
     recent = st["decisions"][-RECENT_DECISIONS:]
     out += [f"- comment {cid} - agent:{agent} refs:{refs}{f' of:{of}' if of else ''}: {text}"
             for cid, agent, refs, of, text in recent] or ["- none"]
+    last = sorted(st["reviews"], key=lambda r: r["id"])[-REVIEW_WINDOW:]
+    if last:
+        n = sum(r["verdict"] == "changes" or r["resolved"] > 0 for r in last)
+        out += ["", f"Review yield: {n} of the last {len(last)} reviews changed the patch (verdict changes or resolved > 0); "
+                    "closed, unmerged PRs are not counted."]
     out.append(END)
     return "\n".join(out)
 
@@ -659,6 +667,17 @@ def _selftest() -> int:
               and "`web/cart` - gap" in section and "`#4` - na" in section)
         return ok, section or text
 
+    def review_yield_line():
+        def rv(cid, verdict, resolved):
+            sha = "a" * 40
+            return _c(cid, cid, f"[agent:r] REVIEW refs:#9 sha:{sha} branch:lane/x verdict:{verdict} resolved:{resolved}\nok")
+        none = rendered(_fixture())
+        three = rendered([rv(1, "approve", 0), rv(2, "approve", 2), rv(3, "changes", 0)])
+        many = rendered([rv(i, "changes" if i <= 5 else "approve", 0) for i in range(1, 26)])
+        ok = ("Review yield" not in none and "Review yield: 2 of the last 3 reviews" in three
+              and "Review yield: 0 of the last 20 reviews" in many)
+        return ok, three
+
     def backlog_view():
         st = fold(audit_fixture(), now)
         lines = backlog(st, head)
@@ -735,6 +754,7 @@ def _selftest() -> int:
         ("renewal-keeps-first-claim", renewal_keeps_first_claim),
         ("contests-die-with-the-tenure", contests_die_with_the_tenure),
         ("release-rule-needed-cases", release_rule_needed_cases),
+        ("review-yield-line", review_yield_line),
         ("write-appends-then-idempotent", write_appends_then_idempotent),
         ("write-replaces-between-markers-only", write_replaces_between_markers_only),
         ("malformed-markers-refused", malformed_markers_refused),

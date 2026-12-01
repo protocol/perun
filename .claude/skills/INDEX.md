@@ -125,6 +125,7 @@ Run `python3 <skill>/scripts/<name>` (`bash` for `.sh`). `name: purpose — argu
 - reader_check.py: Reader-accuracy check: can a reader answer fixed factual… — --checks evals/reader-checks.json --id…
 - status_update_lint.py: check a leadership status update against… — --file F
 - status_vocab_lint.py: flag unverified "live"/"done" claims in a human-facing update. — --file F
+- No documented CLI: doc_figures.py
 
 ### contribution
 - learning_to_pr.py: turn one downstream field lesson into a LOCAL upstream-PR… — (--text T | --file F) [--title T]…
