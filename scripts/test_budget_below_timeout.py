@@ -5,7 +5,8 @@ Checks every workflow file: each step `timeout-minutes` and each inline `timeout
 (seconds) is below its job's `timeout-minutes`, and the heavy-lease wait default is below
 the merge_train per-gate timeout. A budget at or above its ceiling never fires first.
 """
-import glob, re, sys
+import glob, os, re, sys
+os.environ.setdefault("PERUN_WAIT_LEDGER", os.devnull)  # reads source text only; a stray job_lease wait never reaches the real ledger
 
 fails = []
 n_inner = 0

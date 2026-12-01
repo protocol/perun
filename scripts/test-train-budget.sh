@@ -58,6 +58,11 @@ out=$(run VERIFY_CMD="bash $WORK/green.sh" BROWSER_CMD="true"); rc=$?
 [ $rc -eq 0 ] && [ "$(wc -l <"$WORK/merged.log" | tr -d ' ')" = 2 ] && ! grep -q DEFER <<<"$out"
 ok $? "control: a green train under the default budget still lands both PRs"
 
+: >"$WORK/traintt.log.wall"  # stale marker from a train killed after its budget tick: the next train must not inherit "timeout"
+out=$(run VERIFY_CMD="bash $WORK/green.sh" BROWSER_CMD="true"); rc=$?
+[ $rc -eq 0 ] && [ -s "$R/.git/train-yield.jsonl" ] && ! tail -n 1 "$R/.git/train-yield.jsonl" | grep -q timeout
+ok $? "wall marker: a stale .wall from a killed train is cleared at start, the next green train is not recorded as timeout"
+
 printf '1\tother\n' >"$WORK/fixmap"
 out=$(run VERIFY_CMD="bash $WORK/green.sh" BROWSER_CMD="true" FIX_MAP="$WORK/fixmap" FIXES_COVER=enforce); rc=$?
 [ $rc -eq 4 ] && grep -q 'DEFER: fixes do not cover.*uncovered (lane these first): base1' <<<"$out" && [ ! -s "$WORK/merged.log" ] && ! grep -q GREEN <<<"$out"

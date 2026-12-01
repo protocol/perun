@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SR="$ROOT/.claude/skills/agentic-delivery/scripts/stage_run.py"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/dcr-test-train-gate.XXXXXX")"
 trap 'kill $(jobs -p) 2>/dev/null; [ -n "$WORK" ] && rm -rf "$WORK"' EXIT
-export PERUN_HEAVY_DIR="$WORK/heavy" PERUN_POLICY="$WORK/policy.json" PERUN_TRAIN_GATE_WAIT_SECS=2
+export PERUN_WAIT_LEDGER="$WORK/lock-wait.jsonl" PERUN_HEAVY_DIR="$WORK/heavy" PERUN_POLICY="$WORK/policy.json" PERUN_TRAIN_GATE_WAIT_SECS=2
 pass=0 fail=0
 ok() { if [ "$1" -eq 0 ]; then echo "PASS  $2"; pass=$((pass + 1)); else echo "FAIL  $2"; fail=$((fail + 1)); fi; }
 lease() { mkdir -p "$PERUN_HEAVY_DIR"; echo "$1 ${3:-$(date +%s)} $2" >"$PERUN_HEAVY_DIR/$1"; }

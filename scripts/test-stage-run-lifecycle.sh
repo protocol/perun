@@ -13,7 +13,7 @@ SD="$ROOT/.claude/skills/agentic-delivery/scripts"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/dcr-test-lifecycle.XXXXXX")"
 trap 'kill $(jobs -p) 2>/dev/null; [ -n "$WORK" ] && rm -rf "$WORK"' EXIT
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null WORK SD
-export PERUN_HEAVY_DIR="$WORK/hv/heavy" PERUN_POLICY="$WORK/policy.json" PERUN_FINDING_LOG="$WORK/force.log"
+export PERUN_WAIT_LEDGER="$WORK/lock-wait.jsonl" PERUN_HEAVY_DIR="$WORK/hv/heavy" PERUN_POLICY="$WORK/policy.json" PERUN_FINDING_LOG="$WORK/force.log"
 echo '{"tokens": 1, "stage_timeout_min": 1}' >"$WORK/policy.json"  # exactly one heavy slot
 mkdir -p "$WORK/bin" "$PERUN_HEAVY_DIR"
 printf '%s\n' '#!/bin/sh' '[ "$1 $2 $3" = "-o lstart= -p" ] && kill -0 "$4" 2>/dev/null && echo "T$4" && exit 0' 'exit 1' >"$WORK/bin/ps"

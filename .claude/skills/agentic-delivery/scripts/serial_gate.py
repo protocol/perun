@@ -169,6 +169,10 @@ USAGE
   serial_gate.py run --lock-dir /tmp/x.lock -- pytest -k foo
   serial_gate.py run --singleton --lock-dir /tmp/watchdog.lock --build-id "$(git rev-parse HEAD)" -- ./watchdog.sh
   serial_gate.py --selftest
+
+Wait ledger (#1574): a wait for the lock or a slot that lasted at least 1 s appends one {"lock","waited_s","outcome","at"} line
+(outcome "acquired" or "deferred" on timeout) to env PERUN_WAIT_LEDGER, else <git-common-dir>/lock-wait.jsonl (train_yield.record_wait;
+see train_yield.py); a failed append never fails or delays the lock.
 """
 from __future__ import annotations
 
@@ -217,6 +221,18 @@ except ValueError:
     QUEUE_NOTE_SECS = 120.0
 if not 0 < QUEUE_NOTE_SECS < float("inf"):  # 0, negative, nan, inf: fall back
     QUEUE_NOTE_SECS = 120.0
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I drops the script dir; same setup as stage_run.py
+
+
+def _note_wait(lock_dir: str, start: float, outcome: str) -> None:
+    """Append the finished wait to the wait ledger (train_yield.record_wait: waits of at least 1 s only). Never raises."""
+    try:
+        import train_yield
+        train_yield.record_wait(os.path.basename(lock_dir.rstrip("/")), time.monotonic() - start, outcome)
+    except Exception:  # noqa: BLE001 - the ledger must never fail or delay the lock
+        pass
+
+
 _RETRY_BACKOFF_CAP = 30.0  # ceiling on --retry's per-attempt backoff (#1127: bounded, never unbounded)
 
 
@@ -470,6 +486,7 @@ def acquire_slot(lock_dir: str, slots: int, timeout: float) -> tuple[int, int]:
             fd = os.open(_slot_lock_path(lock_dir, index, slots), os.O_RDWR | os.O_CREAT, 0o644)
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                _note_wait(lock_dir, start, "acquired")
                 return fd, index
             except BlockingIOError:
                 holder = _holder(fd)  # the last busy slot's owner, for the queue line
@@ -479,6 +496,7 @@ def acquire_slot(lock_dir: str, slots: int, timeout: float) -> tuple[int, int]:
                 os.close(fd)
                 raise
         if time.monotonic() >= deadline:
+            _note_wait(lock_dir, start, "deferred")
             raise LockTimeout(f"timed out after {timeout}s waiting for a free slot (0..{slots - 1}): {lock_dir}")
         last = _queue_note(lock_dir, start, last, holder)
         time.sleep(min(delay, _POLL_CAP) + random.uniform(0, delay * 0.1))
@@ -530,6 +548,7 @@ def acquire_lock(lock_dir: str, timeout: float) -> int:
     while True:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _note_wait(lock_dir, start, "acquired")
             return fd
         except BlockingIOError:
             pass  # held by another process right now — keep polling
@@ -539,6 +558,7 @@ def acquire_lock(lock_dir: str, timeout: float) -> int:
 
         if time.monotonic() >= deadline:
             os.close(fd)
+            _note_wait(lock_dir, start, "deferred")
             raise LockTimeout(f"timed out after {timeout}s waiting for lock: {lock_dir}")
         last = _queue_note(lock_dir, start, last, _holder(fd))
 

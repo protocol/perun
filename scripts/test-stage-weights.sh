@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SD="$ROOT/.claude/skills/agentic-delivery/scripts"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/dcr-test-stage-weights.XXXXXX")"
 trap '[ -n "$WORK" ] && rm -rf "$WORK"' EXIT
-export WORK PERUN_HEAVY_DIR="$WORK/heavy" PERUN_POLICY="$WORK/policy.json" PERUN_STAGE_WEIGHTS="big=2,huge=9,small=0.5"
+export WORK PERUN_WAIT_LEDGER="$WORK/lock-wait.jsonl" PERUN_HEAVY_DIR="$WORK/heavy" PERUN_POLICY="$WORK/policy.json" PERUN_STAGE_WEIGHTS="big=2,huge=9,small=0.5"
 echo '{"tokens": 1}' >"$PERUN_POLICY"
 pass=0 fail=0
 ok() { if [ "$1" -eq 0 ]; then echo "PASS  $2"; pass=$((pass + 1)); else echo "FAIL  $2"; fail=$((fail + 1)); fi; }

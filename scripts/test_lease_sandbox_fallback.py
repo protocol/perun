@@ -37,7 +37,7 @@ class Fixture(unittest.TestCase):
         os.chmod(self.fb, 0o700)  # mkdir honours the umask; the fallback root must be exactly 0700
         (self.t / "p.json").write_text("{}")
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("PERUN_", "XDG_"))}
-        self.env.update(XDG_CACHE_HOME=str(self.cache), PERUN_HEAVY_FALLBACK_ROOT=str(self.fb), PERUN_POLICY=str(self.t / "p.json"))
+        self.env.update(XDG_CACHE_HOME=str(self.cache), PERUN_HEAVY_FALLBACK_ROOT=str(self.fb), PERUN_POLICY=str(self.t / "p.json"), PERUN_WAIT_LEDGER=str(self.t / "lock-wait.jsonl"))
         patch = mock.patch.dict(os.environ, self.env, clear=True)
         patch.start()
         self.addCleanup(patch.stop)
