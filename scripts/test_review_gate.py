@@ -94,6 +94,111 @@ class T(unittest.TestCase):
         self.assertEqual(r.returncode, 0)
         self.assertIn("WARN review_gate: internal error", r.stderr)
 
+    def logging_gh(self, rc=0, comments=None):
+        """Stub gh that appends argv to gh.log and exits rc; `pr view` prints comments JSON."""
+        gh = self.d / "gh"
+        (self.d / "gh.json").write_text(json.dumps({"author": {"login": "bld1"}, "comments": comments or []}))
+        gh.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> {self.d}/gh.log\n[ "$1 $2" = "pr view" ] && cat {self.d}/gh.json\nexit {rc}\n')
+
+    def test_approve_posts_marker_comment(self):
+        self.logging_gh()
+        r = self.run_gate("approve", "7", "--reviewer", "rev1", "--author", "bld1", "--head", HEAD, "--repo", "o/r")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        log = (self.d / "gh.log").read_text()
+        self.assertIn("pr comment 7 --body", log)
+        self.assertIn(self.marker(), log)
+        self.assertIn("--repo o/r", log)
+
+    def test_approve_dry_run_prints_no_gh(self):
+        self.logging_gh()
+        r = self.run_gate("approve", "7", "--reviewer", "rev1", "--author", "bld1", "--head", HEAD, "--dry-run")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn(self.marker(), r.stdout)
+        self.assertFalse((self.d / "gh.log").exists())
+
+    def test_approve_refuses_bad_head_and_self_review(self):
+        self.logging_gh()
+        for head, rev in (("abc1234", "rev1"), ("g" * 40, "rev1"), (HEAD, "BLD1")):
+            r = self.run_gate("approve", "7", "--reviewer", rev, "--author", "bld1", "--head", head)
+            self.assertEqual(r.returncode, 2, (head, rev))
+            self.assertIn("head must be 40 hex", r.stderr)
+        self.assertFalse((self.d / "gh.log").exists())
+
+    def test_approve_refuses_unreadable_marker_in_warn_mode(self):
+        self.logging_gh()
+        for rev in ("Jane Smith", "Rev One"):
+            r = self.run_gate("approve", "7", "--reviewer", rev, "--author", "bld1", "--head", HEAD, mode="warn")
+            self.assertEqual(r.returncode, 2, rev)
+            self.assertIn("marker", r.stderr)
+        self.assertFalse((self.d / "gh.log").exists())
+
+    def test_approve_gh_missing_and_stderr_line(self):
+        self.env["GH"] = str(self.d / "nope")
+        r = self.run_gate("approve", "7", "--reviewer", "rev1", "--author", "bld1", "--head", HEAD)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("NOT posted", r.stderr)
+        gh = self.d / "gh"
+        gh.write_text('#!/bin/sh\necho "boom first" >&2\necho second >&2\nexit 1\n')
+        gh.chmod(0o755)
+        self.env["GH"] = str(gh)
+        r = self.run_gate("approve", "7", "--reviewer", "rev1", "--author", "bld1", "--head", HEAD)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("boom first", r.stderr)
+        self.assertNotIn("second", r.stderr)
+
+    def test_approve_then_check_round_trip(self):
+        self.logging_gh()
+        body = self.run_gate("approve", "7", "--reviewer", "rev1", "--author", "bld1", "--head", HEAD, "--dry-run").stdout
+        self.logging_gh(comments=[{"author": {"login": "rev"}, "body": body}])
+        r = self.run_gate("check", "7", "--head", HEAD, mode="enforce")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("WARN", r.stderr)
+
+    def test_prose_hint_skips_author_and_bot_comments(self):
+        for login in ("bld1", "ci-helper[bot]"):
+            self.logging_gh(comments=[{"author": {"login": login}, "body": f"head {HEAD[:9]}"}])
+            r = self.run_gate("check", "7", "--head", HEAD)
+            self.assertNotIn("review_gate.py approve", r.stderr, login)
+
+    def test_prose_hint_ignores_marker_comment_and_non_string_body(self):
+        self.logging_gh(comments=[{"author": {"login": "rev"}, "body": self.marker()},
+                                  {"author": {"login": "rev"}, "body": 12345}])
+        r = self.run_gate("check", "7", "--head", HEAD)
+        self.assertEqual(r.returncode, 0)
+        self.assertNotIn("review_gate.py approve", r.stderr)
+        self.assertNotIn("internal error", r.stderr)
+
+    def test_prose_hint_gh_failure_is_silent(self):
+        self.logging_gh(rc=1)
+        r = self.run_gate("check", "7", "--head", HEAD)
+        self.assertEqual(r.returncode, 0)
+        self.assertNotIn("review_gate.py approve", r.stderr)
+        self.assertEqual((self.d / "gh.log").read_text().count("pr view"), 1)
+
+    def test_prose_hint_single_gh_call_and_full_head(self):
+        self.logging_gh(comments=[{"author": {"login": "rev"}, "body": f"no blocking at {HEAD[:9]}"}])
+        r = self.run_gate("check", "7", "--head", HEAD[:9])
+        self.assertEqual((self.d / "gh.log").read_text().count("pr view"), 1)
+        self.assertIn("--head <40-hex head>", r.stderr)
+
+    def test_approve_gh_failure_exits_nonzero(self):
+        self.logging_gh(rc=1)
+        r = self.run_gate("approve", "7", "--reviewer", "rev1", "--author", "bld1", "--head", HEAD)
+        self.assertEqual(r.returncode, 1)
+        self.assertNotIn("posted", r.stdout)
+
+    def test_check_warns_on_prose_approval_naming_head(self):
+        self.logging_gh(comments=[{"author": {"login": "rev"}, "body": f"no blocking at {HEAD[:9]}"}])
+        r = self.run_gate("check", "7", "--head", HEAD)
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(r.stderr.count("review_gate.py approve 7"), 1)
+        self.assertIn("--head " + HEAD, r.stderr)
+
+    def test_check_no_prose_warn_without_head_mention(self):
+        self.logging_gh(comments=[{"author": {"login": "rev"}, "body": "looks fine, deadbeef0 elsewhere"}])
+        r = self.run_gate("check", "7", "--head", HEAD)
+        self.assertNotIn("review_gate.py approve", r.stderr)
+
     def test_policy_key_validated_and_wired(self):
         sys.path.insert(0, str(AD / "scripts"))
         import perun_policy
