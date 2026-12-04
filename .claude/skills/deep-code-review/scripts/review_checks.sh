@@ -1592,6 +1592,14 @@ if [ "$full" = 1 ]; then
       while IFS=$'\t' read -r f l r m; do case "$r" in *-*) [ -n "$l" ] && add insecure-defaults "$f" "$l" "$r" "$m" ;; esac; done <"$out"
     fi
   fi
+  # http_timeout_map.py: http-no-timeout rows (a server-side fetch with no signal, or an axios/got call with no timeout, in any JS/TS server file). Leads. SKIPPED when it finds no JS/TS source.
+  if have python3 && run_one http-timeout python3 -I "$here/http_timeout_map.py" "$PWD" && scan_ok http-timeout; then
+    if grep -q 'http-timeout: no source files' "$out"; then skip http-timeout "SKIPPED: no source files"
+    else
+      grep -E '^http-timeout: ' "$out" >&2 || true
+      while IFS=$'\t' read -r f l r m; do case "$r" in http-no-timeout) add http-timeout "$f" "$l" "$r" "$m" ;; esac; done <"$out"
+    fi
+  fi
   # csrf_cookie_map.py: missing-csrf-protection rows (a cookie-session POST/PUT/PATCH/DELETE handler with no anti-forgery token, Origin check or CSRF layer) and missing-cookie-flags rows (a session cookie set without Secure, HttpOnly or SameSite). SKIPPED when it finds no handler or cookie.
   if have python3 && run_one csrf-cookie python3 -I "$here/csrf_cookie_map.py" "$PWD" && scan_ok csrf-cookie; then
     if grep -q 'csrf-cookie: no HTTP handler or cookie found' "$out"; then skip csrf-cookie "SKIPPED: no HTTP handler or cookie"
