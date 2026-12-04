@@ -4,7 +4,7 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 S=$ROOT/.claude/skills/deep-code-review/scripts
-BUILTIN=" agent-injection attempt-limit bash-n committed-data cost-limit csrf-cookie dep-currency dep-risk header-config http-timeout insecure-defaults invisible-chars literals mcp-config ownership pii-data pipefail-sigpipe privileged-route py_compile route-auth sibling-sweep tenant-scope "
+BUILTIN=" agent-injection attempt-limit bash-n committed-data cost-limit csrf-cookie dep-currency dep-risk header-config http-timeout insecure-defaults invisible-chars literals mcp-config migration-lock ownership pii-data pipefail-sigpipe privileged-route py_compile route-auth sibling-sweep tenant-scope "
 # name:binary where the --list-tools name is not the binary the script runs
 ALIAS=" gitleaks-history:gitleaks ruff-security:ruff node-check:node go-vet:go fuzz:go "
 # name:reason, no global install path

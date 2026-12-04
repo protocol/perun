@@ -32,7 +32,7 @@ def sweep_env(gap, tool, file=""):
 
 NA = {"tenant-scope": "SKIPPED: no *.prisma", "route-auth": "SKIPPED: no HTTP handlers", "header-config": "SKIPPED: no supported web app",
       "attempt-limit": "SKIPPED: no credential check or sign-in route", "cost-limit": "SKIPPED: no HTTP handler",
-      "insecure-defaults": "SKIPPED: no source files", "http-timeout": "SKIPPED: no source files", "csrf-cookie": "SKIPPED: no HTTP handler or cookie", "pii-data": "SKIPPED: no source file"}
+      "insecure-defaults": "SKIPPED: no source files", "http-timeout": "SKIPPED: no source files", "migration-lock": "SKIPPED: no migration SQL", "csrf-cookie": "SKIPPED: no HTTP handler or cookie", "pii-data": "SKIPPED: no source file"}
 
 
 def modes(r):
