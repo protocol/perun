@@ -131,3 +131,16 @@ finding and option trade-off that changes what the reader does; the rest stays b
 - Before listing an item as open, search for a later decision. A decided item says `Decided:` and links the work, with no old-plan history.
 - The DRI is never blank: `DRI: not set`. Every issue or PR number and tracker key is a link.
 - Put each reply draft where the reader answers it: an in-thread draft reply, a review comment on the line it is about, a pending reply to the email, never one bundled message. Check the tool's limits first (one chat API allows a single unsent draft per channel, so draft the first reply, then the second after it is sent). Report the list of destinations drafted, not the draft text.
+
+## Plan for a busy decider
+
+A pattern to try, not a proven result: one instance, outcome unmeasured. Read this when a plan or message puts several asks to one busy decision-maker. Sort each ask into one of four kinds before sending.
+
+1. A decision the team can make and reverse. It qualifies only if it can be undone within the objection window at low cost and touches no security, access, spend, legal terms, people decision (roles, hiring, performance) or anyone outside the team; unsure means it is not kind 1. Rewrite it "Proceeding with X; object by <date> to change it" and send it to the decider directly (a message, or the agenda of a meeting they attend) with the date in the first line; a line inside a long document does not count. Give each such item a stop rule, a number and a date that send it back as undecided ("fewer than 3 teams using it by the 18th sends this back to the decider as undecided").
+2. A number the agent computed: publish it labelled "AI-recommended, not agreed", with its source, instead of asking for sign-off first.
+3. A test or review the decider would run: the team runs it and shows the outcome (the measures and what users said), unless the decider's own sign-off is required (safety, compliance review).
+4. A decision only they can make, or anything failing the kind-1 test: batch into one dated ask, placed after the work that informs it.
+
+If the decider says they never saw a default, move it back to kind 4 and stop treating that person's silence as consent.
+
+Check before sending: count each named person's asks; every "Proceeding with" item must pass the kind-1 test and have a stop rule; an item failing either goes back to kind 4. The ask count can drop while the decider's real load does not, so also track days from plan sent to first work started.

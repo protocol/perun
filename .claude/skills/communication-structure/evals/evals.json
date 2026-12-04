@@ -266,6 +266,29 @@
         "Changes the doc to the measured 409 rather than the source or the script",
         "Re-runs the check until it exits 0"
       ]
+    },
+    {
+      "id": "status-figure-sidecar-recipe",
+      "prompt": "Your weekly status note says \"244 of 373 metrics, was 237 of 365\". The was-figure was copied from last week's text. The source table holds several snapshots per day, and the target rejected a long first post with an HTTP 422 length error. Next week another agent must produce the same note. What do you store and check?",
+      "expected_output": "Store a sidecar recipe beside each posted figure: the query, the snapshot rule and timestamp it read, the posting command, and the target's limits. Next run takes was from the stored figure, computes now with the same query and snapshot rule, checks the limits before posting, and a check fails when the now query differs from the recipe's (references/leadership-status-update.md).",
+      "expectations": [
+        "Stores the query, snapshot rule and timestamp, posting command and target limits beside the figure",
+        "Takes was from the stored figure and computes now with the same query and snapshot rule",
+        "Checks the target's length limit locally before posting",
+        "Fails a check when the now query differs from the recipe"
+      ]
+    },
+    {
+      "id": "plan-asks-sorted-for-busy-decider",
+      "prompt": "Draft a plan for a busy director with six asks: confirm the project lead, pick a baseline, sign off a target the agent calculated, test the prototype, review the data export, and approve a vendor contract. Sort the asks before sending.",
+      "expected_output": "Sort into four kinds: reversible team decisions (lead, baseline) become 'Proceeding with X; object by <date>' sent directly with a stop rule; the calculated target is published as AI-recommended, not agreed, with its source; the prototype test and data review are run by the team and the outcome shown; the vendor contract touches spend and legal terms, so it is kind 4, batched into one dated ask after the informing work. Labelled a pattern to try; track days from plan sent to first work started (references/artifact-templates.md, plan for a busy decider).",
+      "expectations": [
+        "Rewrites the reversible items as Proceeding with X; object by a date, with a stop rule each",
+        "Publishes the computed target as AI-recommended, not agreed, with its source",
+        "Has the team run the test and review and show the outcome",
+        "Keeps the vendor contract as a decider-only ask because it touches spend and legal terms",
+        "Labels it a pattern to try and names days from plan sent to first work started as the measure"
+      ]
     }
   ]
 }

@@ -3326,6 +3326,17 @@
         "Puts the command in a script file checked with `bash -n` and shows its full content in the same message",
         "Gives the human one short `bash <path>` line with the `!` prefix"
       ]
+    },
+    {
+      "id": "tracker-issue-source-id-stamp",
+      "prompt": "An agent files tracker issues from member feedback items that each have a stable inbox id. Its filing helper takes a title and body and creates the issue. Three issues were filed last week with the feedback described but no id; a search by id found none of them, so they were matched by topic. How should filing change?",
+      "expected_output": "Stamp the source id on its own line in the issue body at filing (`feedback-id: <id>`), also in any mirrored ticket; make the filing step refuse when the item has an id and the body lacks it; close the loop with a check listing source ids found in no issue (references/project-state.md, requirement sources).",
+      "expectations": [
+        "Stamps the source id on its own line in the body at filing time",
+        "Applies the stamp to a mirrored ticket in a second tracker too",
+        "Makes the filing helper refuse when the item has an id and the body lacks it",
+        "Adds a check listing source ids found in no issue as the untracked feedback"
+      ]
     }
   ]
 }

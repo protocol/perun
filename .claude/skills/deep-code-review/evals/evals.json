@@ -8706,6 +8706,42 @@
         "Requires testing the re-invocation with the lock held",
         "Names the hang: waiting on the same non-reentrant lock until the run deadline"
       ]
+    },
+    {
+      "id": "streamed-html-stub-hides-hidden-segment",
+      "prompt": "Review a PR in Acme Portal that adds a route fetching the app's own dashboard page and returning its markup with every <script> removed, for embedding elsewhere. All 12 route tests stub the fetch with a hand-written, fully rendered HTML page and assert status 200 and that the table element is present. The page is rendered dynamically with streaming server rendering and has a Suspense boundary that resolves late. The PR says all tests pass.",
+      "expected_output": "A finding: the stub is a drifted double. A real streamed render puts late-resolving content in a hidden segment that only an inline script reveals, so stripping scripts returns hidden content under 200, and no stubbed test can see it. Add a fixture captured from a real streamed render with a late-resolving boundary (re-captured on framework upgrades), assert no hidden ancestor and non-empty visible text, move each hidden segment into its slot and drop the fallback before stripping (dropping hidden alone is a stopgap), and run one real render before passing (references/domain-j.md).",
+      "expectations": [
+        "Calls the hand-written fully rendered page a drifted test double",
+        "Explains that stripping scripts leaves streamed content in a hidden segment while the route still returns 200",
+        "Requires a fixture captured from a real streamed render with a late-resolving boundary, re-captured on framework upgrades",
+        "Requires asserting what a reader sees (no hidden ancestor, non-empty visible text), not only status or element presence",
+        "Says dropping the hidden attribute alone is only a stopgap and the reviewer runs one real render"
+      ]
+    },
+    {
+      "id": "preflight-exclude-unvalidated-hand-edit",
+      "prompt": "A post-deploy refresh at Acme Metrics runs a fail-closed preflight over about 400 sources and stops when one is unreachable. The runbook in the PR says: when a source is blocked, copy the config, delete the blocked entry by hand and rerun. Last time the edit matched the wrong key field, removed nothing, and the whole run was repeated. Review the runbook.",
+      "expected_output": "A finding: keep fail-closed as the default but add a supported per-run exclude option on the preflight and the refresh that calls it, validate each key against the known set (unknown key is an error, never a silent no-op), print excluded keys in the report and run summary, and test that an unknown key fails, a valid key skips exactly that item, and the summary names it (references/reliability-error-handling.md).",
+      "expectations": [
+        "Names the hand-edited config copy as the trap",
+        "Asks for a per-run exclude option while fail-closed stays the default",
+        "Requires an unknown exclude key to be an error, not a silent no-op",
+        "Requires excluded keys printed in the report and run summary",
+        "Names the test: unknown key fails, valid key skips exactly that item, summary names it"
+      ]
+    },
+    {
+      "id": "test-gate-exit-code-tap-not-ok",
+      "prompt": "A PR in Acme Tools changes the merge gate. The full-suite fallback runs `node --test ... | tail -20` and trusts the result. A guarded path elsewhere in the gate already fails on `not ok`. The PR description says a test file whose describe callback throws was checked on one Node version and the gate failed it. Review the gate.",
+      "expected_output": "A finding: on some runner versions a throwing registration prints `not ok` yet exits 0, so exit code alone passes a broken file, and the pipe replaces the exit code. Force the TAP reporter and fail when no summary is found; fail on a top-level `not ok` without an unescaped TODO or SKIP directive or on fail/cancelled above 0, keeping the exit code check; capture to a file, not a pipe; keep a throwing-describe fixture (must fail) and a failing todo fixture (must not) and run them through every runner path and supported version with the same verdict (references/testing-situational.md).",
+      "expectations": [
+        "States that the exit code alone can be 0 while the output has a not ok line",
+        "Requires forcing the TAP reporter and failing when no TAP summary is found",
+        "Treats an unescaped TODO or SKIP directive as the only exemption for a top-level not ok line",
+        "Rejects piping the runner through tail and requires capturing to a file",
+        "Requires the same two fixtures through every runner path and supported version with the same verdict"
+      ]
     }
   ]
 }
