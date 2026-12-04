@@ -309,7 +309,14 @@ Review:
   fail closed only when none is valid (preserving "never operate on absent/stale
   data"). Reuse the exact downstream gate/`check` path so the two can't diverge.
   Distinct from retry — a persistent failure like a rotated key survives every
-  retry; a valid cached snapshot does not.
+  retry; a valid cached snapshot does not. Fail-closed stays the default, and a
+  blocked source still needs a **supported per-run exclude option** on the preflight
+  and on the job that calls it: hand-editing a config copy is the trap (one edit
+  matched the wrong key field, excluded nothing and cost a second full run).
+  Validate each key against the known set (an unknown key is an error, never a
+  silent no-op) and print the excluded keys in the report and the run summary, so a
+  skipped source is visible. Test: an unknown key fails, a valid key skips exactly
+  that item, and the summary names it.
 - **A UI backed only by a volatile local cache blanks on every routine rebuild, not an
   outage — the fix is architectural, not a longer timeout.** Unlike the last-good preflight
   above (a *live-read failure* falling back to an existing snapshot), here the cache itself
