@@ -1600,6 +1600,14 @@ if [ "$full" = 1 ]; then
       while IFS=$'\t' read -r f l r m; do case "$r" in http-no-timeout) add http-timeout "$f" "$l" "$r" "$m" ;; esac; done <"$out"
     fi
   fi
+  # migration_lock_map.py: sql-* rows (a plain index build, validating constraint, SET NOT NULL or column type change on a table an earlier migration created). Leads. SKIPPED when it finds no migration SQL.
+  if have python3 && run_one migration-lock python3 -I "$here/migration_lock_map.py" "$PWD" && scan_ok migration-lock; then
+    if grep -q 'migration-lock: no migration files' "$out"; then skip migration-lock "SKIPPED: no migration SQL"
+    else
+      grep -E '^migration-lock: ' "$out" >&2 || true
+      while IFS=$'\t' read -r f l r m; do case "$r" in sql-*) add migration-lock "$f" "$l" "$r" "$m" ;; esac; done <"$out"
+    fi
+  fi
   # csrf_cookie_map.py: missing-csrf-protection rows (a cookie-session POST/PUT/PATCH/DELETE handler with no anti-forgery token, Origin check or CSRF layer) and missing-cookie-flags rows (a session cookie set without Secure, HttpOnly or SameSite). SKIPPED when it finds no handler or cookie.
   if have python3 && run_one csrf-cookie python3 -I "$here/csrf_cookie_map.py" "$PWD" && scan_ok csrf-cookie; then
     if grep -q 'csrf-cookie: no HTTP handler or cookie found' "$out"; then skip csrf-cookie "SKIPPED: no HTTP handler or cookie"
