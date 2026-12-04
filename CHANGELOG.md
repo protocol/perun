@@ -3,6 +3,17 @@
 All notable changes to this repository are documented here. Format loosely
 follows Keep a Changelog; versioning follows Semantic Versioning.
 
+## [1.679.0] — 2026-12-04
+
+### Fixed
+- `http_timeout_map.py` no longer misses real calls: `fetch(url)` and a ternary `c ? fetch(u, {}) : x` are flagged (only a two-bare-identifier pass-through such as `fetch(a, b)` or `axios.get(a, b)` is skipped), `globalThis.fetch(` and `global.fetch(` are read, `this.axios.get(` is not mistaken for axios, and an object key or argument named `fetch` no longer silences a whole file (only a `const|let|var|function fetch`, `fetch =` or an import does). A call whose closing parenthesis is past the scan window is skipped. React/SWR hook names mark a file as client code only with a matching import. The stderr summary now counts files skipped for size, lstat or read errors, and prints "no source files" only when there were no candidates. Re-run on the 17-repo corpus: 27 true positives kept, 1 new false positive (a client-side `fetch(url)` helper). Tests in `scripts/test_http_timeout_map.py`.
+
+### Added
+- `http_timeout_map.py` (wired into `review_checks.sh --full` as tool `http-timeout`, rule `http-no-timeout`) finds server-side outbound HTTP calls with no deadline in any JS/TS server file: a `fetch` with no `signal`, or an axios or got call with no `timeout`. The bundled `perun.js.fetch-no-timeout` rule reads route-handler bodies only. Client, test, relative-URL, pass-through-wrapper and method-named-fetch code stays silent. Proof gate on a private 17-repo corpus: 30 hits, 27 triaged true positives in 7 repos, 3 false positives, none of the 27 reported by the routed semgrep rules (CodeQL comparison unverified, not run). Tests in `scripts/test_http_timeout_map.py`.
+
+### Added
+- `migration_lock_map.py` (wired into `review_checks.sh --full` as tool `migration-lock`, rules `sql-index-not-concurrent`, `sql-constraint-validating`, `sql-set-not-null`, `sql-alter-column-type`) finds Postgres migration statements that lock or rewrite a table an earlier migration created: a plain index build, a foreign key or check constraint without `NOT VALID`, `SET NOT NULL`, a column type change. A table created in the same file, a file that sets `lock_timeout`, and an index in a multi-statement file stay silent. Proof gate on a private 17-repo corpus: 71 hits, 35 triaged true positives in 4 repos, 36 false positives (a schema-only baseline repository and migrations that document the small-table scan as accepted), none of the 35 reported by the routed tools; Squawk was not run, so that comparison is unverified. The sibling rule for unbounded list queries and N+1 loops failed its gate (10 true positives of 154, one repository) and is not shipped.
+
 ## [1.678.0] — 2026-12-04
 
 ### Added
