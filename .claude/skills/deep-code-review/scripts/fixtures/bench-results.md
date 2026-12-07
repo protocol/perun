@@ -1,6 +1,33 @@
 # Review benchmark results
 
-## 2026-10-14: against popular review skills, plus three cost and precision variants (current)
+## 2026-12-07: fresh three-arm paired run on 22 public cases (current)
+
+Same-day fresh run, preregistered before any call. Cases: the 22 public patch-only cases listed in `docs/bench/review-real-skill-1016/ids.txt`. Reviewer `claude-sonnet-5-5` with strict MCP and Read, Grep and Glob. One run per arm per case. Judge `claude-opus-5-5`, blind to arm, same strict scorer and crediting as the 2026-10-16 run. Source tree: origin/main `cbd78cda2` (local ref; the fetch was blocked, so it may lag the remote). No case was dropped. Statistics: paired case-level bootstrap, 10000 resamples, seed 1, 95% percentile interval; a verdict is a win or loss only when the interval excludes 0, otherwise a tie.
+
+| Reviewer | Strict recall | Verifier recall | Verified precision | F1 | Review cost per case | Findings |
+|---|---|---|---|---|---|---|
+| Perun skill | 0.591 | 0.636 | 0.824 | 0.718 | $0.047 | 34 |
+| Plain "review this diff" prompt | 0.591 | 0.636 | 0.619 | 0.628 | $0.035 | 42 |
+| Claude Code `/code-review` | 0.818 | 0.909 | 0.696 | 0.788 | $0.063 | 92 |
+
+Paired differences, first arm minus second, with 95% interval and verdict for the first arm (for cost, lower is a win):
+
+| Pair | Strict recall | Verifier recall | Verified precision | F1 | Cost per case |
+|---|---|---|---|---|---|
+| `/code-review` minus Perun | +0.227 [+0.045, +0.409] win | +0.273 [+0.091, +0.455] win | -0.128 [-0.279, +0.035] tie | +0.070 [-0.075, +0.243] tie | $+0.016 [$+0.009, $+0.022] loss |
+| Plain prompt minus Perun | +0.000 [-0.182, +0.182] tie | +0.000 [-0.182, +0.182] tie | -0.204 [-0.336, -0.070] loss | -0.090 [-0.220, +0.059] tie | $-0.012 [$-0.017, $-0.008] win |
+| Plain prompt minus `/code-review` | -0.227 [-0.409, -0.045] loss | -0.273 [-0.455, -0.091] loss | -0.077 [-0.173, +0.031] tie | -0.161 [-0.292, -0.037] loss | $-0.028 [$-0.034, $-0.022] win |
+
+Seen from the Perun side, strict recall against `/code-review` is -0.227 [-0.409, -0.045].
+
+- **`/code-review` wins strict recall over the Perun skill** (+0.227, interval excludes 0), and verifier recall too (+0.273).
+- **F1 and verified precision against `/code-review` are ties** (intervals include 0). `/code-review` also cost more per case.
+- **The Perun skill beats the plain prompt on verified precision** (+0.204 for Perun). Recall and F1 against the plain prompt are ties. Perun cost more per case than the plain prompt.
+- **Caveats:** n=22 public cases with one bug each, one run per arm, and a same-vendor judge that sees only the patch. `/code-review` was run on a reconstructed partial pre-fix tree (patch hunks only) and ran in a git workspace with read-only git commands, which the other two arms did not have; the tool-parity check below found that difference does not explain the recall gap. Its first run was voided for a driver parse bug and re-run; the numbers above are the re-run. Per-case data is not committed.
+- **Tool-parity check (indicative):** the Perun skill was rerun in the same git workspace `/code-review` used (pre-fix tree rebuilt from the patch, change staged, the same read-only git commands). The run stopped at its spend cap after 16 of the 22 cases. On those 16 its strict recall was 0.438, identical case by case to the main Perun run (paired difference +0.000), and `/code-review` minus the git-workspace run was +0.313 [+0.125, +0.563]. Git access does not explain the recall gap. The rerun used the same models and judge later the same day.
+- **Negative result:** an opt-in "thorough" variant raised strict recall from 0.476 to 0.619 on 21 separate tuning cases (paired +0.143 [0.000, +0.286]) but missed both preregistered bars: the recall gain's lower bound was not above 0, and its verified precision of 0.625 was below the 0.70 bar. It was not shipped. Its held-out numbers are not reported because that set was used in the miss analysis.
+
+## 2026-10-14: against popular review skills, plus three cost and precision variants
 
 Same harness as the 2026-10-12 run below (Sonnet `claude-sonnet-5-5`, strict MCP, repo access with Read, Grep and Glob, change applied at HEAD), 37 of its 39 cases (two cases' repositories could not be rebuilt), one run per case. Every rule was written down before the run. "Precision" is the share of findings the verifier judged real. "Strict recall" matches findings against the known bug with no model in the loop.
 
