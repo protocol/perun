@@ -9,7 +9,7 @@
 # installed and only on matching changed files. Secrets are redacted and never printed; trufflehog runs offline (`--no-verification --no-update`) over the changed files (every tracked file under --full),
 # 200 per call, with `--sarif`: unlike `--json` that output has no Raw, RawV2, Redacted or SecretParts, so a row carries the detector, file and line only; it skips the same template paths as gitleaks (no repo .gitleaks.toml) and retries a failed call file by file (a file that still fails is a not-checked row); osv-scanner runs offline on a warm DB (env REVIEW_OSV_DB_DIR, an exported OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY that already holds a seeded database,
 # else the cache provision_tools.sh --print warms; no flag needed), or against the OSV API with env REVIEW_OSV=1 (network), and is not run with neither (exit 128, no package sources: skipped); codeql runs only with env REVIEW_CODEQL=1 (its license allows OSI-licensed code only), else one not-checked row;
-# a lockfile with no osv-scanner/trivy result falls back to npm/pnpm/pip-audit (opt-in: REVIEW_OSV=1 or REVIEW_OSV_DB_DIR; it queries the registry), else a not-checked row; trivy is offline (TRIVY_DISABLE_TELEMETRY=true stops its telemetry ping).
+# a lockfile with no osv-scanner/trivy result falls back to npm/pnpm/pip-audit (opt-in: REVIEW_OSV=1 or REVIEW_OSV_DB_DIR; it queries the registry), else a not-checked row; trivy is offline (TRIVY_DISABLE_TELEMETRY=true stops its telemetry ping). REVIEW_EXPLOIT_RANK=1 (network) orders SCA rows KEV, then EPSS.
 # semgrep uses repo rules, else the bundled taint rules plus the p/default pack (never `--config auto`; the local snapshot provision_tools.sh --print warms stands in for the registry pack when present).
 # If that pack errors or hangs to the timeout, that 200-file chunk reruns with the bundled rules alone (the later chunks too, unless an earlier pack run succeeded) and the run says so, so it never reads as a
 # full clean: `semgrep(bundled-only)` under analyzers ran (and under partial and fixable in the closing line), `semgrep p/default pack (<why>)` under NOT RUN and a not-checked row, with the fix named (a warm
@@ -2024,6 +2024,15 @@ if os.environ.get("REVIEW_WR") == "1":
             if "severity" in g[0]: g[0]["severity"] = max((r.get("severity", "low") for r in g), key=SV.get)  # the kept copy carries the highest severity of the group
             ps = list(dict.fromkeys(os.path.normpath(r["file"]) for r in o)); h = "also: " + ", ".join(ps); addhint(g[0], h); g[0]["text"] += f" [{h}]"; dcut |= {id(r) for r in o}
     out = [r for r in out if id(r) not in dcut]
+# Exploitation order (opt-in, it queries CISA KEV and FIRST EPSS: REVIEW_EXPLOIT_RANK=1): SCA rows (osv-scanner, grype, trivy, retire) with a CVE id are annotated and ordered KEV first, then EPSS percentile descending, none dropped; a failed lookup adds a not-checked row, never a silent default (scripts/exploit_rank.py). Runs before the dedup below, which needs the original messages that key IDS.
+if os.environ.get("REVIEW_EXPLOIT_RANK") == "1":
+    import importlib.util
+    try:
+        xr, dc = (importlib.util.module_from_spec(s) for s in [importlib.util.spec_from_file_location(n, os.path.join(os.environ["HERE"], n + ".py")) for n in ("exploit_rank", "dependency_currency")])
+        for m in (xr, dc): m.__spec__.loader.exec_module(m)
+        xn = xr.rank(out, IDS, dc.net.json)
+    except Exception as e: xn = f"NOT RUN: exploit_rank failed to load ({type(e).__name__}: {e}); SCA rows stay in tool order, no exploitation ordering"
+    if xn: out.append({"file": "", "line": 0, "rule": "not-checked", "message": xn, "text": "not-checked: " + xn, "tool": "exploit-rank"})
 # Same advisory, two scanners: osv-scanner (GHSA id + aliases) and trivy (CVE id + VendorIDs) dependency rows (line 0) with the same file, pkg@version and intersecting advisory ids are one row: the highest severity wins (tie: osv-scanner), "also" and the suffix name the others.
 SR = {"unrated": -1, "low": 0, "medium": 1, "high": 2, "critical": 3}
 dp = {}
