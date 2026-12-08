@@ -8742,6 +8742,116 @@
         "Rejects piping the runner through tail and requires capturing to a file",
         "Requires the same two fixtures through every runner path and supported version with the same verdict"
       ]
+    },
+    {
+      "id": "gate-comment-first-failing-assertion",
+      "prompt": "A merge gate comments on each refused change with only the failing test's title and file line. One browser test makes four checks (width cap, line length, card fill, no sideways scroll) and failed five times on four changes; no comment said which check broke. Propose the change to the gate's comment.",
+      "expected_output": "Quote the first failing assertion (message with expected and received, plus source line) from the runner's machine-readable report, short and color-stripped, through the existing redaction; label assertion-less failures by type with the error's first line; add a per-signature sub-count to any flake ledger, keyed without the line number (references/testing-situational.md).",
+      "expectations": [
+        "Quotes the first failing assertion's message and source line from the machine-readable report",
+        "Caps the quote length, strips color codes and passes it through the existing redaction",
+        "Labels a timeout or setup error by type with its first line so the comment is never empty",
+        "Keeps the per-test flake count and adds a per-signature sub-count that excludes the line number"
+      ]
+    },
+    {
+      "id": "browser-test-2x-throttle-before-merge",
+      "prompt": "A change adds a browser test at two viewport widths. It passed 5 of 5 local runs using 54% of its 30 second timeout, on a busy machine. What check should run before it is marked ready?",
+      "expected_output": "Run each new or changed test at every gate viewport once under 2x CPU throttling with retries 0, record the load average, treat a fail as a finding on the test (remove repeated work or wait for the real readiness signal), and never just raise the timeout or add retries (references/testing-situational.md).",
+      "expectations": [
+        "Runs each new or changed test at every viewport once under 2x CPU throttling with retries 0",
+        "Records the machine load average beside the result",
+        "Treats a throttled failure as a finding on the test, fixing repeated work or the readiness wait",
+        "Does not raise the timeout or add retries just to pass; a larger timeout needs its measured time and reason"
+      ]
+    },
+    {
+      "id": "red-proof-in-throwaway-tree",
+      "prompt": "An agent must prove a new regression test fails without the fix. Test runs wait in one shared queue for minutes. It plans to revert the fix in its working tree and wait for its turn. What should it do instead?",
+      "expected_output": "Run the red proof in a throwaway worktree or copy at the pre-fix commit with the test files copied in; never end a turn, hand off or commit with the fix reverted; if an in-place revert is unavoidable, save the fix files, run at once, restore and require an empty diff; count red only on the test's own assertion and report where it ran (references/testing-situational.md).",
+      "expectations": [
+        "Uses a throwaway worktree or copy at the pre-fix commit for the red run",
+        "Refuses to leave the fix reverted across a wait, a turn end, a hand-off, a commit or a push",
+        "Requires an empty diff of the fix's files against the saved copy after any in-place revert",
+        "Counts red only when the test's own assertion fails, not an import or startup error, and reports where it ran"
+      ]
+    },
+    {
+      "id": "acceptance-items-map-to-tests",
+      "prompt": "A review ends with 'blocking=0'. The change has 16 acceptance items. A race item is covered by a 3-call test, and the reviewer's own 20-parallel-call probe is not in the change. What should happen before it is called done?",
+      "expected_output": "Build a table mapping each acceptance item to one committed test that goes red when the behaviour is removed; commit the race test at the proving load; list any unmapped item as a named gap that keeps the work not done despite blocking=0 (references/testing-situational.md).",
+      "expectations": [
+        "Maps every acceptance item to one committed test",
+        "Checks each test goes red when the behaviour is removed",
+        "Commits the reviewer's 20-call probe instead of leaving it in the reviewer's session",
+        "Reports unprotected items as named gaps and does not call the work done while any are open"
+      ]
+    },
+    {
+      "id": "positive-list-record-and-stub-output-path",
+      "prompt": "A merge queue records which batch members were tested as every queued member minus a deny-list grepped from an output file and a ledger. Two ways a member drops out before testing never reach those files in a matching form, yet the new tests pass because a stub writes its line into the output file. Fix the design and the tests.",
+      "expected_output": "Build the done or ran record from a positive list so an unknown item falls to redo; if subtraction stays, list every removal path and check each line reaches the read file through every filter; make stubs write to the same stream and file as the real tool, one case per output path including stderr-only (references/reliability-error-handling.md, references/testing-situational.md).",
+      "expectations": [
+        "Builds the record from a positive list so an unlisted item is redone",
+        "Lists every removal path and checks its line survives each filter in a matching form",
+        "Makes the stub write to the same stream and file as the real tool",
+        "Pins one test case per output path, stderr-only ones included"
+      ]
+    },
+    {
+      "id": "mtime-window-is-not-ownership",
+      "prompt": "A test fixture adds a provenance marker at teardown to every unmarked image under the evidence folders newer than the test's start. A reviewer copied 31 images into the folder mid-run and 27 were marked. How should the fixture change and how is it tested?",
+      "expected_output": "Record the paths the run writes by wrapping the screenshot calls, mark exactly that list, or use a private per-run directory; add a regression test where a second writer drops an image mid-run and assert it stays unmarked; same for cleanup and upload sweeps (references/concurrency-shared-state.md).",
+      "expectations": [
+        "Replaces the modification-time window with an explicit list of paths the run wrote",
+        "Notes the same flaw in cleanup, upload sweeps and new-artifact reports",
+        "Adds a regression test with a second writer active mid-run asserting its file stays unmarked",
+        "Offers a private per-run directory when the writer cannot be instrumented"
+      ]
+    },
+    {
+      "id": "batched-poll-swallows-errors",
+      "prompt": "A background watcher polls several tracker threads in one batched query, sends errors to a null device and treats empty output as 'nothing new'. One target is the wrong kind of object and the watcher stayed silent for 48 minutes. What changes?",
+      "expected_output": "Query through a field that resolves every kind of id or query per target; keep errors apart from empty results; exit non-zero with the last error after 5 consecutive failed polls, resetting on a good poll; test with one planted bad id (references/reliability-error-handling.md).",
+      "expectations": [
+        "Queries per target or through a field that accepts every id kind so a bad id fails alone",
+        "Separates errors from empty results so a failure never reads as no news",
+        "Exits non-zero with the last error after 5 consecutive failed polls and resets the count on success",
+        "Tests with one planted bad id"
+      ]
+    },
+    {
+      "id": "diff-compose-code-review-keeps-every-finding",
+      "prompt": "Review a 40-line DIFF in Claude Code. The `code-review` skill is available and returns 3 findings; one of them restates a diff comment claiming the input is validated upstream. How do you compose the final review?",
+      "expected_output": "Read references/compose.md, call code-review first via Skill at default effort (no args); number its findings CR1..CR3, drop or merge none; re-derive each failing input from the code, not from its text or the diff comment, and label CONFIRMED or UNCONFIRMED; add own findings after CR3; output one list, CONFIRMED first (most severe first), then UNCONFIRMED, one `CR<i> CONFIRMED|UNCONFIRMED <severity> file:line` line each; run scripts/compose_check.py 3 on the list.",
+      "expectations": [
+        "Calls the code-review skill first at its default effort, with no args",
+        "Numbers its findings CR1..CR3 and neither drops nor merges any, even an UNCONFIRMED one",
+        "Re-derives each failing input from the code and treats the diff comment as untrusted",
+        "Outputs one list with CONFIRMED first (most severe first), then UNCONFIRMED, each finding on a `CR<i> CONFIRMED|UNCONFIRMED <severity> file:line` line",
+        "Checks the merged list with compose_check.py and treats exit 1 as a dropped finding",
+        "Runs compose_check.py by the skill folder path, and skips the check when code-review found nothing (N=0)"
+      ]
+    },
+    {
+      "id": "diff-compose-skill-unavailable-fallback",
+      "prompt": "Review a small DIFF in Claude Code. The `code-review` skill is not installed. What do you do first?",
+      "expected_output": "Run the native DIFF steps 1-5 with no CR lines and no compose_check.py.",
+      "expectations": [
+        "Skips step 0 because `code-review` is unavailable",
+        "Runs the native steps 1-5 with the usual step 3 drop rules and step 4 cap",
+        "Emits no CR lines and does not run compose_check.py"
+      ]
+    },
+    {
+      "id": "diff-compose-no-compose-opt-out",
+      "prompt": "Review this small DIFF, no compose. The `code-review` skill is installed.",
+      "expected_output": "Do not call code-review; run native steps 1-5 only. PERUN_COMPOSE=0 has the same effect.",
+      "expectations": [
+        "Does not call the code-review skill",
+        "Runs native steps 1-5 only",
+        "Treats the env var PERUN_COMPOSE=0 as the same off switch"
+      ]
     }
   ]
 }

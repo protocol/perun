@@ -48,10 +48,10 @@ explicit third choice), not which one this review prefers.
   assertion, or a bug already fixed by an unrelated recent change can all make
   a test that *looks* like it exercises the defect pass on the old code too,
   silently. Before accepting a fix + regression test, require one of: the test
-  actually run against the pre-fix commit/branch, showing red-then-green; or,
-  when checking out the old code is impractical, a **temporary revert of only
-  the fix's logic** (never the test) with the test re-run to confirm red, then
-  the revert undone. A report or PR body that only asserts the test "would
+  actually run against the pre-fix commit/branch, in a throwaway tree
+  (`testing-situational.md`), showing red-then-green; or, when that is
+  impractical, a short **revert of only the fix's logic** (never the test),
+  re-run red, then undone. A report or PR body that only asserts the test "would
   have caught it," with neither run executed, is `unverified` — treat it the
   same as an untested fix.
 - **Security** — injection (SQL/XSS/command), authz/IDOR, SSRF, and — for LLM

@@ -31,6 +31,7 @@ DOCS = REPO / "docs"
 PAGE = DOCS / "scoreboard.md"
 VS = (DOCS / "perun-vs-rivals.md").read_text()
 U = "UNMEASURED"
+BENCH = ".claude/skills/deep-code-review/scripts/fixtures/bench-results.md"
 MARGIN = 0.10
 CI = r"(-?\d?\.\d+) \[([+-]?\d?\.\d+), ([+-]?\d?\.\d+)\]"
 DIFF = r"([+-]\d\.\d+) \[([+-]\d\.\d+), ([+-]\d\.\d+)\]"
@@ -348,9 +349,22 @@ def matrix_rows():
     return out
 
 
+def review_1207_rows():
+    """Perun skill vs /code-review, strict recall, 2026-12-07 paired run: Perun minus /code-review, interval tested against 0."""
+    m = re.search(r"Seen from the Perun side, strict recall against `/code-review` is (-[.\d]+) \[(-[.\d]+), (-[.\d]+)\]\.", (REPO / BENCH).read_text())
+    if not m:
+        sys.exit("bench-results.md: missing 'Seen from the Perun side, strict recall against `/code-review` is ...' sentence")
+    lo, hi = float(m[2]), float(m[3])
+    return [row("Code review (strict recall, 22 public cases)", "Claude Code /code-review", "outcome", verdict(lo, hi, 0),
+                f"strict recall 0.591 vs 0.818, paired difference {m[1]} [{lo}, {hi}], n=22; F1 and verified precision are ties",
+                cost=ratio(0.047, 0.063), date="2026-12-07",
+                proofs=[(BENCH, ["0.591", "0.818", "0.227", "0.409", "0.045", "$0.047", "$0.063"])],
+                caveat="one run per arm, same-vendor judge; a git-workspace rerun of Perun on 16 of 22 cases left recall unchanged")]
+
+
 def build():
     h2h = h2h_rows()
-    rows = h2h + outcome_rows(h2h) + review_rows() + h14_rows() + token_voice_rows() + h8_rows() + matrix_rows()
+    rows = h2h + outcome_rows(h2h) + review_rows() + review_1207_rows() + h14_rows() + token_voice_rows() + h8_rows() + matrix_rows()
     verify(rows)
     c = {}
     for r in rows:

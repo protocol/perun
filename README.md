@@ -6,12 +6,11 @@
 the same careful way every time, from review to delivery, showing the evidence
 for what it reports.**
 
-It helps engineers, team leads and non-technical teams get a repeatable review
-with evidence for every problem.
-
-Measured 2026-10-12 on `claude-sonnet-5-5`, 39 held-out bug fixes: recall 0.487 against 0.385 for a plain prompt
-(interval lower bound 0), and on 34 of them verified precision 0.839 against 0.336
-for `/code-review` at recall 0.529 each. Directional evidence, not proof.
+To review a diff or PR, run Claude Code's `/code-review`. On 22 public cases (2026-12-07, `claude-sonnet-5-5`) it had
+higher strict recall than Perun, 0.818 against 0.591 (Perun minus `/code-review` -0.227, interval -0.409 to -0.045);
+verified precision and F1 were ties; Perun cost $0.047 per case against $0.063. Use Perun for whole-repo audits and its
+domain checklists (security, data, CI, privacy); that value is not benchmarked. An older 34-case run (2026-10-12) had
+equal recall and verified precision 0.839 against 0.336. Directional evidence, not proof.
 
 **Install as a Claude Code plugin (fastest, no download):**
 
@@ -71,12 +70,12 @@ Inbound webhook accepts unsigned body
 
 ## Does it work?
 
-`claude-sonnet-5-5` unless noted. Perun misses about half the bugs, so keep people reviewing.
+`claude-sonnet-5-5` unless noted. Perun misses about half the bugs; keep people reviewing.
 
 - **Against a plain prompt, a borderline gain.** 39 cases: recall 0.487 against 0.385 (+0.103, interval 0.000 to +0.231, lower end 0). [Tables](.claude/skills/deep-code-review/scripts/fixtures/bench-results.md)
-- **Against `/code-review`, same recall, far fewer false alarms.** 34 cases: recall 0.529 each, verified precision 0.839 against 0.336. [Tables](.claude/skills/deep-code-review/scripts/fixtures/bench-results.md)
+- **Against `/code-review`, it loses strict recall (2026-12-07).** 22 cases: 0.591 against 0.818 (-0.227, interval -0.409 to -0.045); precision, F1 tie.
 - **Ties.** On `claude-opus-5-5`, F1 0.777 against 0.772 for a plain prompt (interval -0.051 to +0.061). With tools, 50 cases: 0.601 against 0.563 (interval -0.006 to +0.086). Against three other review skills, 37 cases: 0.442 against 0.430, 0.451 and 0.422. [Rivals](docs/perun-vs-rivals.md#review-results-first-published-in-the-readme), [capability matrix](docs/capability-matrix.md).
-- **A caught bug costs more.** 22 patch-only cases: $0.093 per caught bug (review calls only) against $0.030 for the Anthropic toolkit reviewer, about 3.1 times as much. Perun's edge is fewer false alarms, not a cheaper bug. [Cost](docs/review-cost-per-recall.md).
+- **A caught bug costs more.** 22 patch-only cases: $0.093 per caught bug (review calls only) against $0.030 for the Anthropic toolkit reviewer, 3.1 times. Against that toolkit, Perun's edge is fewer false alarms, not a cheaper bug. [Cost](docs/review-cost-per-recall.md).
 - **Large changes need spend, not a smarter reviewer.** 78 ranges: one pass found 31% with or without Perun; five passes 47%, chunked 46%, both 58%. [Details](docs/perun-vs-rivals.md#review-results-first-published-in-the-readme).
 - **Tokens and safety.** Instructions read before each review shrank by [19%](CHANGELOG.md). The sandbox advice's effect ([host safety](docs/host-safety.md)), time saved and money saved are not measured, so none is claimed ([leaders](docs/for-leaders.md)).
 
@@ -111,10 +110,8 @@ Next, run this one command to confirm it works: python3 perun/scripts/perun_doct
 
 ## Update Perun
 
-Two install types update differently: the **plugin** install and the **script**
-install (`install.sh`). The steps for both, the 72-hour auto-update cooldown and the
-`!` prefix for commands your agent's sandbox blocks live in one place:
-[Update now](docs/getting-started.md#update-now).
+The **plugin** and **script** (`install.sh`) installs update differently. Steps, the 72-hour
+auto-update cooldown and the `!` prefix for sandbox-blocked commands: [Update now](docs/getting-started.md#update-now).
 
 ## Safety
 
@@ -127,8 +124,8 @@ Before you trust a skill you did not write, run
 ## Who it's for
 
 - **Engineers:** a repeatable review of a file, a branch or a whole project, with evidence for every problem.
-- **Team leads:** a ranked report you can check, plus a pilot plan ([team install](docs/team-install.md)). Time saved and money saved have not been measured, so none are claimed. To estimate them for your team, use the worked formula and the three-step pilot in [Perun for leaders](docs/for-leaders.md).
-- **Non-technical teams:** no licence fee ([MIT](LICENSE)), only your AI usage cost, and a plain-English summary of risks and decisions. Not a developer? Read [Perun for leaders](docs/for-leaders.md).
+- **Team leads:** a ranked report you can check, plus a pilot plan ([team install](docs/team-install.md)). Time and money saved are unmeasured, so none is claimed; estimate them with the formula and three-step pilot in [Perun for leaders](docs/for-leaders.md).
+- **Non-technical teams:** no licence fee ([MIT](LICENSE)), only your AI usage cost, and a plain-English summary of risks and decisions.
 
 ## About the name
 
@@ -139,8 +136,8 @@ code-review skill inside it is still called `deep-code-review`, after what it do
 
 - [Perun for leaders](docs/for-leaders.md): what it gives your team, a pilot plan, limits and an FAQ.
 - [Getting started](docs/getting-started.md): every install option, optional skills, updating and removing.
-- [Scoreboard](docs/scoreboard.md): one generated row per skill or feature and rival, with win/tie/loss, cost and token ratios, and UNMEASURED where no result exists.
+- [Scoreboard](docs/scoreboard.md): one generated row per skill or feature and rival: win/tie/loss, cost and token ratios, UNMEASURED where no result exists.
 - [Perun vs other skill bundles](docs/perun-vs-rivals.md): the evidence log behind the scoreboard, with measured ties, losses and token overhead.
 - [Technical overview](docs/technical-overview.md): mechanisms and engineering detail.
 
-Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md), rules in [`CLAUDE.md`](CLAUDE.md), verified standards in [`docs/standards-index.md`](docs/standards-index.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), [CI status](https://github.com/protocol/perun/actions/workflows/ci.yml). The [test method](scripts/bench_corpus.py) and [cases](scripts/eval-fixtures/bench/) behind the numbers are in the repo. [MIT](LICENSE). Credits and sources: [`docs/standards-index.md`](docs/standards-index.md).
+Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md), rules in [`CLAUDE.md`](CLAUDE.md), verified standards in [`docs/standards-index.md`](docs/standards-index.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), [CI status](https://github.com/protocol/perun/actions/workflows/ci.yml). The [test method](scripts/bench_corpus.py) and [cases](scripts/eval-fixtures/bench/) behind the numbers are in the repo.

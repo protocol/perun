@@ -116,7 +116,7 @@ class Release(Base):
         if break_lkg:
             (Path(clone) / ".claude/skills/agentic-delivery/scripts/lkg.py").write_text("raise SystemExit(7)\n")
             git(clone, "commit", "-qam", "break")
-        r = subprocess.run(["bash", "scripts/land-release.sh"], cwd=clone, capture_output=True, text=True)
+        r = subprocess.run(["bash", "scripts/land-release.sh"], cwd=clone, capture_output=True, text=True, env={**os.environ, "LAND_RELEASE_ANY_IDENTITY": "1"})
         shutil.rmtree(clone)
         return r.returncode, r.stderr
 

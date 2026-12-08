@@ -3,6 +3,42 @@
 All notable changes to this repository are documented here. Format loosely
 follows Keep a Changelog; versioning follows Semantic Versioning.
 
+## [1.683.0] — 2026-12-08
+
+### Added
+- deep-code-review DIFF path: new `references/compose.md`, routed from SKILL.md step 0 only when the `code-review` skill is available and the user did not opt out. It runs `code-review` first at default effort, numbers its findings CR1..CRN, re-derives each failing input from the code, labels it CONFIRMED or UNCONFIRMED, drops none, and merges them with the reviewer's own findings into one list. Off with "no compose" or `PERUN_COMPOSE=0`. New `scripts/compose_check.py N < list` exits 1 when any CR index is missing from a labelled line.
+- size-budget-raise: .claude/skills/deep-code-review/SKILL.md 2995→2999 step 0 compose line plus restored wording pinned by existing tests
+
+## [1.682.0] — 2026-12-08
+
+### Fixed
+- `land-release.sh` refuses to stamp or tag unless the committer email ends in `@users.noreply.github.com` (override: `LAND_RELEASE_ANY_IDENTITY=1`), so a personal email can no longer reach a public tag or release commit.
+
+## [1.681.0] — 2026-12-08
+
+run-ci-tests.sh: a test that outlived PERUN_TEST_TIMEOUT_S left its grandchildren running; they held the runner's stdout open, so a piped caller (a lane's `run-ci-tests.sh --affected | tail`, a captured tool call) waited for EOF long after the bound. Each test now runs in its own process group with stdin off the tty; the runner arms the alarm in the parent too (a tty-stopped test never acts on SIGALRM), TERMs then KILLs the group on the alarm or on INT/TERM/HUP/QUIT (re-raising the signal), and always KILLs the group after the test exits, so a leftover stdout-holding grandchild cannot hang a piped caller.
+
+Regression test: scripts/ci-tests.d/run-ci-tests-timeout-group.sh.
+
+Tests: run-ci-tests-timeout 12/12, run-ci-tests-timeout-group 4/4
+
+## [1.680.0] — 2026-12-08
+
+### Added
+
+- `testing-situational.md` adds five bullets: a gate's failure comment quotes the first failing assertion (with redaction, a length cap, a type label for assertion-less failures and a per-signature flake sub-count); each new or changed browser test runs once under 2x CPU throttling before merge; the red-first proof runs in a throwaway worktree or copy, with a short-revert fallback that never spans a turn end, hand-off, commit or push; an acceptance item needs a committed test that goes red on removal; and a test double writes where the real tool writes. Four evals cover them (gate comment, throttle, red proof, acceptance map); the stub-output rule shares the positive-list eval.
+- `reliability-error-handling.md` adds a section on building done, ran and skip sets from a positive list and on batched polls that must not swallow errors. Two evals.
+- `concurrency-shared-state.md` adds a section: a modification-time window is not ownership; act on a recorded path list. One eval.
+- `fanout-host-sizing.md` adds the code host's shared hourly API budget as a second ceiling: read the budget endpoint, keep a write reserve, poll with one GraphQL query, fail fast on a primary limit. One eval. The `gh` shim fail-fast change on a primary limit is not built; it stays open on #2654.
+
+size-budget-raise: .claude/skills/deep-code-review/references/testing-situational.md 43585→47752 gate quote, 2x throttle, throwaway red proof, acceptance map, stub output path
+size-budget-raise: .claude/skills/deep-code-review/references/reliability-error-handling.md 49556→51634 positive-list sets and batched poll errors
+size-budget-raise: .claude/skills/deep-code-review/references/concurrency-shared-state.md 46294→47319 mtime window is not ownership
+size-budget-raise: .claude/skills/agentic-delivery/references/fanout-host-sizing.md 51169→52549 code host API budget ceiling
+
+### Added
+- `review_checks.sh` with `REVIEW_EXPLOIT_RANK=1` annotates every SCA row (osv-scanner, grype, trivy, retire) that carries a CVE id with its CISA KEV flag and FIRST EPSS score and percentile, then orders those rows KEV first, then EPSS percentile descending. No row is dropped; a failed KEV or EPSS lookup adds a `not-checked` row (NOT RUN) and leaves the tool order. New `scripts/exploit_rank.py` reuses the KEV fetch of `dependency_currency.py`; EPSS is batched by CVE.
+
 ## [1.679.0] — 2026-12-04
 
 ### Fixed

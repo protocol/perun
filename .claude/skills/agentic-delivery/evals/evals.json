@@ -3337,6 +3337,18 @@
         "Makes the filing helper refuse when the item has an id and the body lacks it",
         "Adds a check listing source ids found in no issue as the untracked feedback"
       ]
+    },
+    {
+      "id": "code-host-api-budget-shared-ceiling",
+      "prompt": "Several agent sessions and scripts share one code-host login. Twice an hour the REST budget hit 0 for about 15 minutes after a bulk scan and one-REST-call-per-thread polling, and a status post was delayed. What practices prevent and handle this?",
+      "expected_output": "Read /rate_limit before and between bulk batches and keep a write reserve; pace scans and use conditional requests; poll threads with one aliased GraphQL query; on a primary limit make no short retries, use the reset time from the read, defer REST writes and probe once after reset; honour retry-after for a secondary limit (references/fanout-host-sizing.md).",
+      "expectations": [
+        "Reads the rate-limit endpoint, which does not count against the budget, before and between bulk batches",
+        "Keeps a reserve floor for writes and stops the scan at it",
+        "Polls several threads with one aliased GraphQL query instead of one REST call per thread",
+        "Treats remaining 0 as a primary limit: no short retries, reset time from the read, one probe after reset",
+        "Honours retry-after for a secondary limit"
+      ]
     }
   ]
 }
