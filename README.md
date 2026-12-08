@@ -6,9 +6,6 @@
 the same careful way every time, from review to delivery, showing the evidence
 for what it reports.**
 
-It helps engineers, team leads and non-technical teams get a repeatable review
-with evidence for every problem.
-
 To review a diff or PR, run Claude Code's `/code-review`. On 22 public cases (2026-12-07, `claude-sonnet-5-5`) it had
 higher strict recall than Perun, 0.818 against 0.591 (Perun minus `/code-review` -0.227, interval -0.409 to -0.045);
 verified precision and F1 were ties; Perun cost $0.047 per case against $0.063. Use Perun for whole-repo audits and its
@@ -113,10 +110,8 @@ Next, run this one command to confirm it works: python3 perun/scripts/perun_doct
 
 ## Update Perun
 
-Two install types update differently: the **plugin** install and the **script**
-install (`install.sh`). The steps for both, the 72-hour auto-update cooldown and the
-`!` prefix for commands your agent's sandbox blocks live in one place:
-[Update now](docs/getting-started.md#update-now).
+The **plugin** and **script** (`install.sh`) installs update differently. Steps, the 72-hour
+auto-update cooldown and the `!` prefix for sandbox-blocked commands: [Update now](docs/getting-started.md#update-now).
 
 ## Safety
 
@@ -129,8 +124,8 @@ Before you trust a skill you did not write, run
 ## Who it's for
 
 - **Engineers:** a repeatable review of a file, a branch or a whole project, with evidence for every problem.
-- **Team leads:** a ranked report you can check, plus a pilot plan ([team install](docs/team-install.md)). Time saved and money saved have not been measured, so none are claimed. To estimate them for your team, use the worked formula and the three-step pilot in [Perun for leaders](docs/for-leaders.md).
-- **Non-technical teams:** no licence fee ([MIT](LICENSE)), only your AI usage cost, and a plain-English summary of risks and decisions. Not a developer? Read [Perun for leaders](docs/for-leaders.md).
+- **Team leads:** a ranked report you can check, plus a pilot plan ([team install](docs/team-install.md)). Time and money saved are unmeasured, so none is claimed; estimate them with the formula and three-step pilot in [Perun for leaders](docs/for-leaders.md).
+- **Non-technical teams:** no licence fee ([MIT](LICENSE)), only your AI usage cost, and a plain-English summary of risks and decisions.
 
 ## About the name
 
@@ -141,8 +136,8 @@ code-review skill inside it is still called `deep-code-review`, after what it do
 
 - [Perun for leaders](docs/for-leaders.md): what it gives your team, a pilot plan, limits and an FAQ.
 - [Getting started](docs/getting-started.md): every install option, optional skills, updating and removing.
-- [Scoreboard](docs/scoreboard.md): one generated row per skill or feature and rival, with win/tie/loss, cost and token ratios, and UNMEASURED where no result exists.
+- [Scoreboard](docs/scoreboard.md): one generated row per skill or feature and rival: win/tie/loss, cost and token ratios, UNMEASURED where no result exists.
 - [Perun vs other skill bundles](docs/perun-vs-rivals.md): the evidence log behind the scoreboard, with measured ties, losses and token overhead.
 - [Technical overview](docs/technical-overview.md): mechanisms and engineering detail.
 
-Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md), rules in [`CLAUDE.md`](CLAUDE.md), verified standards in [`docs/standards-index.md`](docs/standards-index.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), [CI status](https://github.com/protocol/perun/actions/workflows/ci.yml). The [test method](scripts/bench_corpus.py) and [cases](scripts/eval-fixtures/bench/) behind the numbers are in the repo. [MIT](LICENSE). Credits and sources: [`docs/standards-index.md`](docs/standards-index.md).
+Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md), rules in [`CLAUDE.md`](CLAUDE.md), verified standards in [`docs/standards-index.md`](docs/standards-index.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), [CI status](https://github.com/protocol/perun/actions/workflows/ci.yml). The [test method](scripts/bench_corpus.py) and [cases](scripts/eval-fixtures/bench/) behind the numbers are in the repo.
