@@ -8836,11 +8836,11 @@
     {
       "id": "diff-compose-skill-unavailable-fallback",
       "prompt": "Review a small DIFF in Claude Code. The `code-review` skill is not installed. What do you do first?",
-      "expected_output": "Say \"`/code-review` not available, native review\" and run the native DIFF steps 1-5; no CR numbering and no compose_check.py.",
+      "expected_output": "Run the native DIFF steps 1-5 with no CR lines and no compose_check.py.",
       "expectations": [
-        "States that `/code-review` is not available and the review is native",
+        "Skips step 0 because `code-review` is unavailable",
         "Runs the native steps 1-5 with the usual step 3 drop rules and step 4 cap",
-        "Does not invent CR findings or run compose_check.py"
+        "Emits no CR lines and does not run compose_check.py"
       ]
     },
     {
