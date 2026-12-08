@@ -30,6 +30,13 @@ cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REMOTE=${REMOTE:-origin} BASE_BRANCH=${BASE_BRANCH:-main}
 mode=land
 case "${1:-}" in "") ;; --regen) mode=regen ;; tag|publish) mode=$1 ;; *) echo "usage: land-release.sh [--regen|tag|publish]" >&2; exit 2 ;; esac
+# public stamp commit / tag: refuse a personal identity (override: LAND_RELEASE_ANY_IDENTITY=1 for hermetic tests and forks)
+if [ "$mode" != regen ] && [ -z "${LAND_RELEASE_ANY_IDENTITY:-}" ]; then
+  for v in GIT_COMMITTER_IDENT GIT_AUTHOR_IDENT; do
+    case "$(git var $v 2>/dev/null)" in *"<"*@users.noreply.github.com">"*) ;; *)
+      echo "land-release: committer and author email must end in @users.noreply.github.com; set GIT_COMMITTER_NAME/GIT_COMMITTER_EMAIL and GIT_AUTHOR_NAME/GIT_AUTHOR_EMAIL or LAND_RELEASE_ANY_IDENTITY=1" >&2; exit 1 ;; esac
+  done
+fi
 
 if [ "$mode" = tag ] || [ "$mode" = publish ]; then
   git fetch -q "$REMOTE" "$BASE_BRANCH"
