@@ -3,6 +3,11 @@
 All notable changes to this repository are documented here. Format loosely
 follows Keep a Changelog; versioning follows Semantic Versioning.
 
+## [1.682.0] — 2026-12-08
+
+### Fixed
+- `land-release.sh` refuses to stamp or tag unless the committer email ends in `@users.noreply.github.com` (override: `LAND_RELEASE_ANY_IDENTITY=1`), so a personal email can no longer reach a public tag or release commit.
+
 ## [1.681.0] — 2026-12-08
 
 run-ci-tests.sh: a test that outlived PERUN_TEST_TIMEOUT_S left its grandchildren running; they held the runner's stdout open, so a piped caller (a lane's `run-ci-tests.sh --affected | tail`, a captured tool call) waited for EOF long after the bound. Each test now runs in its own process group with stdin off the tty; the runner arms the alarm in the parent too (a tty-stopped test never acts on SIGALRM), TERMs then KILLs the group on the alarm or on INT/TERM/HUP/QUIT (re-raising the signal), and always KILLs the group after the test exits, so a leftover stdout-holding grandchild cannot hang a piped caller.

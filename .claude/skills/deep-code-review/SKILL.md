@@ -8,7 +8,7 @@ description: >-
 license: MIT
 metadata:
   author: deep-code-review contributors
-  version: "1.681.0"
+  version: "1.682.0"
 ---
 
 # Deep Code Review
