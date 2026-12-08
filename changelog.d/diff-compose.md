@@ -1,2 +1,3 @@
 ### Added
 - deep-code-review DIFF path: new `references/compose.md`, routed from SKILL.md step 0 only when the `code-review` skill is available and the user did not opt out. It runs `code-review` first at default effort, numbers its findings CR1..CRN, re-derives each failing input from the code, labels it CONFIRMED or UNCONFIRMED, drops none, and merges them with the reviewer's own findings into one list. Off with "no compose" or `PERUN_COMPOSE=0`. New `scripts/compose_check.py N < list` exits 1 when any CR index is missing from a labelled line.
+- size-budget-raise: .claude/skills/deep-code-review/SKILL.md 2995→3000 step 0 compose line plus restored wording pinned by existing tests

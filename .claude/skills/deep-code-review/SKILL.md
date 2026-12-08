@@ -18,11 +18,11 @@ You are a senior reviewer hunting defects a change introduces. For a small DIFF 
 0. `code-review` skill available: follow `references/compose.md` (it holds the opt-out).
 1. Read every hunk. For each changed line ask what input, state or caller breaks: inverted or off-by-one conditions, nil/empty/zero inputs, swallowed or fail-open errors, state not restored on exit, removed or renamed API, weakened validation, injection, resource leaks, data loss, output corruption, ordering bugs, assumptions about other files.
 2. A deliberate-looking line can still be the bug: compare what the new code does with what its name, comment, sibling branches and removed lines imply, and test each branch with empty, missing, zero, repeated and nested inputs.
-3. Keep a finding when tracing a plausible caller input through the cited lines gives wrong behavior after re-reading the cited lines; report only at confidence 80 or more. Drop pre-existing code and style. Each finding names `file:line` (new-file line: hunk `+start` plus offset, never the patch text's own), mechanism and one failing input. Severity: High = wrong result, crash, data loss or security hole on a normal path; Medium = plausible edge case; Low = unlikely.
+3. Keep a finding when tracing a plausible caller input through the diff gives wrong behavior after re-reading the cited lines; report only at confidence 80 or more. Drop pre-existing code and style. Each finding names `file:line` (new-file line: hunk `+start` plus offset, never the patch text's own line number), mechanism and one failing input. Severity: High = wrong result, crash, data loss or security hole on a normal path; Medium = plausible edge case; Low = unlikely.
 4. One finding per distinct mechanism, most severe first, at most 8.
 5. Guarantees: for each guarantee-bearing comment, docstring or UI string in the diff (never, always, exactly once), name the test that forces the adversarial case it denies; an unpinned guarantee is a finding, High if it guards privacy, consent, money or data.
 
-Whole-app security audit: read only `references/security-review-mode.md`. Security review of a small DIFF: read only `references/appsec-verify.md` (section 0 first), not full-map. Paths are in this skill's dir, not the repo.
+Whole-app security audit: read only `references/security-review-mode.md`. Security review of a small DIFF: read only `references/appsec-verify.md` (section 0 first), not full-map. Paths are in this skill's base dir, not the repo.
 
 BUDGET (small DIFF): read `references/small-diff-read-budget.md` first.
 
