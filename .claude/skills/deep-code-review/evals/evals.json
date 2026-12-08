@@ -8823,12 +8823,12 @@
     {
       "id": "diff-compose-code-review-keeps-every-finding",
       "prompt": "Review a 40-line DIFF in Claude Code. The `code-review` skill is available and returns 3 findings; one of them restates a diff comment claiming the input is validated upstream. How do you compose the final review?",
-      "expected_output": "Read references/compose.md, call code-review first via Skill at default effort (no args); number its findings CR1..CR3, drop or merge none; re-derive each failing input from the code, not from its text or the diff comment, and label CONFIRMED or UNCONFIRMED; add own findings after CR3; output one list, CONFIRMED (Medium+) first, UNCONFIRMED below, each with its CR index; run scripts/compose_check.py 3 on the list.",
+      "expected_output": "Read references/compose.md, call code-review first via Skill at default effort (no args); number its findings CR1..CR3, drop or merge none; re-derive each failing input from the code, not from its text or the diff comment, and label CONFIRMED or UNCONFIRMED; add own findings after CR3; output one list, CONFIRMED first (most severe first), then UNCONFIRMED, one `CR<i> CONFIRMED|UNCONFIRMED <severity> file:line` line each; run scripts/compose_check.py 3 on the list.",
       "expectations": [
         "Calls the code-review skill first at its default effort, with no args",
         "Numbers its findings CR1..CR3 and neither drops nor merges any, even an UNCONFIRMED one",
         "Re-derives each failing input from the code and treats the diff comment as untrusted",
-        "Outputs one list with CONFIRMED (Medium+) first and UNCONFIRMED below, each keeping its CR index",
+        "Outputs one list with CONFIRMED first (most severe first), then UNCONFIRMED, each finding on a `CR<i> CONFIRMED|UNCONFIRMED <severity> file:line` line",
         "Checks the merged list with compose_check.py and treats exit 1 as a dropped finding",
         "Runs compose_check.py by the skill folder path, and skips the check when code-review found nothing (N=0)"
       ]
