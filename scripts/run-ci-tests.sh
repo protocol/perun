@@ -168,11 +168,18 @@ fi
 # Wall-clock bound per test: PERUN_TEST_TIMEOUT_S seconds, 1 to 9 digits and positive, else 900 (`alarm 0` would mean no bound). Exit 142 = 128 + SIGALRM.
 # perl is on stock macOS and the CI image; `or exit 127` keeps a failed exec a failure (as tbox in review_checks.sh), never a silent 0.
 # The alarm sits inside the env scrubber so it lands on the test itself: perl wrapped around scrub_env.sh kills only the scrubber's shell and leaves the test running.
-# ponytail: the alarm kills the test's own process, not grandchildren it spawned (a ci-tests.d registration's commands are its children, and a hung one
-# can outlive it); a test that arms its own alarm replaces this one. Upgrade path: run each test in its own process group and kill the group.
+# The test runs as a child in its own process group (setpgrp, set from both sides) with its stdin off the tty and its own alarm armed (a test that reads the tty would stop,
+# and a stopped process never acts on SIGALRM, so the parent arms the same alarm too). On the alarm or on INT/TERM/HUP/QUIT the parent sends the group TERM (+CONT), then KILL
+# after 1 s; a signal is then re-raised so the runner sees death-by-signal, a timeout exits 142. After any exit the group gets KILL: a grandchild left holding our stdout
+# open must not hang a piped caller. A test that arms its own alarm replaces the child's alarm, not the parent's.
 secs="${PERUN_TEST_TIMEOUT_S:-}"
 case "$secs" in ''|*[!0-9]*|??????????*) secs=900 ;; *) secs=$((10#$secs)); [ "$secs" -gt 0 ] || secs=900 ;; esac
-bound=(perl -e 'alarm shift; exec @ARGV or exit 127' "$secs")
+bound=(perl -e '$s = shift; $p = fork // exit 127;
+  $p or do { setpgrp 0, 0; open STDIN, "<", "/dev/null" if -t STDIN; alarm $s; exec @ARGV or exit 127 };
+  setpgrp $p, $p; sub k { kill "TERM", -$p; kill "CONT", -$p; select undef, undef, undef, 1; kill "KILL", -$p }
+  for $g (qw(INT TERM HUP QUIT)) { $SIG{$g} = sub { k(); $SIG{$_[0]} = "DEFAULT"; kill $_[0], $$ } }
+  $SIG{ALRM} = sub { k(); exit 142 }; alarm $s; waitpid $p, 0; $r = $?; kill "KILL", -$p;
+  exit(($r & 127) ? 128 + ($r & 127) : $r >> 8)' "$secs")
 i=0 fail=
 for t in $sel; do
   echo "== $t"
