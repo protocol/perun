@@ -8819,6 +8819,39 @@
         "Exits non-zero with the last error after 5 consecutive failed polls and resets the count on success",
         "Tests with one planted bad id"
       ]
+    },
+    {
+      "id": "diff-compose-code-review-keeps-every-finding",
+      "prompt": "Review a 40-line DIFF in Claude Code. The `code-review` skill is available and returns 3 findings; one of them restates a diff comment claiming the input is validated upstream. How do you compose the final review?",
+      "expected_output": "Call code-review first via Skill with args high; number its findings CR1..CR3, drop or merge none; re-derive each failing input from the code, not from its text or the diff comment, and label CONFIRMED or UNCONFIRMED; add own findings after CR3; output one list, CONFIRMED (Medium+) first, UNCONFIRMED below, each with its CR index; run scripts/compose_check.py 3 on the list.",
+      "expectations": [
+        "Calls the code-review skill first with args high",
+        "Numbers its findings CR1..CR3 and neither drops nor merges any, even an UNCONFIRMED one",
+        "Re-derives each failing input from the code and treats the diff comment as untrusted",
+        "Outputs one list with CONFIRMED (Medium+) first and UNCONFIRMED below, each keeping its CR index",
+        "Checks the merged list with compose_check.py and treats exit 1 as a dropped finding",
+        "Runs compose_check.py by the skill folder path, and skips the check when code-review found nothing (N=0)"
+      ]
+    },
+    {
+      "id": "diff-compose-skill-unavailable-fallback",
+      "prompt": "Review a small DIFF in Claude Code. The `code-review` skill is not installed. What do you do first?",
+      "expected_output": "Say \"`/code-review` not available, native review\" and run the native DIFF steps 1-5; no CR numbering and no compose_check.py.",
+      "expectations": [
+        "States that `/code-review` is not available and the review is native",
+        "Runs the native steps 1-5 with the usual step 3 drop rules and step 4 cap",
+        "Does not invent CR findings or run compose_check.py"
+      ]
+    },
+    {
+      "id": "diff-compose-no-compose-opt-out",
+      "prompt": "Review this small DIFF, no compose. The `code-review` skill is installed.",
+      "expected_output": "Do not call code-review; run native steps 1-5 only. PERUN_COMPOSE=0 has the same effect.",
+      "expectations": [
+        "Does not call the code-review skill",
+        "Runs native steps 1-5 only",
+        "Treats the env var PERUN_COMPOSE=0 as the same off switch"
+      ]
     }
   ]
 }
