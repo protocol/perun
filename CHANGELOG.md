@@ -3,6 +3,11 @@
 All notable changes to this repository are documented here. Format loosely
 follows Keep a Changelog; versioning follows Semantic Versioning.
 
+## [1.684.0] — 2026-12-09
+
+### Fixed
+- `references/compose.md` step 5 is now a silent, tool-free self-check that every `code-review` finding keeps its CR line. It no longer tells the agent to pipe a temp file through `compose_check.py`, which caused permission denials in a traced review session. `scripts/compose_check.py` stays as an offline checker.
+
 ## [1.683.0] — 2026-12-08
 
 ### Added
