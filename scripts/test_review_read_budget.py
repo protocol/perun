@@ -17,6 +17,14 @@ class ReadBudget(unittest.TestCase):
         self.assertRegex(SKILL, r"(?m)^1\. Read every hunk")
         self.assertRegex(SKILL, r"(?m)^5\. Guarantees:")
 
+    def test_step0_comes_first(self):
+        # Regression: nothing (BUDGET file, "first" claims) may outrank step 0 (compose).
+        self.assertIn("do step 0 first, then read only its file", SKILL)
+        self.assertRegex(SKILL, r"(?m)^BUDGET \(small DIFF\): after step 0,")
+        self.assertNotRegex(SKILL, r"(?m)^BUDGET[^\n]*\bfirst\b")
+        self.assertIn("after step 0", REF.splitlines()[0])
+        self.assertNotIn("before the first read or command", REF.splitlines()[0])
+
     def test_reference_has_trigger_and_rules(self):
         self.assertTrue(REF.startswith("Read this when"))
         for needle in ("git diff --stat -p", "grep", "callers", "offset/limit", "~200 lines", "tail -n 40", "No narration", "never skips a security check"):
