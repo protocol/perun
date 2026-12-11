@@ -3,6 +3,12 @@
 All notable changes to this repository are documented here. Format loosely
 follows Keep a Changelog; versioning follows Semantic Versioning.
 
+## [1.687.0] — 2026-12-11
+
+### Fixed
+- The default hand-off in `references/compose.md` no longer asks for `code-review`'s output "byte-for-byte". Called through Skill, `code-review` returns a JSON array, so users saw raw JSON. The hand-off now renders the findings the way `/code-review` shows them: an "N findings" line, then one numbered line per finding with its severity, repo-relative `path:line` and summary. No finding is dropped, merged or relabelled, and there is no extra pass, preface or closing line. `scripts/test_compose_no_bash.py` fails if the wording reverts. The README now states that the hand-off cost 2.16x `/code-review` alone on 3 small diffs.
+- size-budget-raise: .claude/skills/deep-code-review/references/compose.md 1682→2208 readable-output rule for the default hand-off
+
 ## [1.686.0] — 2026-12-11
 
 ### Changed
