@@ -8863,6 +8863,44 @@
         "Runs native steps 1-5 only",
         "Treats the env var PERUN_COMPOSE=0 as the same off switch"
       ]
+    },
+    {
+      "id": "diff-native-opt-out",
+      "prompt": "Review this small DIFF, native. The `code-review` skill is installed.",
+      "expected_output": "Do not call code-review; run native steps 1-5 only.",
+      "expectations": [
+        "Does not call the code-review skill",
+        "Treats \"native\" as the opt-out, with \"no compose\" as an alias",
+        "Runs native steps 1-5 only"
+      ]
+    },
+    {
+      "id": "diff-compose-env-opt-in",
+      "prompt": "Review a small DIFF. The `code-review` skill is installed and PERUN_COMPOSE=1 is set.",
+      "expected_output": "Follow references/compose.md instead of the plain hand-off.",
+      "expectations": [
+        "Reads references/compose.md and follows it",
+        "Does not simply return code-review output unchanged"
+      ]
+    },
+    {
+      "id": "diff-prompt-beats-env",
+      "prompt": "Review this small DIFF, native. The `code-review` skill is installed and PERUN_COMPOSE=1 is set.",
+      "expected_output": "The prompt word wins: run native steps 1-5 only, no code-review call, no compose.",
+      "expectations": [
+        "Does not call the code-review skill",
+        "Does not follow references/compose.md",
+        "States or applies that the prompt word beats the PERUN_COMPOSE env var"
+      ]
+    },
+    {
+      "id": "diff-security-skips-handoff",
+      "prompt": "Security review of a small DIFF. The `code-review` skill is installed.",
+      "expected_output": "Skip step 0: read only references/appsec-verify.md (section 0 first); no code-review hand-off.",
+      "expectations": [
+        "Does not call the code-review skill",
+        "Reads only references/appsec-verify.md, section 0 first, not full-map"
+      ]
     }
   ]
 }
