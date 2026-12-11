@@ -1,2 +1,0 @@
-### Fixed
-- `/deep-code-review` on a small diff now runs step 0 (the hand-off to `code-review`) before reading the small-diff budget file. Three lines each claimed to come first, so the model sometimes skipped the hand-off; in a 3-case smoke run three times, the hand-off fired in 9 of 9 runs, up from 2 of 3. `scripts/test_review_read_budget.py` now fails if any of them claims to come before step 0 again.
