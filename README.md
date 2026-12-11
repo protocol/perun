@@ -11,6 +11,7 @@ higher strict recall than Perun, 0.818 against 0.591 (Perun minus `/code-review`
 verified precision and F1 were ties; Perun cost $0.047 per case against $0.063. Use Perun for whole-repo audits and its
 domain checklists (security, data, CI, privacy); that value is not benchmarked. An older 34-case run (2026-10-12) had
 equal recall and verified precision 0.839 against 0.336. Directional evidence, not proof.
+On 3 small diffs (2026-12-11, `claude-sonnet-5-5`) `/deep-code-review`'s hand-off to `code-review` cost 2.16x `/code-review` alone.
 
 **Install as a Claude Code plugin (fastest, no download):**
 

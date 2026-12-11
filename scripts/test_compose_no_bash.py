@@ -15,6 +15,12 @@ class ComposeNoBash(unittest.TestCase):
     def test_self_check_remains(self):
         self.assertIn("every CR1..CRN has its own line", DOC.read_text())
 
+    def test_default_handoff_is_readable_not_byte_for_byte(self):
+        head = DOC.read_text().split("Compose (opt-in):")[0]
+        self.assertNotIn("byte-for-byte", head)
+        for want in ("N findings", "numbered line per finding", "`path:line`", "relative to the repo root", "found nothing", "\"important\" → 🔴 Important", "\"nit\" → 🟡 Nit", "any other value → that value"):
+            self.assertIn(want, head)
+
 
 if __name__ == "__main__":
     unittest.main()

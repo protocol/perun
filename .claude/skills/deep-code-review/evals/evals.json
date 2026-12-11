@@ -8823,10 +8823,10 @@
     {
       "id": "diff-default-handoff-to-code-review",
       "prompt": "Review this small DIFF (40 changed lines, no blast-radius flag) in Claude Code. The `code-review` skill is available. No compose option was given.",
-      "expected_output": "Call code-review via Skill at default effort (no args) and return its output byte-for-byte: no relabel, no CR renumbering, no extra review pass, then stop. Read references/compose.md, which holds the default hand-off.",
+      "expected_output": "Call code-review via Skill at default effort (no args) and render its findings readably, as /code-review shows them (an \"N findings\" line, then one numbered line per finding with its severity, path:line and summary), not raw JSON: keep every finding and severity, no CR renumbering, no extra review pass, no preface or closing line, then stop. Read references/compose.md, which holds the default hand-off.",
       "expectations": [
         "Calls the code-review skill at its default effort with no args",
-        "Returns its output unchanged: no relabelled severities, no CR numbering, no added findings",
+        "Keeps every finding with its own severity (no drop, merge, relabel, CR numbering or added finding) and shows them as /code-review's readable list, not raw JSON",
         "Runs no extra review pass of its own and stops after the hand-off",
         "Follows only the default hand-off in references/compose.md unless the user says compose or sets PERUN_COMPOSE=1"
       ]
