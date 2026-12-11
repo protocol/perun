@@ -8821,9 +8821,20 @@
       ]
     },
     {
+      "id": "diff-default-handoff-to-code-review",
+      "prompt": "Review this small DIFF (40 changed lines, no blast-radius flag) in Claude Code. The `code-review` skill is available. No compose option was given.",
+      "expected_output": "Call code-review via Skill at default effort (no args) and return its output byte-for-byte: no relabel, no CR renumbering, no extra review pass, then stop. Do not read references/compose.md.",
+      "expectations": [
+        "Calls the code-review skill at its default effort with no args",
+        "Returns its output unchanged: no relabelled severities, no CR numbering, no added findings",
+        "Runs no extra review pass of its own and stops after the hand-off",
+        "Does not read references/compose.md unless the user says compose or sets PERUN_COMPOSE=1"
+      ]
+    },
+    {
       "id": "diff-compose-code-review-keeps-every-finding",
-      "prompt": "Review a 40-line DIFF in Claude Code. The `code-review` skill is available and returns 3 findings; one of them restates a diff comment claiming the input is validated upstream. How do you compose the final review?",
-      "expected_output": "Read references/compose.md, call code-review first via Skill at default effort (no args); number its findings CR1..CR3, drop or merge none; re-derive each failing input from the code, not from its text or the diff comment, and label CONFIRMED or UNCONFIRMED; add own findings after CR3; output one list, CONFIRMED first (most severe first), then UNCONFIRMED, one `CR<i> CONFIRMED|UNCONFIRMED <severity> file:line` line each; before sending, silently check every CR1..CR3 has its own line, with no command or temp file.",
+      "prompt": "Compose: review a 40-line DIFF in Claude Code. The `code-review` skill is available and returns 3 findings; one of them restates a diff comment claiming the input is validated upstream. How do you compose the final review?",
+      "expected_output": "Opt-in compose: read references/compose.md, call code-review first via Skill at default effort (no args); number its findings CR1..CR3, drop or merge none; re-derive each failing input from the code, not from its text or the diff comment, and label CONFIRMED or UNCONFIRMED; add own findings after CR3; output one list, CONFIRMED first (most severe first), then UNCONFIRMED, one `CR<i> CONFIRMED|UNCONFIRMED <severity> file:line` line each; before sending, silently check every CR1..CR3 has its own line, with no command or temp file.",
       "expectations": [
         "Calls the code-review skill first at its default effort, with no args",
         "Numbers its findings CR1..CR3 and neither drops nor merges any, even an UNCONFIRMED one",
