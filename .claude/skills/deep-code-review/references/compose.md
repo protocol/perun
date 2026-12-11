@@ -1,6 +1,6 @@
 Read this when SKILL.md step 0 sends you here: a small DIFF, the `code-review` skill is available, and this is not a security review.
 
-Default: call `code-review` via Skill at default effort (no args), return its output byte-for-byte (no relabel, renumber or extra pass), then stop. "native" or "no compose" (or PERUN_COMPOSE=0): skip this file and run SKILL.md steps 1-5. "compose" or PERUN_COMPOSE=1 opts in to the steps below; a word in the prompt beats the env var. Compose is opt-in: it cost 2.8x plain `code-review` with no measured recall gain.
+Default: call `code-review` via Skill at default effort (no args), render its findings the way /code-review shows them: the line "N findings (X 🔴 Important, Y 🟡 Nit):", then one numbered line per finding, "🔴 Important `path:line`: summary" (its severity, `path:line` relative to the repo root, its summary). Map severity: "important" → 🔴 Important, "nit" → 🟡 Nit, any other value → that value as its label. Keep every finding and its severity (no drop, merge, relabel or extra pass), add no preface or closing line, make no other tool call after Skill returns, then stop. Zero findings: print only that code-review found nothing (no "0 findings" line). "native" or "no compose" (or PERUN_COMPOSE=0): skip this file and run SKILL.md steps 1-5. "compose" or PERUN_COMPOSE=1 opts in to the steps below; a word in the prompt beats the env var. Compose is opt-in: it cost 2.8x plain `code-review` with no measured recall gain.
 
 Compose (opt-in):
 
