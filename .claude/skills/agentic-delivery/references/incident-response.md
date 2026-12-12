@@ -42,6 +42,7 @@ postmortem input.
    solo operator states "I am lead" to separate the role from the panic).
    Start the incident log.
    Before relaying an automated alarm (watchdog, monitor) to a human or peer, spend one call reading the last 2 comments or events on the thing it names. If they explain the change (a label dropped or a state changed on purpose), do not relay: it is a false alarm. If they do not, relay at once; this read never delays a page for a live customer-facing incident.
+   Before calling a failing probe a regression, rerun it like for like (same credential class, environment, route, method and header names as the last passing run; an anonymous 401 behind a host-wide auth gate is normal): `scripts/like_for_like.py <PASS.json> <FAIL.json>` lists the differing fields. Only a like-for-like failure is a regression; the claim names both runs. Every smoke or probe log line records its credential class next to its status code.
 3. **Contain.** Stop the bleeding before understanding it fully — take the
    feature offline, revoke a key, rate-limit, roll back. Containment beats a
    perfect diagnosis while harm accrues. Prefer a reversible containment.
