@@ -80,7 +80,8 @@ DIRTY WORKTREE (same switch): in a linked worktree, `git status --porcelain` (gi
 uncommitted or untracked paths gets a `systemMessage` under `warn` (merged with the line above, one JSON line) or exit 2
 under `block` (released after PUSH_MAX_S). Read-only agent types (READONLY_RE: review, investigat, audit, explore) are
 skipped. Linked worktrees are told from the main checkout, submodules and `--separate-git-dir` repos by `git rev-parse
---git-dir` differing from `--git-common-dir`; the payload does not expose the parent session cwd, so the message
+--git-dir` differing from `--git-common-dir`; the checks run only when the payload cwd is provably the lane's own tree (`_own_cwd`; otherwise one COULD_NOT_CHECK line,
+because Claude Code sends the parent session cwd for a lane that `cd`s into its tree), and the message still
 says to ignore edits that are not the lane's. The main checkout is never reported; a git failure prints COULD_NOT_CHECK
 and passes. A leaked listening process is not checked: `reap_own.sh --report` prints `orphans=COULD_NOT_CHECK` in the
 sandbox (pgrep denied), so it is no usable primitive there.
@@ -522,6 +523,26 @@ def _counted(msg):
     return kept
 
 
+def _own_cwd(data):
+    """The payload cwd, only when it is provably this lane's own tree, else None. Claude Code sends the parent session's
+    cwd for a lane that `cd`s into a lane_worktree.sh tree, so a cwd proves nothing by itself. Proof is one of: the tree's
+    perun-lane marker names this agent_id, or the cwd is in a linked worktree whose root directory name is the
+    agent_id (or `<prefix>-<agent_id>`), the shape of a host-isolated agent worktree. Never read from a transcript."""
+    cwd, aid = data.get("cwd"), str(data.get("agent_id") or "")
+    top = _linked_top(cwd) if aid and cwd and os.path.isdir(cwd) else None
+    if not top:
+        return None
+    gd = _git(top, "rev-parse", "--absolute-git-dir")
+    try:
+        with open(os.path.join(gd, "perun-lane")) as fh:
+            if ("agent=" + aid) in fh.read().splitlines():
+                return cwd
+    except (OSError, TypeError):
+        pass
+    b = os.path.basename(top)
+    return cwd if b == aid or b.endswith("-" + aid) else None
+
+
 def check(data):
     """Return the hook exit code (0 pass, 2 block) for one hook-input dict.
     The push or commit, background and dirty-worktree checks are all evaluated before it returns 2, so each one that finds
@@ -531,8 +552,11 @@ def check(data):
     if str(data.get("agent_type") or "") in _exempt_types():
         return 0
     ro = READONLY_RE.search(str(data.get("agent_type") or ""))  # a read-only type never owns a commit or push: not held, not scanned
-    running = False if ro else _push_running(data.get("cwd"))
-    if running is None and data.get("cwd"):
+    cwd = _own_cwd(data)
+    if not cwd and data.get("cwd") and not ro:
+        sys.stderr.write("COULD_NOT_CHECK: the stop cwd is not provably this lane's own worktree, so the push, test, dirty-tree and reap checks were skipped.\n")
+    running = False if ro else _push_running(cwd)
+    if running is None and cwd:
         sys.stderr.write("COULD_NOT_CHECK: cannot tell whether a git push or commit from this worktree is still running (ps/lsof unavailable).\n")
     agent_id = str(data.get("agent_id") or "unknown")
     hold_text = None  # stderr text of the first hold that blocks; the scans below still run so each empty one resets its hold
@@ -545,8 +569,8 @@ def check(data):
         _release(agent_id, ".push")
     mode = _bg_mode()
     notes = []
-    bg = _bg_running(data.get("cwd")) if mode != "off" else []
-    if bg is None and data.get("cwd"):
+    bg = _bg_running(cwd) if mode != "off" else []
+    if bg is None and cwd:
         sys.stderr.write("COULD_NOT_CHECK: cannot tell whether a test or build from this worktree is still running (ps/lsof unavailable).\n")
     if bg:
         what = ", ".join(f"pid {p} `{c[:80]}`" for p, c in bg[:3]) + (f" (+{len(bg) - 3} more)" if len(bg) > 3 else "")
@@ -560,8 +584,8 @@ def check(data):
             notes.append(f"background_guard: this lane handed back with a test/build still running from its worktree: {what}.")
     elif bg == []:
         _release(agent_id, ".bg")
-    dirty = [] if ro or mode == "off" else _dirty_tree(data.get("cwd"))
-    if dirty is None and data.get("cwd"):
+    dirty = [] if ro or mode == "off" else _dirty_tree(cwd)
+    if dirty is None and cwd:
         sys.stderr.write("COULD_NOT_CHECK: cannot tell whether this worktree has uncommitted changes (git status failed).\n")
     if dirty:
         left = f"{len(dirty)} uncommitted path(s) (first: `{dirty[0][:80]}`)"
@@ -591,13 +615,13 @@ def check(data):
     chars, lines, too_long = _shape(msg)  # fields-only and the 400/8 target never block: audit() logs them
     no_status = _require_status() and not STATUS_RE.search(msg)
     if not (too_long or no_status):
-        _reap_own_worktree(data.get("cwd"), agent_id, sure=bg == [])  # bg None = could not check: report only
+        _reap_own_worktree(cwd, agent_id, sure=bg == [])  # bg None = could not check: report only
         return 0
     os.makedirs(STATE_DIR, exist_ok=True)
     path = _state_path(agent_id)
     blocks = _read_blocks(path)
     if blocks >= MAX_BLOCKS:
-        _reap_own_worktree(data.get("cwd"), agent_id, sure=False)
+        _reap_own_worktree(cwd, agent_id, sure=False)
         return 0
     with open(path, "w") as fh:
         fh.write(str(blocks + 1))
@@ -849,8 +873,9 @@ def _selftest():
             failed += 1
             print(f"FAIL  {name} (got rc={got}, want rc={want})")
 
-    global _push_running
+    global _push_running, _own_cwd
     real_push = _push_running
+    _own_cwd = lambda d: d.get("cwd")  # these cases fake the scans; provenance has its own tests (test_handback_cwd.py)
     _push_running = lambda cwd: {"/live": True, "/idle": False}.get(cwd)
     case("push-running-blocks", check({"agent_id": "p1", "cwd": "/live", "last_assistant_message": "VERIFIED"}), 2)
     case("push-not-running-passes", check({"agent_id": "p2", "cwd": "/idle", "last_assistant_message": "VERIFIED"}), 0)
