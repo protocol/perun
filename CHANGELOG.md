@@ -3,6 +3,11 @@
 All notable changes to this repository are documented here. Format loosely
 follows Keep a Changelog; versioning follows Semantic Versioning.
 
+## [1.689.0] — 2026-12-12
+
+### Fixed
+- `pipe_mask_guard.py` now also warns when a `gh` state write (`gh pr` or `gh issue` create, ready, edit, close, reopen, comment, review, lock; `gh label` create, edit, delete; `gh api` with `-X` or `--method` PUT, PATCH, DELETE or POST to a non-graphql endpoint) is piped into `tail`, `head` or `grep`, and the warning adds a read-back line. Reads and `gh api graphql` stay silent. A piped `gh pr ready` that failed outside a repository used to look like success.
+
 ## [1.688.0] — 2026-12-12
 
 ### Changed
