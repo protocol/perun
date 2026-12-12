@@ -6,7 +6,8 @@
 failed push gets reported as pushed. Reads the hook's stdin JSON (`tool_input.command`).
 The command is split on `;`, `&&`, `||` and newlines; each pipeline stage left of a `|`
 (or `|&`) is checked. A stage fires when it holds a gate word (git commit/push/merge,
-gh pr merge, pre-commit/pre-push, qa, test(s), lint, gate, ci-gates, pytest, jest,
+gh pr merge, gh pr/issue create|ready|edit|close|reopen|comment|review|lock, gh label create|edit|delete,
+gh api -X/--method PUT|PATCH|DELETE|POST except graphql, pre-commit/pre-push, qa, test(s), lint, gate, ci-gates, pytest, jest,
 vitest, build, make, tsc, mypy, ruff, cargo, npm, pnpm, yarn; test/lint/gate also match
 inside snake_case names), does not start with a read-only command (grep, cat, ls, git
 log/diff/..., after optional if/xargs/timeout/env/VAR= prefixes), and the next stage is
@@ -53,7 +54,10 @@ SHELL_C = re.compile(r"\b(?:ba|z|da|k)?sh\s+(?:-\w+\s+)*-\w*c\w*\s+('[^']*'|\"(?
 GITOPT = r"git\s+(?:(?:-[Cc]\s+\S+|--\S+)\s+)*"
 GITGATE = r"(?:commit|push|merge)(?![\w-])"
 # test/lint/gate also match inside snake_case names (test_x.py, comms_lint.py); \b alone treats _ as a letter
-WORD = re.compile(r"\b(?:" + GITOPT + GITGATE + r"|gh\s+pr\s+merge|pre-(?:commit|push)|qa|ci-gates|pytest|jest|vitest|build|make|tsc|mypy|ruff|cargo|npm|pnpm|yarn)\b"
+# gh state writes; reads (view, list, diff, checks, graphql, GET) stay silent; an implicit POST via -f is out of scope
+GHWRITE = (r"gh\s+(?:(?:pr|issue)\s+(?:create|ready|edit|close|reopen|comment|review|lock)|label\s+(?:create|edit|delete)"
+           r"|api\b(?!\s+(?:-\S+\s+)*graphql\b)[^|]*?(?:-X|--method)[\s=]*(?i:PUT|PATCH|DELETE|POST))")
+WORD = re.compile(r"\b(?:" + GITOPT + GITGATE + r"|gh\s+pr\s+merge|" + GHWRITE + r"|pre-(?:commit|push)|qa|ci-gates|pytest|jest|vitest|build|make|tsc|mypy|ruff|cargo|npm|pnpm|yarn)\b"
                   r"|(?<![A-Za-z0-9])(?:tests?|lint|gate)(?![A-Za-z0-9])")
 READER = re.compile(r"&?\s*(?:tail|head|grep|tee|sed|awk)\b")
 PREFIX = r"\s*(?:(?:if|elif|while|until|then|do|else|exec|xargs(?:\s+(?:-\S+|\d+))*|timeout\s+\S+|stdbuf(?:\s+-\S+)*|nohup|sudo|time|nice|env|command|[({!]|\$\()\s*|\w+=\S*\s+)*"
@@ -70,6 +74,7 @@ MSG = (
     "Capture then echo (`cmd >/tmp/g.log 2>&1; echo exit=$?; tail /tmp/g.log`), or `set -o pipefail`, "
     "or read ${PIPESTATUS[0]} on the next command."
 )
+GH_MSG = " After a batched gh write, read the state back (`gh pr view \"$n\" --json isDraft`): exit 0 from a reader is not proof it changed."
 
 
 def _flatten(q):
@@ -157,12 +162,14 @@ def main():
         cmd = (data.get("tool_input") or {}).get("command") or ""
     except (ValueError, AttributeError):
         return 0
-    if data.get("tool_name", "Bash") != "Bash" or firing_stage(cmd) is None or SAFE.search(cmd):
+    g = firing_stage(cmd) if data.get("tool_name", "Bash") == "Bash" else None
+    if g is None or SAFE.search(cmd):
         return 0
+    msg = MSG + (GH_MSG if re.search(GHWRITE, g) else "")
     if os.environ.get("PIPE_MASK_MODE") == "block":
-        print(MSG, file=sys.stderr)
+        print(msg, file=sys.stderr)
         return 2
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": MSG}}))
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": msg}}))
     return 0
 
 
