@@ -9,9 +9,9 @@ for what it reports.**
 To review a diff or PR, run Claude Code's `/code-review`. On 22 public cases (2026-12-07, `claude-sonnet-5-5`) it had
 higher strict recall than Perun, 0.818 against 0.591 (Perun minus `/code-review` -0.227, interval -0.409 to -0.045);
 verified precision and F1 were ties; Perun cost $0.047 per case against $0.063. Use Perun for whole-repo audits and its
-domain checklists (security, data, CI, privacy); that value is not benchmarked. An older 34-case run (2026-10-12) had
+domain checklists (security, data, CI, privacy); that value is not benchmarked (a 3-case security smoke, 2026-12-12, 1 run each, strict-regex scoring, anecdotal: hits `/code-review` 2, Perun 1, `/security-review` 1, which saw an empty diff in 2 of 3 calls; Perun cost 1.88x `/code-review`; the 20-case main run was not started). An older 34-case run (2026-10-12) had
 equal recall and verified precision 0.839 against 0.336. Directional evidence, not proof.
-On 3 small diffs (2026-12-11, `claude-sonnet-5-5`) `/deep-code-review`'s hand-off to `code-review` cost 2.16x `/code-review` alone.
+On 3 small diffs (2026-12-11, `claude-sonnet-5-5`) `/deep-code-review`'s hand-off to `code-review` cost 2.16x `/code-review` alone; its native path cost 1.52x and missed 1 reference bug that a fresh `/code-review` run found (3 cases, 1 run each, 2026-12-12).
 
 **Install as a Claude Code plugin (fastest, no download):**
 
