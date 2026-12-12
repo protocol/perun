@@ -44,7 +44,7 @@ def run_check(data, mode, bg, env=None):
     with tempfile.TemporaryDirectory() as st, mock.patch.object(hc, "STATE_DIR", st), \
             mock.patch.dict(os.environ, {"PERUN_BACKGROUND_GUARD": mode, "HANDBACK_AUDIT_LEDGER": "off", **(env or {})}), \
             mock.patch.object(hc, "_push_running", lambda cwd: False), \
-            mock.patch.object(hc, "_bg_running", bg), \
+            mock.patch.object(hc, "_bg_running", bg), mock.patch.object(hc, "_own_cwd", lambda d: d.get("cwd")), \
             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         rc = hc.check({"agent_id": "L1", "cwd": "/w", "last_assistant_message": "status=VERIFIED", **data})
     return rc, out.getvalue(), err.getvalue()
