@@ -92,6 +92,8 @@ lines, flaky retry with bounded backoff, and a dry-run merge that halts on a mov
 `--apply` still needs the integration owner or a recorded standing grant.
 A one-order union sees only the conflicts that order meets; `conflict_graph.py` (same `scripts/`) merges every pair of heads that share a changed file, reports each conflicting pair, and
 suggests batches outside a greedy vertex cover. It chain-checks batch 1 as objects only, since pairwise clean is not union clean (issue #2559).
+A list several changes edit (names in a shell or config array, an allowlist, an import list) is kept one entry per line, sorted where order has no meaning (two additions in one gap still conflict); never tell contributors to append at the end. Where order matters or additions are frequent, use per-entry fragment files (`lane_guard.py hotfiles` flags a file many open PRs touch and recommends them).
+When a change adds an entry to a long single-line list, ask for a format-only reformat first, after checking the parsed value is unchanged: a space-separated string matched by a pattern such as `*" $name "*` stops matching when spaces become newlines, so it needs a real array, a behaviour change reviewed as one. Land it when no other open change edits the list, or accept one base merge per open change.
 
 ### Bisect by single-PR merge and the narrowest failing spec set — never a full train re-run per guess
 
