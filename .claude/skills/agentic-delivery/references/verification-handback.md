@@ -414,6 +414,8 @@ Two activities run the same commands but are different contracts — do not conf
   **`scripts/review_digest.py --since <last-seen-sha>`** for commits, per-directory +/- counts, flagged
   test/CI/config paths, and the diff stat since their last pass; review the flagged hunks the digest names, not
   a full re-read (#1080).
+- **A re-review also reads the PR's asks, which the digest cannot.** `scripts/pr_asks.py fetch` lists comments and
+  unresolved threads; `check` fails a verdict with no disposition line for a write-access ask (#2676).
 
 This composes with *a worktree assignment is a path… an integrator on a shared branch detaches* above: that
 fixes **where** the integrator merges (a detached tree at the tip), this fixes **when** release verification
