@@ -3,6 +3,20 @@
 All notable changes to this repository are documented here. Format loosely
 follows Keep a Changelog; versioning follows Semantic Versioning.
 
+## [1.693.0] — 2026-12-13
+
+### Changed
+- communication-structure: a deliverable's lead (the text before its first heading) is linted as `--kind decision`; the body has no word budget. "summary" joins the deliverables list. New eval `deliverable-lint-lead`.
+size-budget-raise: .claude/skills/communication-structure/SKILL.md 7802→8100 deliverable lint rule
+
+### Added
+- deep-code-review: `merge-operations.md` keeps a list that several changes edit one entry per line, sorted where order has no meaning, and says to check before reformatting a space-separated string matched by a pattern (issue #2677); eval `single-line-list-one-per-line` covers the review.
+size-budget-raise: .claude/skills/deep-code-review/references/merge-operations.md 81108→81915 one-entry-per-line list rule
+
+### Changed
+- agentic-delivery: the incident-response triage step now requires every refusal branch to log a structured reason code, with a size-matching fallback (a pattern used once) for refusals that logged none. New eval `refusal-without-logged-reason-triage`.
+size-budget-raise: .claude/skills/agentic-delivery/references/incident-response.md 13514→14185 refusal reason-code rule and fallback
+
 ## [1.692.0] — 2026-12-13
 
 ### Added
