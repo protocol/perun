@@ -43,6 +43,8 @@ postmortem input.
    Start the incident log.
    Before relaying an automated alarm (watchdog, monitor) to a human or peer, spend one call reading the last 2 comments or events on the thing it names. If they explain the change (a label dropped or a state changed on purpose), do not relay: it is a false alarm. If they do not, relay at once; this read never delays a page for a live customer-facing incident.
    Before calling a failing probe a regression, rerun it like for like (same credential class, environment, route, method and header names as the last passing run; an anonymous 401 behind a host-wide auth gate is normal): `scripts/like_for_like.py <PASS.json> <FAIL.json>` lists the differing fields. Only a like-for-like failure is a regression; the claim names both runs. Every smoke or probe log line records its credential class next to its status code.
+   Every refusal branch (a 4xx returned on purpose) logs a structured reason code server-side, so a refusal never leaves only a status and a size.
+   Until a branch does, narrow a refusal that has only a status and a size (a pattern used once, unconfirmed at filing): keep only the branches that return the logged status; build each body in the route's real envelope, field order and serializer spacing; encode it as the server sends it (same compression, plus chunk framing if the access log counts it); calibrate on one response with a known body; treat one exact match as a lead to confirm from audit records, and two candidates within a couple of bytes as undecided.
 3. **Contain.** Stop the bleeding before understanding it fully — take the
    feature offline, revoke a key, rate-limit, roll back. Containment beats a
    perfect diagnosis while harm accrues. Prefer a reversible containment.
