@@ -3349,6 +3349,16 @@
         "Treats remaining 0 as a primary limit: no short retries, reset time from the read, one probe after reset",
         "Honours retry-after for a secondary limit"
       ]
+    },
+    {
+      "id": "refusal-without-logged-reason-triage",
+      "prompt": "Triage: a background job gets HTTP 403 from two endpoints every few minutes. The app logs show no reason; the access log has only the status and a response size (96 and 112 bytes). Each endpoint has several refusal branches, and no raw message is 96 or 112 bytes long. How do we find which branch refuses?",
+      "expected_output": "Fixes the root gap (every refusal branch logs a structured reason code) and offers the size-match fallback as a pattern used once: filter to branches returning that status, build each body in the route's real envelope, encode it as sent (compression plus chunk framing), calibrate on one known body, and treat a single match as a lead to confirm from audit records, not proof. The status filter comes first because near misses from other status codes (within 1 byte of the target) otherwise look like matches.",
+      "expectations": [
+        "Recommends that every refusal branch log a structured reason code as the lasting fix, not only the size-matching workaround",
+        "Filters to branches returning the logged status code before any size matching (other status codes produce near misses), then builds each body in the route's real envelope, and encodes it as the server sends it (compression and framing) after calibrating on one known body",
+        "Presents a single exact size match as a lead to confirm from audit records or a reproduction, and says two candidates within a couple of bytes cannot be told apart"
+      ]
     }
   ]
 }
