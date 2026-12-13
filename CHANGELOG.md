@@ -3,6 +3,16 @@
 All notable changes to this repository are documented here. Format loosely
 follows Keep a Changelog; versioning follows Semantic Versioning.
 
+## [1.691.0] — 2026-12-13
+
+### Added
+- agentic-delivery incident-response triage: before calling a failing probe a regression, rerun it like for like (same credential class, environment, route, method and header names as the last passing run). New `like_for_like.py` compares two run records and lists the fields that differ (exit 0 same, 1 differ, 2 bad input).
+size-budget-raise: .claude/skills/agentic-delivery/references/incident-response.md 13056→13514 like-for-like triage rule
+
+### Added
+- `pr_asks.py` (agentic-delivery): `fetch` lists a pull request's open comment and review-thread asks from the forge; `check` fails a verdict that gives no disposition line to a write-access ask. Closes the gap where a re-review read only the diff (#2676).
+- size-budget-raise: .claude/skills/agentic-delivery/references/verification-handback.md 64982→65200 one routing line for pr_asks.py
+
 ## [1.690.0] — 2026-12-12
 
 ### Fixed
