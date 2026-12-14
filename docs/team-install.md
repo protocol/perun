@@ -29,6 +29,22 @@ carries none), and a user receives a new copy only when that version changes. Ba
 unless the user enables it or the managed entry sets `"autoUpdate": true` as above. Without it, run
 `/plugin marketplace update perun` or `claude plugin update perun@perun`, a new session loads the updated plugin (see [Update now](getting-started.md#update-now)).
 
+**Smaller clones.** At 1.693.0, 91,737 of the 96,118 tracked files (143.9 MB of content) are raw benchmark
+output under `docs/bench/`. No installer, updater or hook reads it at runtime, but the repository's own CI tests
+and bench scripts (`bench_check.py`, `bench_verdict.py`, `ci-tests.d/bench-payload.sh` and others) need the full
+tree, so use a sparse clone only for installs, not for development. In the marketplace clone and any
+auto-update clone, leave that folder out of the working tree (the clone path below is the Claude Code default):
+
+```bash
+cd ~/.claude/plugins/marketplaces/perun
+git sparse-checkout set --no-cone '/*' '!/docs/bench/'
+```
+
+The setting is stored in the clone's git config, so later `git pull` updates keep skipping the folder.
+For a fresh clone that never downloads the file contents:
+`git clone --filter=blob:none --no-checkout https://github.com/protocol/perun.git perun && cd perun && git sparse-checkout set --no-cone '/*' '!/docs/bench/' && git checkout main`.
+To undo: `git sparse-checkout disable`. A full clone still holds the history of those runs.
+
 **Pinning.** Tracking `main` is the default. To hold a team on a release, add the marketplace with a ref:
 `.../perun#<tag-or-branch>` (or `"ref"` in the managed `source`) and set `"autoUpdate": false`.
 Release tags can lag the version; check `git ls-remote --tags` for what exists before pinning.

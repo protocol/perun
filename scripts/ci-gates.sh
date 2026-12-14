@@ -18,6 +18,7 @@
 #   size --config <file> <root>          every shipped SKILL.md/references/*.md is within its frozen size-budgets.tsv byte budget
 #   size-ratchet --base <ref> --config <file> <root>
 #                                        no size-budgets.tsv row may increase vs <ref> without a `size-budget-raise:` marker (fail closed on unresolvable base)
+#   bench-size --config <file> <root>    tracked files and bytes of the raw benchmark folder stay at or under the baseline unless a dated acknowledgement row raises it
 #   fragments [--config <file>] <dir>    every <dir>/*.md changelog fragment: its `size-budget-raise:` lines are the exact marker size-ratchet greps (path a row of <file>), no "## " heading
 #   binaries <root>                    no git-tracked file at a banned image/media/archive/build-output extension (allowlist: scripts/binaries-allowlist.tsv)
 #   mustload --config <file> <root>      every SKILL.md load-map archetype's MUST-LOAD token-est total is within its frozen mustload-budgets.tsv ceiling; the Phase 0-2 floor equals its pin exactly, and every " when " ref is a pinned phase-conditional row
@@ -80,6 +81,7 @@ Usage:
   ci-gates.sh enumeration <root>
   ci-gates.sh size --config <file> <root>
   ci-gates.sh size-ratchet --base <ref> --config <file> <root>
+  ci-gates.sh bench-size --config <file> <root>
   ci-gates.sh fragments [--config <file>] <dir>
   ci-gates.sh binaries <root>
   ci-gates.sh mustload --config <file> <root>
@@ -1899,6 +1901,50 @@ if report:
 PY
 }
 
+# bench-size — tracked file count and bytes of a raw-output folder (docs/bench) may not grow.
+# Config rows (TAB): <path> <files> <bytes> <YYYY-MM-DD> <note>. The first row for a path is the
+# baseline; a later row for the same path is a dated acknowledgement of growth. The ceiling is the
+# largest files and bytes across that path's rows. Counts the git index, so <root> must be a git root.
+cmd_bench_size() {
+  local config="" root=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --config) [ "$#" -ge 2 ] || die "bench-size: --config needs a value"; config="$2"; shift 2 ;;
+      -*) die "bench-size: unknown option: $1" ;;
+      *) root="$1"; shift ;;
+    esac
+  done
+  [ -f "$config" ] || die "bench-size: config not found: ${config:-<none>} (fail closed)"
+  [ -d "$root" ] || die "bench-size: root not found: ${root:-<none>} (fail closed)"
+  local rows=0 bad=0 path files bytes day note cf cb nf nb p2 f2 b2
+  local -a seen=()
+  while IFS=$'\t' read -r path files bytes day note; do
+    case "$path" in ''|'#'*) continue ;; esac
+    case "$files$bytes" in ''|*[!0-9]*) die "bench-size: malformed counts for $path in $config (fail closed)" ;; esac
+    [[ "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && [ -n "$note" ] \
+      || die "bench-size: row for $path needs a YYYY-MM-DD date and a note (fail closed)"
+    rows=$((rows + 1))
+    case " ${seen[*]-} " in *" $path "*) continue ;; esac
+    seen+=("$path")
+    cf=0; cb=0
+    while IFS=$'\t' read -r p2 f2 b2 _; do
+      [ "$p2" = "$path" ] || continue
+      [ "$f2" -le "$cf" ] || cf="$f2"
+      [ "$b2" -le "$cb" ] || cb="$b2"
+    done < <(grep -v '^#' "$config")
+    nf="$(git -C "$root" ls-files -s -- "$path" | wc -l | tr -d '[:space:]')"
+    nb="$(git -C "$root" ls-files -s -- "$path" | awk '{print $2}' | git -C "$root" cat-file --batch-check='%(objectsize)' | awk '{s+=$1} END{print s+0}')"
+    if [ "$nf" -gt "$cf" ] || [ "$nb" -gt "$cb" ]; then
+      printf 'BENCH SIZE FAIL: %s has %s files / %s bytes, ceiling %s / %s; remove files or add a dated acknowledgement row to %s\n' \
+        "$path" "$nf" "$nb" "$cf" "$cb" "$config" >&2
+      bad=1
+    fi
+  done < "$config"
+  [ "$rows" -gt 0 ] || die "bench-size: config has no rows: $config (fail closed)"
+  [ "$bad" -eq 0 ] || die "bench-size: tracked raw-output folder grew past its ceiling"
+  printf 'bench-size: ok (%d path(s) within ceiling)\n' "${#seen[@]}"
+}
+
 [ "$#" -gt 0 ] || { usage; exit 2; }
 subcmd="$1"; shift
 case "$subcmd" in
@@ -1909,6 +1955,7 @@ case "$subcmd" in
   enumeration) cmd_enumeration "$@" ;;
   size) cmd_size "$@" ;;
   size-ratchet) cmd_size_ratchet "$@" ;;
+  bench-size) cmd_bench_size "$@" ;;
   fragments) cmd_fragments "$@" ;;
   binaries) cmd_binaries "$@" ;;
   mustload) cmd_mustload "$@" ;;
