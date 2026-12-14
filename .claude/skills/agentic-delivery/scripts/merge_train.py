@@ -1889,7 +1889,7 @@ def resolve_budget(a):
 
 
 def budget_warning(a, timings=None):
-    """One WARN line when the budget is below the sum of this host's recorded p95 stage times (pipeline-timings.tsv, stage `train`, passing rows; the --scope's stages, else every recorded train name), else None. No record or no budget = a note, never a guess. Raises OSError on an unreadable timings file (a missing one is "no record")."""
+    """One WARN line when the budget is below the sum of this host's recorded p95 stage times (pipeline-timings.tsv, stage `train`, passing rows with a finite non-negative wall; the --scope's stages, else every recorded train name), else None. No record or no budget = a note, never a guess. Raises OSError on an unreadable timings file (a missing one is "no record")."""
     if not a.budget_min:
         return None
     spec = importlib.util.spec_from_file_location("pipeline_profile", os.path.join(os.path.dirname(os.path.abspath(__file__)), "pipeline_profile.py"))
@@ -1901,7 +1901,7 @@ def budget_warning(a, timings=None):
     open(path, "rb").close()  # pp.read hides an unreadable file as empty: fail closed here
     walls = {}
     for r in pp.load_timings(path):
-        if r["ok"] and r["stage"] == "train":
+        if r["ok"] and r["stage"] == "train" and math.isfinite(r["wall"]) and r["wall"] >= 0:  # a NaN/inf/negative row is no evidence
             walls.setdefault(r["name"], []).append(r["wall"])
     want = a.scope_stages or sorted(walls)
     miss = [s for s in want if s not in walls]
