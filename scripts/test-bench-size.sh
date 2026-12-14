@@ -40,5 +40,45 @@ rc=0; run || rc=$?; ok "$rc" 1 "fails closed on an undated row"
 
 rc=0; bash "$G" bench-size --config "$W/none.tsv" "$W/r" >/dev/null 2>&1 || rc=$?; ok "$rc" 1 "fails closed on a missing config"
 
-rc=0; bash "$G" bench-size --config scripts/bench-budget.tsv . >/dev/null 2>&1 || rc=$?; ok "$rc" 0 "real repo is within the recorded baseline"
+for bad in 'docs/bench\t\t6\t7\t2026-12-14\tn' 'docs/bench\t\t6\t2026-12-14\tn''docs/bench\t2\t\t2026-12-14\tn' 'docs/bench\tx\t6\t2026-12-14\tn' 'docs/bench\t2\t6x\t2026-12-14\tn'; do
+  printf "$bad\n" >"$W/cfg.tsv"
+  rc=0; run || rc=$?; ok "$rc" 1 "fails closed on a bad count field: $bad"
+done
+
+# an acknowledgement row below the baseline is rejected; equal to it passes
+printf 'docs/bench\t2\t6\t2026-12-14\tbaseline\ndocs/bench\t2\t5\t2026-12-15\tack too low\n' >"$W/cfg.tsv"
+rc=0; run || rc=$?; ok "$rc" 1 "fails on an acknowledgement row below the baseline"
+printf 'docs/bench\t2\t6\t2026-12-14\tbaseline\ndocs/bench\t2\t6\t2026-12-15\tack equal\n' >"$W/cfg.tsv"
+rc=0; run || rc=$?; ok "$rc" 0 "passes on an acknowledgement row equal to the baseline"
+
+# the baseline row may not rise vs the base ref (fixture commit lives under $W, never the real repo)
+printf 'docs/bench\t2\t6\t2026-12-14\tbaseline\n' >"$W/r/cfg.tsv"
+git -C "$W/r" add -A
+git -C "$W/r" -c user.name=t -c user.email=t@example.com commit -qm base
+runb() { bash "$G" bench-size --base HEAD --config "$W/r/cfg.tsv" "$W/r" >"$W/log" 2>&1 && return 0 || return $?; }
+rc=0; runb || rc=$?; ok "$rc" 0 "passes when the baseline row equals the base ref"
+printf 'docs/bench\t3\t7\t2026-12-14\traised baseline\n' >"$W/r/cfg.tsv"
+rc=0; runb || rc=$?; ok "$rc" 1 "fails when the baseline row rises vs the base ref"
+grep -q 'baseline row for docs/bench rose' "$W/log" || { echo "FAIL - rise message"; fail=1; }
+printf 'docs/bench\t2\t6\t2026-12-14\tbaseline\ndocs/bench\t3\t7\t2026-12-15\tack\n' >"$W/r/cfg.tsv"
+rc=0; runb || rc=$?; ok "$rc" 0 "an acknowledgement row after an unchanged baseline passes"
+rc=0; bash "$G" bench-size --base nosuchref --config "$W/r/cfg.tsv" "$W/r" >/dev/null 2>&1 || rc=$?; ok "$rc" 1 "fails closed on an unresolvable base ref"
+
+rc=0; bash "$G" bench-size --base "" --config "$W/r/cfg.tsv" "$W/r" >/dev/null 2>&1 || rc=$?; ok "$rc" 1 "fails closed on an empty --base value"
+
+# base resolves but the config is absent there: skip only when this change adds it (and say SKIP), else fail closed
+printf 'docs/bench\t2\t6\t2026-12-14\tbaseline\n' >"$W/r/added.tsv"; git -C "$W/r" add added.tsv
+rc=0; bash "$G" bench-size --base HEAD --config "$W/r/added.tsv" "$W/r" >"$W/log" 2>&1 || rc=$?; ok "$rc" 0 "a config added by this change skips the base ratchet"
+grep -q 'SKIP base ratchet' "$W/log" || { echo "FAIL - SKIP notice"; fail=1; }
+printf 'docs/bench\t2\t6\t2026-12-14\tbaseline\n' >"$W/r/untracked.tsv"
+rc=0; bash "$G" bench-size --base HEAD --config "$W/r/untracked.tsv" "$W/r" >/dev/null 2>&1 || rc=$?; ok "$rc" 1 "fails closed when the config is absent at base and untracked"
+# a base row with an empty count is rejected, not skipped
+printf 'docs/bench\t\t6\t7\t2026-12-14\tbad\n' >"$W/r/badbase.tsv"; git -C "$W/r" add badbase.tsv
+git -C "$W/r" -c user.name=t -c user.email=t@example.com commit -qm badbase
+printf 'docs/bench\t2\t6\t2026-12-14\tbaseline\n' >"$W/r/badbase.tsv"
+rc=0; bash "$G" bench-size --base HEAD --config "$W/r/badbase.tsv" "$W/r" >/dev/null 2>&1 || rc=$?; ok "$rc" 1 "fails closed on a non-numeric base row"
+
+# the real repo: under CI the base must be set (an empty BENCH_SIZE_BASE would silently skip the ratchet)
+if [ -n "${CI:-}${GITHUB_ACTIONS:-}" ] && [ -z "${BENCH_SIZE_BASE:-}" ]; then echo "FAIL - BENCH_SIZE_BASE is empty under CI"; fail=1; fi
+rc=0; bash "$G" bench-size ${BENCH_SIZE_BASE:+--base "$BENCH_SIZE_BASE"} --config scripts/bench-budget.tsv . >/dev/null 2>&1 || rc=$?; ok "$rc" 0 "real repo is within the recorded baseline (and, in CI, not above the base ref)"
 exit "$fail"
