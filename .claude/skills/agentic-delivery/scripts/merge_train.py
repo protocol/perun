@@ -1818,7 +1818,7 @@ def build_parser():
     v.add_argument("--cap", type=int, default=None, help="maximum allowed --count-cmd value")
     v.add_argument("--marker-key", default="size-budget-raise", help="trailer key recording a deliberate raise")
     v.add_argument("--timeout", type=int, default=3600, help="seconds per gate command")
-    v.add_argument("--budget-min", type=float, default=90, help="whole-train wall-clock budget in minutes; spent = DEFER (exit 5) with the suspect set; 0 = off")
+    v.add_argument("--budget-min", type=float, default=None, help="whole-train wall-clock budget in minutes (default: $TRAIN_BUDGET_MIN, else policy train_budget_min, as train_land.sh reads it); spent = DEFER (exit 5) with the suspect set; 0 = off")
     v.add_argument("--max-rounds", type=int, default=8, help="max gate runs (union, base, bisect probes); over it = DEFER (exit 5); 0 = off")
     v.add_argument("--vs-base", action="store_true", help="a union red whose failing ids all also fail on the base (--rerun-cmd run there) is KNOWN-RED, not new; a base run that errors fails closed")
     v.add_argument("--admit-red", action="store_true", help="red base: admit only PRs touching a test failing on the base (changed file or `Fixes: <id>`), never by title")
@@ -1860,6 +1860,19 @@ def build_parser():
     return p
 
 
+def resolve_budget(a):
+    """Fill an unset --budget-min from $TRAIN_BUDGET_MIN, else policy train_budget_min (as train_land.sh does). Raises ValueError on an unreadable policy or a non-integer value: no second default here."""
+    if getattr(a, "budget_min", 0) is not None:
+        return
+    spec = importlib.util.spec_from_file_location("perun_policy", os.path.join(os.path.dirname(os.path.abspath(__file__)), "perun_policy.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    v = os.environ.get("TRAIN_BUDGET_MIN") or str(mod.load()["train_budget_min"])
+    if not re.fullmatch(r"[0-9]+", v):  # the rule train_land.sh applies
+        raise ValueError(f"TRAIN_BUDGET_MIN / train_budget_min must be an integer >= 0, got {v!r}")
+    a.budget_min = float(v)
+
+
 def run(argv, runner=default_runner, out=sys.stdout, sleep=time.sleep) -> int:
     """Parse argv and execute one subcommand. Returns the exit code; never raises."""
     parser = build_parser()
@@ -1868,6 +1881,10 @@ def run(argv, runner=default_runner, out=sys.stdout, sleep=time.sleep) -> int:
         parser.print_usage(out)
         return ERROR
     problems = []
+    try:
+        resolve_budget(a)
+    except (ValueError, OSError) as e:
+        problems.append(f"budget: {e}")
     if a.repo and not bc.validate_repo(a.repo):
         problems.append("--repo must be OWNER/NAME")
     if a.min_checks < 1:
