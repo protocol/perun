@@ -1939,7 +1939,7 @@ cmd_bench_size() {
       bcfg="$(git -C "$root" show "${base}:${rel}")" || die "bench-size: cannot read $rel at $base (fail closed)"
       have_base=1
     elif [ "$hit" = 1 ]; then
-      die "bench-size: $base has a $(basename "$config") at another path; $rel is not at $base (fail closed)"
+      die "bench-size: $base has a $(basename "$config") at another path; $rel is not at $base; pass --config at the path the base uses, or land the move first (fail closed)"
     elif [ -n "$(git -C "$root" ls-files -- "$rel")" ]; then
       printf 'bench-size: SKIP base ratchet: %s is added by this change (absent at %s)\n' "$rel" "$base" >&2
     else
