@@ -62,6 +62,7 @@ privacy	bash scripts/ci-gates.sh privacy --banlist .banlist.txt .
 enumeration	bash scripts/ci-gates.sh enumeration .
 leaderdoc	bash scripts/check-leader-doc.sh --selftest && bash scripts/check-leader-doc.sh
 size	bash scripts/ci-gates.sh size --config scripts/size-budgets.tsv .
+benchsize	bash scripts/ci-gates.sh bench-size --config scripts/bench-budget.tsv .
 binaries	bash scripts/ci-gates.sh binaries .
 mustload	bash scripts/ci-gates.sh mustload --config scripts/mustload-budgets.tsv .
 rules	bash scripts/ci-gates.sh rules --baseline scripts/rule-enforcement-baseline.tsv .

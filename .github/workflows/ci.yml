@@ -92,6 +92,8 @@ jobs:
           # budget, which only ratchets down via consolidation, never up.
           # A raise is enforced by the "Size budgets ratchet down" step below.
           bash scripts/ci-gates.sh size --config scripts/size-budgets.tsv .
+          # Tracked files and bytes of docs/bench may not grow past scripts/bench-budget.tsv.
+          bash scripts/ci-gates.sh bench-size --config scripts/bench-budget.tsv .
           # No git-tracked file at a banned image/media/archive/build-output
           # extension (scripts/binaries-allowlist.tsv): stops the
           # committed-screenshot/artifact bloat class; extension-scoped, not
