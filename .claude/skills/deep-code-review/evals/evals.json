@@ -8911,6 +8911,16 @@
         "Warns that reformatting a space-separated string matched by a pattern changes behaviour",
         "Does not advise appending new entries at the end"
       ]
+    },
+    {
+      "id": "env-file-reload-defeats-delenv",
+      "prompt": "Review a PR with a test for a CLI's no-credential path: it calls monkeypatch.delenv on the credential vars, then main(), and asserts a clean no-op. main() loads a repo-root .env.local when the shell has no credentials. CI is green.",
+      "expected_output": "Clearing env vars does not isolate code that reloads an env file at call time. In a fresh CI clone there is no .env.local, so the test passes; in a working checkout that has one, main() restores the cleared values and the test runs the credentialed path, so it fails only locally and looks like a flake. Point the loader at an empty temp file or stub it (an autouse fixture), and prove it once by planting a dummy value in the env file. (testing-and-evals.md.)",
+      "expectations": [
+        "Says monkeypatch.delenv does not isolate code that reloads an env file at call time",
+        "Explains CI passes only because the clean clone has no env file, while a working checkout fails",
+        "Asks to point the loader at an empty temp file or stub it, not just clear the variables"
+      ]
     }
   ]
 }
