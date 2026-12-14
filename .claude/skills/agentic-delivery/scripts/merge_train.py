@@ -256,6 +256,7 @@ import difflib
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import re
 import shutil
@@ -1819,6 +1820,7 @@ def build_parser():
     v.add_argument("--marker-key", default="size-budget-raise", help="trailer key recording a deliberate raise")
     v.add_argument("--timeout", type=int, default=3600, help="seconds per gate command")
     v.add_argument("--budget-min", type=float, default=None, help="whole-train wall-clock budget in minutes (default: $TRAIN_BUDGET_MIN, else policy train_budget_min, as train_land.sh reads it); spent = DEFER (exit 5) with the suspect set; 0 = off")
+    v.add_argument("--scope", default="", help="a subset gate scope named in policy train_scope_budgets: its budget_min replaces the full-suite train_budget_min (unknown scope = usage error); empty = the full suite")
     v.add_argument("--max-rounds", type=int, default=8, help="max gate runs (union, base, bisect probes); over it = DEFER (exit 5); 0 = off")
     v.add_argument("--vs-base", action="store_true", help="a union red whose failing ids all also fail on the base (--rerun-cmd run there) is KNOWN-RED, not new; a base run that errors fails closed")
     v.add_argument("--admit-red", action="store_true", help="red base: admit only PRs touching a test failing on the base (changed file or `Fixes: <id>`), never by title")
@@ -1860,17 +1862,55 @@ def build_parser():
     return p
 
 
-def resolve_budget(a):
-    """Fill an unset --budget-min from $TRAIN_BUDGET_MIN, else policy train_budget_min (as train_land.sh does). Raises ValueError on an unreadable policy or a non-integer value: no second default here."""
-    if getattr(a, "budget_min", 0) is not None:
-        return
+def _policy_mod():
     spec = importlib.util.spec_from_file_location("perun_policy", os.path.join(os.path.dirname(os.path.abspath(__file__)), "perun_policy.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    v = os.environ.get("TRAIN_BUDGET_MIN") or str(mod.load()["train_budget_min"])
+    return mod
+
+
+def resolve_budget(a):
+    """Fill an unset --budget-min from $TRAIN_BUDGET_MIN, else the --scope's policy train_scope_budgets budget_min, else policy train_budget_min (as train_land.sh does); set a.scope_stages from the scope. Raises ValueError on an unreadable policy, an unknown scope or a non-integer value: no second default here."""
+    scope = getattr(a, "scope", "")
+    a.scope_stages = None
+    if getattr(a, "budget_min", 0) is not None and not scope:
+        return
+    pol = _policy_mod().load()
+    if scope:
+        if scope not in pol["train_scope_budgets"]:
+            raise ValueError(f"--scope {scope!r} is not in policy train_scope_budgets")
+        a.scope_stages = pol["train_scope_budgets"][scope]["stages"]
+    if a.budget_min is not None:
+        return
+    v = os.environ.get("TRAIN_BUDGET_MIN") or str(pol["train_scope_budgets"][scope]["budget_min"] if scope else pol["train_budget_min"])
     if not re.fullmatch(r"[0-9]+", v):  # the rule train_land.sh applies
         raise ValueError(f"TRAIN_BUDGET_MIN / train_budget_min must be an integer >= 0, got {v!r}")
     a.budget_min = float(v)
+
+
+def budget_warning(a, timings=None):
+    """One WARN line when the budget is below the sum of this host's recorded p95 stage times (pipeline-timings.tsv, stage `train`, passing rows; the --scope's stages, else every recorded train name), else None. No record or no budget = a note, never a guess. Raises OSError on an unreadable timings file (a missing one is "no record")."""
+    if not a.budget_min:
+        return None
+    spec = importlib.util.spec_from_file_location("pipeline_profile", os.path.join(os.path.dirname(os.path.abspath(__file__)), "pipeline_profile.py"))
+    pp = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pp)
+    path = timings or pp.timings_path(os.getcwd())
+    if not os.path.exists(path):
+        return f"WARN: budget {a.budget_min:g} min not checked: no recorded stage times at {path}"
+    open(path, "rb").close()  # pp.read hides an unreadable file as empty: fail closed here
+    walls = {}
+    for r in pp.load_timings(path):
+        if r["ok"] and r["stage"] == "train":
+            walls.setdefault(r["name"], []).append(r["wall"])
+    want = a.scope_stages or sorted(walls)
+    miss = [s for s in want if s not in walls]
+    if miss or not want:
+        return f"WARN: budget {a.budget_min:g} min not checked: no recorded stage times for {', '.join(miss) or 'any train stage'}"
+    pred = sum(sorted(walls[s])[max(0, math.ceil(0.95 * len(walls[s])) - 1)] for s in want) / 60
+    if pred > a.budget_min:
+        return f"WARN: predicted {pred:.0f} min (sum of p95 of {', '.join(want)} on this host) > {a.budget_min:g} min budget: expect DEFER (exit 5)"
+    return None
 
 
 def run(argv, runner=default_runner, out=sys.stdout, sleep=time.sleep) -> int:
@@ -1903,6 +1943,14 @@ def run(argv, runner=default_runner, out=sys.stdout, sleep=time.sleep) -> int:
         problems.append("--since must be a commit, not an option")
     if a.cmd == "dupes" and not 0 < a.similarity <= 1:
         problems.append("--similarity must be in (0, 1]")
+    if not problems and a.cmd == "verify":
+        try:
+            w = budget_warning(a)
+        except (ValueError, OSError) as e:
+            problems.append(f"stage times: {e}")
+        else:
+            if w:
+                print(w, file=out)
     if problems:
         print("ERROR " + "; ".join(problems), file=out)
         return ERROR
