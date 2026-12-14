@@ -3,6 +3,19 @@
 All notable changes to this repository are documented here. Format loosely
 follows Keep a Changelog; versioning follows Semantic Versioning.
 
+## [1.696.0] — 2026-12-15
+
+### Changed
+- CI: the bench-size moved-config failure now names its remedy (pass --config at the path the base uses, or land the move first); a new test proves a failing ls-tree on the base fails closed with "cannot list".
+
+### Added
+- agentic-delivery: `merge_train.py verify --scope NAME` takes a subset gate scope's budget from the new policy key `train_scope_budgets` instead of the full-suite `train_budget_min`, and before the run prints a WARN when the budget is below the sum of this host's recorded p95 stage times (no record: warn and keep the policy value; unreadable record: usage error). Refs #2673.
+
+size-budget-raise: .claude/skills/agentic-delivery/references/merge-queue-worktrees.md 50370→50853 the scope-budget and host p95 warning shipped in code replace the pattern-only paragraph
+
+### Fixed
+- agentic-delivery: the `merge_train.py verify` budget warning skips NaN, infinite and negative recorded wall times instead of dropping the warning, and policy `train_scope_budgets` rejects an empty scope key and duplicate stage names within a scope. Follow-up to #2714.
+
 ## [1.695.0] — 2026-12-14
 
 ### Changed
