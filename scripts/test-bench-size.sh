@@ -88,6 +88,14 @@ git -C "$W/r" -c user.name=t -c user.email=t@example.com commit -qm badbase
 printf 'docs/bench\t2\t6\t2026-12-14\tbaseline\n' >"$W/r/badbase.tsv"
 rc=0; bash "$G" bench-size --base HEAD --config "$W/r/badbase.tsv" "$W/r" >/dev/null 2>&1 || rc=$?; ok "$rc" 1 "fails closed on a non-numeric base row"
 
+# a failing ls-tree -r (a tree object missing from the base) fails closed with "cannot list", never SKIP
+mkdir -p "$W/m/d"; git -C "$W/m" init -q; printf x >"$W/m/d/f"; printf x >"$W/m/g"; git -C "$W/m" add -A
+git -C "$W/m" -c user.name=t -c user.email=t@example.com commit -qm m
+tr="$(git -C "$W/m" rev-parse HEAD:d)"; rm -f "$W/m/.git/objects/${tr:0:2}/${tr:2}"
+printf 'docs/bench\t2\t6\t2026-12-14\tbaseline\n' >"$W/m/cfg.tsv"
+rc=0; bash "$G" bench-size --base HEAD --config "$W/m/cfg.tsv" "$W/m" >"$W/log" 2>&1 || rc=$?; ok "$rc" 1 "fails closed when ls-tree cannot list the base"
+grep -q 'cannot list' "$W/log" || { echo "FAIL - cannot-list message"; fail=1; }
+
 # the real repo: under CI the base must be set (an empty BENCH_SIZE_BASE would silently skip the ratchet)
 if [ -n "${CI:-}${GITHUB_ACTIONS:-}" ] && [ -z "${BENCH_SIZE_BASE:-}" ]; then echo "FAIL - BENCH_SIZE_BASE is empty under CI"; fail=1; fi
 rc=0; bash "$G" bench-size ${BENCH_SIZE_BASE:+--base "$BENCH_SIZE_BASE"} --config scripts/bench-budget.tsv . >/dev/null 2>&1 || rc=$?; ok "$rc" 0 "real repo is within the recorded baseline (and, in CI, not above the base ref)"
