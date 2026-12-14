@@ -3363,12 +3363,12 @@
     {
       "id": "gate-budget-from-scope-and-host",
       "prompt": "A pre-merge gate has a manual entry point (5-minute wall) and a pool supervisor (25-minute wall). A diff with a database migration widens the gate to the full unit suite, and the manual run printed 'wall spent' with no verdict. Separately, a merge train sized for a large host requeued 3 of 3 runs at the browser stage on a smaller host (unit 28 min plus browser p95 45 min against a 60-minute budget). How should the budgets be set?",
-      "expected_output": "One shared default per gate for every entry point; the budget switches to the full-suite value in the same step that widens the scope; at start the runner sums the host's own recent stage p95s and refuses before the first stage when the prediction exceeds the budget, saying why, or hands off to a fitting host; the receipt records predicted and actual minutes (references/merge-queue-worktrees.md).",
+      "expected_output": "Recommends (as a pattern; the shipped code only shares the default source, not the scope switch, host p95 check or receipt fields) one shared default per gate for every entry point; the budget switches to the full-suite value in the same step that widens the scope; at start the runner sums the host's own recent stage p95s and refuses before the first stage when the prediction exceeds the budget, saying why, or hands off to a fitting host; the receipt records predicted and actual minutes (references/merge-queue-worktrees.md).",
       "expectations": [
-        "Gives every entry point to the same gate one shared default budget instead of per-entry-point values",
-        "Switches to the full-suite budget in the same step that widens the selection to the full suite",
-        "Checks the sum of the host's own recent stage p95s against the budget before the first stage and refuses with the predicted-versus-budget reason (predicted 73 vs 60 budget) or hands off to a host that fits",
-        "Records predicted and actual time in the receipt so a drifting budget shows in the numbers"
+        "Recommends giving every entry point to the same gate one shared default budget instead of per-entry-point values",
+        "Recommends switching to the full-suite budget in the same step that widens the selection to the full suite",
+        "Recommends checking the sum of the host's own recent stage p95s against the budget before the first stage and refuses with the predicted-versus-budget reason (predicted 73 vs 60 budget) or hands off to a host that fits",
+        "Recommends recording predicted and actual time in the receipt so a drifting budget shows in the numbers"
       ]
     }
   ]

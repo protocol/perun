@@ -1861,13 +1861,16 @@ def build_parser():
 
 
 def resolve_budget(a):
-    """Fill an unset --budget-min from $TRAIN_BUDGET_MIN, else policy train_budget_min (as train_land.sh does). Raises ValueError on an unreadable policy: no second default here."""
+    """Fill an unset --budget-min from $TRAIN_BUDGET_MIN, else policy train_budget_min (as train_land.sh does). Raises ValueError on an unreadable policy or a non-integer value: no second default here."""
     if getattr(a, "budget_min", 0) is not None:
         return
     spec = importlib.util.spec_from_file_location("perun_policy", os.path.join(os.path.dirname(os.path.abspath(__file__)), "perun_policy.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    a.budget_min = float(os.environ.get("TRAIN_BUDGET_MIN") or mod.load()["train_budget_min"])
+    v = os.environ.get("TRAIN_BUDGET_MIN") or str(mod.load()["train_budget_min"])
+    if not re.fullmatch(r"[0-9]+", v):  # the rule train_land.sh applies
+        raise ValueError(f"TRAIN_BUDGET_MIN / train_budget_min must be an integer >= 0, got {v!r}")
+    a.budget_min = float(v)
 
 
 def run(argv, runner=default_runner, out=sys.stdout, sleep=time.sleep) -> int:
