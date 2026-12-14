@@ -1904,12 +1904,14 @@ PY
 # bench-size — tracked file count and bytes of a raw-output folder (docs/bench) may not grow.
 # Config rows (TAB): <path> <files> <bytes> <YYYY-MM-DD> <note>. The first row for a path is the
 # baseline; a later row for the same path is a dated acknowledgement of growth. The ceiling is the
-# largest files and bytes across that path's rows. Counts the git index, so <root> must be a git root.
+# largest files and bytes across that path's rows; an acknowledgement row must be >= the baseline, and with
+# --base <ref> the baseline row may not rise vs that ref's copy of the config. Counts the git index, so <root> must be a git root.
 cmd_bench_size() {
-  local config="" root=""
+  local config="" root="" base=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --config) [ "$#" -ge 2 ] || die "bench-size: --config needs a value"; config="$2"; shift 2 ;;
+      --base) [ "$#" -ge 2 ] || die "bench-size: --base needs a value"; base="$2"; shift 2 ;;
       -*) die "bench-size: unknown option: $1" ;;
       *) root="$1"; shift ;;
     esac
@@ -1918,14 +1920,45 @@ cmd_bench_size() {
   [ -d "$root" ] || die "bench-size: root not found: ${root:-<none>} (fail closed)"
   local rows=0 bad=0 path files bytes day note cf cb nf nb p2 f2 b2
   local -a seen=()
+  local bcfg="" croot rel f2="" b2=""
+  if [ -n "$base" ]; then
+    git -C "$root" rev-parse --verify --quiet "${base}^{commit}" >/dev/null \
+      || die "bench-size: base ref \"$base\" does not resolve to a commit (fail closed)"
+    croot="$(cd "$root" && pwd)"; rel="$(cd "$(dirname "$config")" && pwd)/$(basename "$config")"
+    case "$rel" in "$croot"/*) rel="${rel#"$croot"/}" ;; *) die "bench-size: config must live under root when --base is set" ;; esac
+    bcfg="$(git -C "$root" show "${base}:${rel}" 2>/dev/null)" || bcfg=""
+  fi
   while IFS=$'\t' read -r path files bytes day note; do
     case "$path" in ''|'#'*) continue ;; esac
-    case "$files$bytes" in ''|*[!0-9]*) die "bench-size: malformed counts for $path in $config (fail closed)" ;; esac
+    [[ "$files" =~ ^[0-9]+$ ]] && [[ "$bytes" =~ ^[0-9]+$ ]] \
+      || die "bench-size: malformed counts for $path in $config (fail closed)"
     [[ "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && [ -n "$note" ] \
       || die "bench-size: row for $path needs a YYYY-MM-DD date and a note (fail closed)"
     rows=$((rows + 1))
-    case " ${seen[*]-} " in *" $path "*) continue ;; esac
+    case " ${seen[*]-} " in
+      *" $path "*)
+        # a dated acknowledgement may only raise the ceiling, never lower it below the baseline
+        # awk-v-ok: one config path, matched as a literal string
+        read -r f2 b2 < <(awk -F'\t' -v p="$path" '$1==p && $0 !~ /^#/ {print $2, $3; exit}' "$config")
+        if [ "$files" -lt "$f2" ] || [ "$bytes" -lt "$b2" ]; then
+          printf 'BENCH SIZE FAIL: acknowledgement row for %s (%s / %s) is below the baseline (%s / %s)\n' \
+            "$path" "$files" "$bytes" "$f2" "$b2" >&2
+          bad=1
+        fi
+        continue ;;
+    esac
     seen+=("$path")
+    if [ -n "$bcfg" ]; then
+      # the baseline row may not rise vs the base ref's copy (a path absent at base has nothing to ratchet against)
+      # awk-v-ok: one config path, matched as a literal string
+      read -r f2 b2 < <(awk -F'\t' -v p="$path" '$1==p && $0 !~ /^#/ {print $2, $3; exit}' <<<"$bcfg") || true
+      if [ -n "${f2:-}" ] && { [ "$files" -gt "$f2" ] || [ "$bytes" -gt "${b2:-0}" ]; }; then
+        printf 'BENCH SIZE FAIL: baseline row for %s rose (%s / %s) vs %s (%s / %s); add a dated acknowledgement row instead\n' \
+          "$path" "$files" "$bytes" "$base" "$f2" "$b2" >&2
+        bad=1
+      fi
+      f2=""; b2=""
+    fi
     cf=0; cb=0
     while IFS=$'\t' read -r p2 f2 b2 _; do
       [ "$p2" = "$path" ] || continue

@@ -40,5 +40,29 @@ rc=0; run || rc=$?; ok "$rc" 1 "fails closed on an undated row"
 
 rc=0; bash "$G" bench-size --config "$W/none.tsv" "$W/r" >/dev/null 2>&1 || rc=$?; ok "$rc" 1 "fails closed on a missing config"
 
-rc=0; bash "$G" bench-size --config scripts/bench-budget.tsv . >/dev/null 2>&1 || rc=$?; ok "$rc" 0 "real repo is within the recorded baseline"
+for bad in 'docs/bench\t\t6\t2026-12-14\tn' 'docs/bench\t2\t\t2026-12-14\tn' 'docs/bench\tx\t6\t2026-12-14\tn' 'docs/bench\t2\t6x\t2026-12-14\tn'; do
+  printf "$bad\n" >"$W/cfg.tsv"
+  rc=0; run || rc=$?; ok "$rc" 1 "fails closed on a bad count field: $bad"
+done
+
+# an acknowledgement row below the baseline is rejected; equal to it passes
+printf 'docs/bench\t2\t6\t2026-12-14\tbaseline\ndocs/bench\t2\t5\t2026-12-15\tack too low\n' >"$W/cfg.tsv"
+rc=0; run || rc=$?; ok "$rc" 1 "fails on an acknowledgement row below the baseline"
+printf 'docs/bench\t2\t6\t2026-12-14\tbaseline\ndocs/bench\t2\t6\t2026-12-15\tack equal\n' >"$W/cfg.tsv"
+rc=0; run || rc=$?; ok "$rc" 0 "passes on an acknowledgement row equal to the baseline"
+
+# the baseline row may not rise vs the base ref (fixture commit lives under $W, never the real repo)
+printf 'docs/bench\t2\t6\t2026-12-14\tbaseline\n' >"$W/r/cfg.tsv"
+git -C "$W/r" add -A
+git -C "$W/r" -c user.name=t -c user.email=t@example.com commit -qm base
+runb() { bash "$G" bench-size --base HEAD --config "$W/r/cfg.tsv" "$W/r" >"$W/log" 2>&1 && return 0 || return $?; }
+rc=0; runb || rc=$?; ok "$rc" 0 "passes when the baseline row equals the base ref"
+printf 'docs/bench\t3\t7\t2026-12-14\traised baseline\n' >"$W/r/cfg.tsv"
+rc=0; runb || rc=$?; ok "$rc" 1 "fails when the baseline row rises vs the base ref"
+grep -q 'baseline row for docs/bench rose' "$W/log" || { echo "FAIL - rise message"; fail=1; }
+printf 'docs/bench\t2\t6\t2026-12-14\tbaseline\ndocs/bench\t3\t7\t2026-12-15\tack\n' >"$W/r/cfg.tsv"
+rc=0; runb || rc=$?; ok "$rc" 0 "an acknowledgement row after an unchanged baseline passes"
+rc=0; bash "$G" bench-size --base nosuchref --config "$W/r/cfg.tsv" "$W/r" >/dev/null 2>&1 || rc=$?; ok "$rc" 1 "fails closed on an unresolvable base ref"
+
+rc=0; bash "$G" bench-size ${BASE_SHA:+--base "$BASE_SHA"} --config scripts/bench-budget.tsv . >/dev/null 2>&1 || rc=$?; ok "$rc" 0 "real repo is within the recorded baseline (and, in CI, not above the base ref)"
 exit "$fail"

@@ -159,6 +159,8 @@ jobs:
       - name: Install hypothesis for the property tests
         run: python3 -m pip install hypothesis==6.170.12 pyyaml==6.0.3
       - name: Per-PR tests (scripts/ci-tests.d)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -euo pipefail
           [ -s "$RUNNER_TEMP/bg/leg" ] || { echo "FAIL: the start step wrote no test list for this leg"; exit 1; } # else grep fails and every test is skipped
