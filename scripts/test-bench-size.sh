@@ -40,7 +40,7 @@ rc=0; run || rc=$?; ok "$rc" 1 "fails closed on an undated row"
 
 rc=0; bash "$G" bench-size --config "$W/none.tsv" "$W/r" >/dev/null 2>&1 || rc=$?; ok "$rc" 1 "fails closed on a missing config"
 
-for bad in 'docs/bench\t\t6\t7\t2026-12-14\tn' 'docs/bench\t\t6\t2026-12-14\tn''docs/bench\t2\t\t2026-12-14\tn' 'docs/bench\tx\t6\t2026-12-14\tn' 'docs/bench\t2\t6x\t2026-12-14\tn'; do
+for bad in 'docs/bench\t\t6\t7\t2026-12-14\tn' 'docs/bench\t\t6\t2026-12-14\tn' 'docs/bench\t2\t\t2026-12-14\tn' 'docs/bench\tx\t6\t2026-12-14\tn' 'docs/bench\t2\t6x\t2026-12-14\tn'; do
   printf "$bad\n" >"$W/cfg.tsv"
   rc=0; run || rc=$?; ok "$rc" 1 "fails closed on a bad count field: $bad"
 done
@@ -70,6 +70,16 @@ rc=0; bash "$G" bench-size --base "" --config "$W/r/cfg.tsv" "$W/r" >/dev/null 2
 printf 'docs/bench\t2\t6\t2026-12-14\tbaseline\n' >"$W/r/added.tsv"; git -C "$W/r" add added.tsv
 rc=0; bash "$G" bench-size --base HEAD --config "$W/r/added.tsv" "$W/r" >"$W/log" 2>&1 || rc=$?; ok "$rc" 0 "a config added by this change skips the base ratchet"
 grep -q 'SKIP base ratchet' "$W/log" || { echo "FAIL - SKIP notice"; fail=1; }
+# base has the config under another path (moved dir): fail closed, never SKIP
+mkdir -p "$W/r/sub"; printf 'docs/bench\t2\t6\t2026-12-14\tbaseline\n' >"$W/r/sub/cfg.tsv"; git -C "$W/r" add sub/cfg.tsv
+rc=0; bash "$G" bench-size --base HEAD --config "$W/r/sub/cfg.tsv" "$W/r" >"$W/log" 2>&1 || rc=$?; ok "$rc" 1 "fails closed when the base has the config at another path"
+grep -q 'at another path' "$W/log" || { echo "FAIL - moved-config message"; fail=1; }
+# same, with a non-ASCII basename (base has it at the root, the change moves it under sub/)
+printf 'docs/bench\t2\t6\t2026-12-14\tbaseline\n' >"$W/r/café.tsv"; git -C "$W/r" add café.tsv
+git -C "$W/r" -c user.name=t -c user.email=t@example.com commit -qm nonascii
+cp "$W/r/café.tsv" "$W/r/sub/café.tsv"; git -C "$W/r" rm -qf café.tsv; git -C "$W/r" add sub/café.tsv
+rc=0; bash "$G" bench-size --base HEAD --config "$W/r/sub/café.tsv" "$W/r" >"$W/log" 2>&1 || rc=$?; ok "$rc" 1 "fails closed on a moved non-ASCII config basename"
+grep -q 'at another path' "$W/log" || { echo "FAIL - non-ASCII moved-config message"; fail=1; }
 printf 'docs/bench\t2\t6\t2026-12-14\tbaseline\n' >"$W/r/untracked.tsv"
 rc=0; bash "$G" bench-size --base HEAD --config "$W/r/untracked.tsv" "$W/r" >/dev/null 2>&1 || rc=$?; ok "$rc" 1 "fails closed when the config is absent at base and untracked"
 # a base row with an empty count is rejected, not skipped
