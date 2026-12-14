@@ -3,6 +3,11 @@
 All notable changes to this repository are documented here. Format loosely
 follows Keep a Changelog; versioning follows Semantic Versioning.
 
+## [1.694.0] — 2026-12-14
+
+### Changed
+- CI: new `ci-gates.sh bench-size` gate caps the tracked file count and bytes of `docs/bench/` at the recorded baseline (91,737 files, 143,866,299 bytes in `scripts/bench-budget.tsv`); growth needs a dated acknowledgement row. `docs/team-install.md` documents a sparse checkout that leaves the folder out of marketplace and auto-update clones (refs #2531).
+
 ## [1.693.0] — 2026-12-13
 
 ### Changed
