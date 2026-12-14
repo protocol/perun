@@ -3,6 +3,18 @@
 All notable changes to this repository are documented here. Format loosely
 follows Keep a Changelog; versioning follows Semantic Versioning.
 
+## [1.695.0] — 2026-12-14
+
+### Changed
+- CI: `ci-gates.sh bench-size --base <ref>` now fails closed when the config is absent at the base path but the base holds a file of the same name at another path (moved config), instead of printing SKIP; SKIP stays only when the base has none. The bad-count test cases are now separate (the empty-bytes case was joined to its neighbour) (refs #2531).
+
+### Changed
+- CI: `ci-gates.sh bench-size` now fails closed on an empty or non-numeric `files`/`bytes` field, rejects a dated acknowledgement row below the baseline, and takes `--base <ref>` so the baseline row in `scripts/bench-budget.tsv` cannot rise vs the base ref (the per-PR test step passes `BASE_SHA`) (refs #2531).
+
+### Changed
+- agentic-delivery: merge-queue-worktrees gains a gate-budget paragraph (one source, scope-derived, host p95 pre-check, receipted); `merge_train.py verify` now takes its default `--budget-min` from policy `train_budget_min` (or `$TRAIN_BUDGET_MIN`) like `train_land.sh`. New eval `gate-budget-from-scope-and-host`.
+size-budget-raise: .claude/skills/agentic-delivery/references/merge-queue-worktrees.md 49609→50370 gate-budget pattern paragraph (#2673)
+
 ## [1.694.0] — 2026-12-14
 
 ### Changed
