@@ -163,12 +163,12 @@ jobs:
         run: python3 -m pip install hypothesis==6.170.12 pyyaml==6.0.3
       - name: Per-PR tests (scripts/ci-tests.d)
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BENCH_SIZE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -euo pipefail
           # workflow_dispatch (and a new-branch push) has no base: derive it from origin/main so the bench-size ratchet never silently skips
-          case "${BASE_SHA:-}" in ''|0000000000000000000000000000000000000000) BASE_SHA="$(git merge-base origin/main HEAD)" ;; esac
-          export BASE_SHA
+          case "${BENCH_SIZE_BASE:-}" in ''|0000000000000000000000000000000000000000) BENCH_SIZE_BASE="$(git merge-base origin/main HEAD)" ;; esac
+          export BENCH_SIZE_BASE
           [ -s "$RUNNER_TEMP/bg/leg" ] || { echo "FAIL: the start step wrote no test list for this leg"; exit 1; } # else grep fails and every test is skipped
           for t in scripts/ci-tests.d/*.sh; do
             case "$t" in *.bg.sh) continue ;; esac

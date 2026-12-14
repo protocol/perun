@@ -78,7 +78,7 @@ git -C "$W/r" -c user.name=t -c user.email=t@example.com commit -qm badbase
 printf 'docs/bench\t2\t6\t2026-12-14\tbaseline\n' >"$W/r/badbase.tsv"
 rc=0; bash "$G" bench-size --base HEAD --config "$W/r/badbase.tsv" "$W/r" >/dev/null 2>&1 || rc=$?; ok "$rc" 1 "fails closed on a non-numeric base row"
 
-# the real repo: under CI the base must be set (an empty BASE_SHA would silently skip the ratchet)
-if [ -n "${CI:-}${GITHUB_ACTIONS:-}" ] && [ -z "${BASE_SHA:-}" ]; then echo "FAIL - BASE_SHA is empty under CI"; fail=1; fi
-rc=0; bash "$G" bench-size ${BASE_SHA:+--base "$BASE_SHA"} --config scripts/bench-budget.tsv . >/dev/null 2>&1 || rc=$?; ok "$rc" 0 "real repo is within the recorded baseline (and, in CI, not above the base ref)"
+# the real repo: under CI the base must be set (an empty BENCH_SIZE_BASE would silently skip the ratchet)
+if [ -n "${CI:-}${GITHUB_ACTIONS:-}" ] && [ -z "${BENCH_SIZE_BASE:-}" ]; then echo "FAIL - BENCH_SIZE_BASE is empty under CI"; fail=1; fi
+rc=0; bash "$G" bench-size ${BENCH_SIZE_BASE:+--base "$BENCH_SIZE_BASE"} --config scripts/bench-budget.tsv . >/dev/null 2>&1 || rc=$?; ok "$rc" 0 "real repo is within the recorded baseline (and, in CI, not above the base ref)"
 exit "$fail"
