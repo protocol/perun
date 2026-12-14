@@ -40,7 +40,7 @@ rc=0; run || rc=$?; ok "$rc" 1 "fails closed on an undated row"
 
 rc=0; bash "$G" bench-size --config "$W/none.tsv" "$W/r" >/dev/null 2>&1 || rc=$?; ok "$rc" 1 "fails closed on a missing config"
 
-for bad in 'docs/bench\t\t6\t2026-12-14\tn' 'docs/bench\t2\t\t2026-12-14\tn' 'docs/bench\tx\t6\t2026-12-14\tn' 'docs/bench\t2\t6x\t2026-12-14\tn'; do
+for bad in 'docs/bench\t\t6\t7\t2026-12-14\tn' 'docs/bench\t\t6\t2026-12-14\tn''docs/bench\t2\t\t2026-12-14\tn' 'docs/bench\tx\t6\t2026-12-14\tn' 'docs/bench\t2\t6x\t2026-12-14\tn'; do
   printf "$bad\n" >"$W/cfg.tsv"
   rc=0; run || rc=$?; ok "$rc" 1 "fails closed on a bad count field: $bad"
 done
@@ -64,5 +64,21 @@ printf 'docs/bench\t2\t6\t2026-12-14\tbaseline\ndocs/bench\t3\t7\t2026-12-15\tac
 rc=0; runb || rc=$?; ok "$rc" 0 "an acknowledgement row after an unchanged baseline passes"
 rc=0; bash "$G" bench-size --base nosuchref --config "$W/r/cfg.tsv" "$W/r" >/dev/null 2>&1 || rc=$?; ok "$rc" 1 "fails closed on an unresolvable base ref"
 
+rc=0; bash "$G" bench-size --base "" --config "$W/r/cfg.tsv" "$W/r" >/dev/null 2>&1 || rc=$?; ok "$rc" 1 "fails closed on an empty --base value"
+
+# base resolves but the config is absent there: skip only when this change adds it (and say SKIP), else fail closed
+printf 'docs/bench\t2\t6\t2026-12-14\tbaseline\n' >"$W/r/added.tsv"; git -C "$W/r" add added.tsv
+rc=0; bash "$G" bench-size --base HEAD --config "$W/r/added.tsv" "$W/r" >"$W/log" 2>&1 || rc=$?; ok "$rc" 0 "a config added by this change skips the base ratchet"
+grep -q 'SKIP base ratchet' "$W/log" || { echo "FAIL - SKIP notice"; fail=1; }
+printf 'docs/bench\t2\t6\t2026-12-14\tbaseline\n' >"$W/r/untracked.tsv"
+rc=0; bash "$G" bench-size --base HEAD --config "$W/r/untracked.tsv" "$W/r" >/dev/null 2>&1 || rc=$?; ok "$rc" 1 "fails closed when the config is absent at base and untracked"
+# a base row with an empty count is rejected, not skipped
+printf 'docs/bench\t\t6\t7\t2026-12-14\tbad\n' >"$W/r/badbase.tsv"; git -C "$W/r" add badbase.tsv
+git -C "$W/r" -c user.name=t -c user.email=t@example.com commit -qm badbase
+printf 'docs/bench\t2\t6\t2026-12-14\tbaseline\n' >"$W/r/badbase.tsv"
+rc=0; bash "$G" bench-size --base HEAD --config "$W/r/badbase.tsv" "$W/r" >/dev/null 2>&1 || rc=$?; ok "$rc" 1 "fails closed on a non-numeric base row"
+
+# the real repo: under CI the base must be set (an empty BASE_SHA would silently skip the ratchet)
+if [ -n "${CI:-}${GITHUB_ACTIONS:-}" ] && [ -z "${BASE_SHA:-}" ]; then echo "FAIL - BASE_SHA is empty under CI"; fail=1; fi
 rc=0; bash "$G" bench-size ${BASE_SHA:+--base "$BASE_SHA"} --config scripts/bench-budget.tsv . >/dev/null 2>&1 || rc=$?; ok "$rc" 0 "real repo is within the recorded baseline (and, in CI, not above the base ref)"
 exit "$fail"

@@ -1911,35 +1911,48 @@ cmd_bench_size() {
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --config) [ "$#" -ge 2 ] || die "bench-size: --config needs a value"; config="$2"; shift 2 ;;
-      --base) [ "$#" -ge 2 ] || die "bench-size: --base needs a value"; base="$2"; shift 2 ;;
+      --base) [ "$#" -ge 2 ] && [ -n "$2" ] || die "bench-size: --base needs a non-empty value (fail closed)"; base="$2"; shift 2 ;;
       -*) die "bench-size: unknown option: $1" ;;
       *) root="$1"; shift ;;
     esac
   done
   [ -f "$config" ] || die "bench-size: config not found: ${config:-<none>} (fail closed)"
   [ -d "$root" ] || die "bench-size: root not found: ${root:-<none>} (fail closed)"
-  local rows=0 bad=0 path files bytes day note cf cb nf nb p2 f2 b2
+  local rows=0 bad=0 path files bytes day note cf cb nf nb f2 b2 line bl
   local -a seen=()
-  local bcfg="" croot rel f2="" b2=""
+  local bcfg="" croot rel have_base=0
+  # awk-v-ok: n is a numeric column index; awk -F'\t' keeps empty fields (read with a tab IFS would collapse them)
+  fld() { awk -F'\t' -v n="$2" '{print $n}' <<<"$1"; }
   if [ -n "$base" ]; then
     git -C "$root" rev-parse --verify --quiet "${base}^{commit}" >/dev/null \
       || die "bench-size: base ref \"$base\" does not resolve to a commit (fail closed)"
     croot="$(cd "$root" && pwd)"; rel="$(cd "$(dirname "$config")" && pwd)/$(basename "$config")"
     case "$rel" in "$croot"/*) rel="${rel#"$croot"/}" ;; *) die "bench-size: config must live under root when --base is set" ;; esac
-    bcfg="$(git -C "$root" show "${base}:${rel}" 2>/dev/null)" || bcfg=""
+    bl="$(git -C "$root" ls-tree "$base" -- "$rel")" || die "bench-size: cannot read $base (fail closed)"
+    if [ -n "$bl" ]; then
+      bcfg="$(git -C "$root" show "${base}:${rel}")" || die "bench-size: cannot read $rel at $base (fail closed)"
+      have_base=1
+    elif [ -n "$(git -C "$root" ls-files -- "$rel")" ]; then
+      printf 'bench-size: SKIP base ratchet: %s is added by this change (absent at %s)\n' "$rel" "$base" >&2
+    else
+      die "bench-size: $rel is absent at $base and not tracked here (fail closed)"
+    fi
   fi
-  while IFS=$'\t' read -r path files bytes day note; do
+  while IFS= read -r line || [ -n "$line" ]; do
+    path="$(fld "$line" 1)"
     case "$path" in ''|'#'*) continue ;; esac
+    files="$(fld "$line" 2)"; bytes="$(fld "$line" 3)"; day="$(fld "$line" 4)"; note="$(fld "$line" 5)"
     [[ "$files" =~ ^[0-9]+$ ]] && [[ "$bytes" =~ ^[0-9]+$ ]] \
       || die "bench-size: malformed counts for $path in $config (fail closed)"
     [[ "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && [ -n "$note" ] \
       || die "bench-size: row for $path needs a YYYY-MM-DD date and a note (fail closed)"
     rows=$((rows + 1))
+    # baseline (first row) and ceiling (max) for this path, from the whole config
+    # awk-v-ok: one config path, matched as a literal string
+    read -r f2 b2 cf cb < <(awk -F'\t' -v p="$path" '$1==p && $0 !~ /^#/ {if(!n){bf=$2;bb=$3}; n=1; if($2+0>mf)mf=$2+0; if($3+0>mb)mb=$3+0} END{print bf, bb, mf+0, mb+0}' "$config")
     case " ${seen[*]-} " in
       *" $path "*)
         # a dated acknowledgement may only raise the ceiling, never lower it below the baseline
-        # awk-v-ok: one config path, matched as a literal string
-        read -r f2 b2 < <(awk -F'\t' -v p="$path" '$1==p && $0 !~ /^#/ {print $2, $3; exit}' "$config")
         if [ "$files" -lt "$f2" ] || [ "$bytes" -lt "$b2" ]; then
           printf 'BENCH SIZE FAIL: acknowledgement row for %s (%s / %s) is below the baseline (%s / %s)\n' \
             "$path" "$files" "$bytes" "$f2" "$b2" >&2
@@ -1948,23 +1961,23 @@ cmd_bench_size() {
         continue ;;
     esac
     seen+=("$path")
-    if [ -n "$bcfg" ]; then
-      # the baseline row may not rise vs the base ref's copy (a path absent at base has nothing to ratchet against)
+    if [ "$have_base" -eq 1 ]; then
+      # the baseline row may not rise vs the base ref's copy
       # awk-v-ok: one config path, matched as a literal string
-      read -r f2 b2 < <(awk -F'\t' -v p="$path" '$1==p && $0 !~ /^#/ {print $2, $3; exit}' <<<"$bcfg") || true
-      if [ -n "${f2:-}" ] && { [ "$files" -gt "$f2" ] || [ "$bytes" -gt "${b2:-0}" ]; }; then
-        printf 'BENCH SIZE FAIL: baseline row for %s rose (%s / %s) vs %s (%s / %s); add a dated acknowledgement row instead\n' \
-          "$path" "$files" "$bytes" "$base" "$f2" "$b2" >&2
-        bad=1
+      line="$(awk -F'\t' -v p="$path" '$1==p && $0 !~ /^#/ {print $2 "\t" $3; exit}' <<<"$bcfg")"
+      if [ -z "$line" ]; then
+        printf 'bench-size: SKIP base ratchet for %s: no row at %s (new path)\n' "$path" "$base" >&2
+      else
+        f2="$(fld "$line" 1)"; b2="$(fld "$line" 2)"
+        [[ "$f2" =~ ^[0-9]+$ ]] && [[ "$b2" =~ ^[0-9]+$ ]] \
+          || die "bench-size: base row for $path at $base has non-numeric counts (fail closed)"
+        if [ "$files" -gt "$f2" ] || [ "$bytes" -gt "$b2" ]; then
+          printf 'BENCH SIZE FAIL: baseline row for %s rose (%s / %s) vs %s (%s / %s); add a dated acknowledgement row instead\n' \
+            "$path" "$files" "$bytes" "$base" "$f2" "$b2" >&2
+          bad=1
+        fi
       fi
-      f2=""; b2=""
     fi
-    cf=0; cb=0
-    while IFS=$'\t' read -r p2 f2 b2 _; do
-      [ "$p2" = "$path" ] || continue
-      [ "$f2" -le "$cf" ] || cf="$f2"
-      [ "$b2" -le "$cb" ] || cb="$b2"
-    done < <(grep -v '^#' "$config")
     nf="$(git -C "$root" ls-files -s -- "$path" | wc -l | tr -d '[:space:]')"
     nb="$(git -C "$root" ls-files -s -- "$path" | awk '{print $2}' | git -C "$root" cat-file --batch-check='%(objectsize)' | awk '{s+=$1} END{print s+0}')"
     if [ "$nf" -gt "$cf" ] || [ "$nb" -gt "$cb" ]; then

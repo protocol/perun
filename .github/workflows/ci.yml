@@ -75,8 +75,11 @@ jobs:
       # Enforce the documented gates on the real repo via the same helper the
       # self-tests pin — one authoritative implementation, no inline copies.
       - name: Enforce documented gates
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -euo pipefail
+          case "${BASE_SHA:-}" in ''|0000000000000000000000000000000000000000) BASE_SHA="$(git merge-base origin/main HEAD)" ;; esac
           # Routing runs on every shipped skill dir — a reference under an overlay
           # cannot ship unrouted (dogfoods "documented but unenforced is a finding").
           # Globbed, not enumerated: a new skill adds no line here, so PRs on different skills never conflict.
@@ -93,7 +96,7 @@ jobs:
           # A raise is enforced by the "Size budgets ratchet down" step below.
           bash scripts/ci-gates.sh size --config scripts/size-budgets.tsv .
           # Tracked files and bytes of docs/bench may not grow past scripts/bench-budget.tsv.
-          bash scripts/ci-gates.sh bench-size --config scripts/bench-budget.tsv .
+          bash scripts/ci-gates.sh bench-size --base "$BASE_SHA" --config scripts/bench-budget.tsv .
           # No git-tracked file at a banned image/media/archive/build-output
           # extension (scripts/binaries-allowlist.tsv): stops the
           # committed-screenshot/artifact bloat class; extension-scoped, not
@@ -163,6 +166,9 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -euo pipefail
+          # workflow_dispatch (and a new-branch push) has no base: derive it from origin/main so the bench-size ratchet never silently skips
+          case "${BASE_SHA:-}" in ''|0000000000000000000000000000000000000000) BASE_SHA="$(git merge-base origin/main HEAD)" ;; esac
+          export BASE_SHA
           [ -s "$RUNNER_TEMP/bg/leg" ] || { echo "FAIL: the start step wrote no test list for this leg"; exit 1; } # else grep fails and every test is skipped
           for t in scripts/ci-tests.d/*.sh; do
             case "$t" in *.bg.sh) continue ;; esac
