@@ -83,6 +83,47 @@ class ScopeBudget(unittest.TestCase):
                 self.assertEqual(merge_train.run(["verify", "--base", "main", "--verify-cmd", "t"], out=out), merge_train.ERROR)
                 self.assertIn("stage times:", out.getvalue())
 
+    def test_p95_is_nearest_rank_not_max_exact(self):
+        rows = [("train-lint", 60, 1)] + [("train-unit", 600, 1)] * 19 + [("train-unit", 6000, 1)]
+        with tempfile.TemporaryDirectory() as d:
+            a, tf = args(d, "--scope", "cheap", "--budget-min", "10", rows=rows)
+            self.assertIn("predicted 11 min", merge_train.budget_warning(a, tf))  # (60 + 600) s, not the 6000 s max
+            a.budget_min = 11  # pred == budget exactly: no warning; the max (101 min) would warn
+            self.assertIsNone(merge_train.budget_warning(a, tf))
+
+    def test_single_row_is_its_own_p95(self):
+        with tempfile.TemporaryDirectory() as d:
+            a, tf = args(d, "--scope", "cheap", "--budget-min", "1", rows=[("train-lint", 60, 1), ("train-unit", 120, 1)])
+            self.assertIn("predicted 3 min", merge_train.budget_warning(a, tf))
+
+    def test_empty_record_is_not_checked(self):
+        with tempfile.TemporaryDirectory() as d:
+            a, tf = args(d, "--scope", "cheap")
+            self.assertIn("no recorded stage times for train-lint, train-unit", merge_train.budget_warning(a, tf))
+
+    def test_non_numeric_nan_and_negative_rows_are_skipped(self):
+        good = [("train-lint", 60, 1), ("train-unit", 120, 1)]
+        with tempfile.TemporaryDirectory() as d:
+            a, tf = args(d, "--scope", "cheap", "--budget-min", "1", rows=good + [("train-unit", "abc", 1), ("train-unit", "nan", 1), ("train-unit", "inf", 1), ("train-unit", -5, 1)])
+            self.assertIn("predicted 3 min", merge_train.budget_warning(a, tf))
+            a, tf = args(d, "--scope", "cheap", rows=[("train-lint", 60, 1), ("train-unit", "nan", 1)])
+            w = merge_train.budget_warning(a, tf)
+            self.assertIn("not checked", w)
+            self.assertIn("train-unit", w)
+
+    def test_run_unknown_scope_is_usage_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            args(d)
+            with mock.patch.dict(os.environ, {"PERUN_POLICY": str(Path(d) / "policy.json"), "TRAIN_BUDGET_MIN": ""}):
+                out = io.StringIO()
+                self.assertEqual(merge_train.run(["verify", "--base", "main", "--verify-cmd", "t", "--scope", "nope"], out=out), merge_train.ERROR)
+                self.assertIn("budget:", out.getvalue())
+
+    def test_empty_scope_key_and_duplicate_stages_fail_closed(self):
+        for bad in ({"": {"budget_min": 1, "stages": ["a"]}}, {"x": {"budget_min": 1, "stages": ["a", "a"]}}):
+            with tempfile.TemporaryDirectory() as d, self.assertRaises(ValueError):
+                args(d, policy={"train_scope_budgets": bad})
+
 
 if __name__ == "__main__":
     unittest.main()
