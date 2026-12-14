@@ -1920,7 +1920,7 @@ cmd_bench_size() {
   [ -d "$root" ] || die "bench-size: root not found: ${root:-<none>} (fail closed)"
   local rows=0 bad=0 path files bytes day note cf cb nf nb f2 b2 line bl
   local -a seen=()
-  local bcfg="" croot rel have_base=0
+  local bcfg="" croot rel have_base=0 hit
   # awk-v-ok: n is a numeric column index; awk -F'\t' keeps empty fields (read with a tab IFS would collapse them)
   fld() { awk -F'\t' -v n="$2" '{print $n}' <<<"$1"; }
   if [ -n "$base" ]; then
@@ -1929,10 +1929,16 @@ cmd_bench_size() {
     croot="$(cd "$root" && pwd)"; rel="$(cd "$(dirname "$config")" && pwd)/$(basename "$config")"
     case "$rel" in "$croot"/*) rel="${rel#"$croot"/}" ;; *) die "bench-size: config must live under root when --base is set" ;; esac
     bl="$(git -C "$root" ls-tree "$base" -- "$rel")" || die "bench-size: cannot read $base (fail closed)"
+    hit=0
+    # -z keeps non-ASCII paths unquoted; tr because BWK/macOS awk cannot split on NUL (a name holding a newline splits early: ponytail, ignored);
+    # ENVIRON avoids awk -v backslash handling; awk always exits 0 so only a failing ls-tree trips pipefail
+    [ -n "$bl" ] || hit="$(git -C "$root" ls-tree -r -z --name-only "$base" | tr '\0' '\n' \
+      | B="$(basename "$config")" awk -F/ '$NF==ENVIRON["B"]{f=1}END{print f+0}')" \
+      || die "bench-size: cannot list $base (fail closed)"
     if [ -n "$bl" ]; then
       bcfg="$(git -C "$root" show "${base}:${rel}")" || die "bench-size: cannot read $rel at $base (fail closed)"
       have_base=1
-    elif git -C "$root" ls-tree -r --name-only "$base" | awk -F/ -v b="$(basename "$config")" '$NF==b{f=1}END{exit !f}'; then
+    elif [ "$hit" = 1 ]; then
       die "bench-size: $base has a $(basename "$config") at another path; $rel is not at $base (fail closed)"
     elif [ -n "$(git -C "$root" ls-files -- "$rel")" ]; then
       printf 'bench-size: SKIP base ratchet: %s is added by this change (absent at %s)\n' "$rel" "$base" >&2
