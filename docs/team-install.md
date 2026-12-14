@@ -29,8 +29,10 @@ carries none), and a user receives a new copy only when that version changes. Ba
 unless the user enables it or the managed entry sets `"autoUpdate": true` as above. Without it, run
 `/plugin marketplace update perun` or `claude plugin update perun@perun`, a new session loads the updated plugin (see [Update now](getting-started.md#update-now)).
 
-**Smaller clones.** 91,737 of the 95,946 tracked files (143.9 MB of content) at 1.669.0 are raw benchmark
-output under `docs/bench/` that no installer, updater or hook reads. In the marketplace clone and any
+**Smaller clones.** At 1.693.0, 91,737 of the 96,118 tracked files (143.9 MB of content) are raw benchmark
+output under `docs/bench/`. No installer, updater or hook reads it at runtime, but the repository's own CI tests
+and bench scripts (`bench_check.py`, `bench_verdict.py`, `ci-tests.d/bench-payload.sh` and others) need the full
+tree, so use a sparse clone only for installs, not for development. In the marketplace clone and any
 auto-update clone, leave that folder out of the working tree (the clone path below is the Claude Code default):
 
 ```bash
