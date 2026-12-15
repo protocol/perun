@@ -25,6 +25,7 @@
 # Built-in too, base mode only (a --full scan has no diff): sibling_sweep.py lists the unchanged call sites, in non-test code, of a function whose call arguments the diff changed elsewhere (tool `sibling-sweep`,
 # rule `unchanged-sibling-call`, message starts "lead:"): the sibling route a fix may have missed. Leads to open, never findings; a name with more than 25 call sites is skipped; scope and ceilings are in its docstring.
 # gitleaks and the JSON check run once per changed file in diff mode, but as one batched scan/process under --full or when the diff exceeds REVIEW_BATCH_MIN files (default 200; findings are identical, filtered to the changed files).
+# REVIEW_OFFLINE=1 makes no registry or advisory network call (dep-currency: registry.npmjs.org, proxy.golang.org, endoflife.date, OSV, KEV; the npm/pnpm/pip audit fallback; govulncheck's vuln DB): each is a not-checked row "offline", REVIEW_OSV is ignored, go gets GOPROXY=off. org_audit_driver.py sets it whenever ORG_AUDIT_TOKEN is set.
 # `--full` scans every tracked file (base = git's empty tree) instead of a diff; it also runs tenant_scope_check.py (SKIPPED without a *.prisma) and route_auth_map.py (tool `route-auth`, rule `missing-auth`: a state-changing HTTP handler, raw node:http or fetch-handler pathname-and-method dispatch included, with no authentication evidence; a state-changing route in a language it does not judge (Go, Spring, PHP, Django urlconf) is a not-checked row, SKIPPED only without handlers or such routes), header_config.py (tool `header-config`: a security header the repo config never names, a lead to confirm with dynamic_probe.py; SKIPPED without a supported web app; a package.json, .conf file or directory it could not read gives not-checked rows instead) and attempt_limit_map.py (tool `attempt-limit`, rule `missing-attempt-limit`: a password, one-time-code or reset-code check with no attempt-limit evidence in its file or package, a lead to confirm with dynamic_probe.py --rate-endpoint; SKIPPED without a credential check or sign-in route) and insecure_defaults.py (tool `insecure-defaults`, rules `default-on-security-flag`, `fail-open-exception`, `tls-verify-off`, `jwt-unverified`, `debug-on-default`, `cors-wildcard-credentials`: a literal insecure default or fail-open path, a lead; SKIPPED without source files) and cost_limit_map.py (tool `cost-limit`, rules `missing-cost-limit` and `unbounded-body`: an LLM or paid-API proxy, email or SMS send, upload, search, export or client-sized-page handler with no rate or quota limit evidence in its file or package, or a handler that reads the whole request body, or a body-parser limit of 10 MB or more, with no byte cap; a lead to confirm with dynamic_probe.py --rate-endpoint; SKIPPED without an HTTP handler) and csrf_cookie_map.py (tool `csrf-cookie`, rules `missing-csrf-protection` and `missing-cookie-flags`: a cookie-session state-changing handler with no anti-forgery token, Origin check or CSRF layer, or a session cookie set without Secure, HttpOnly or SameSite; a lead to confirm by reading the handler; SKIPPED without an HTTP handler or cookie) and ownership_sibling_check.py (tool `ownership`, rule `ownership-sibling`: a handler that loads a record by a client-sent id where a sibling handler of the same file checks ownership, a lead to confirm by reading the handler; a file it could not read is a not-checked row) and route_auth_map.py --privileged (tool `privileged-route`, rule `privileged-route`: an admin or role-changing route guarded by authentication alone, with no role or permission check; a lead to confirm by reading the handler; the same run's tool `ownership`, rule `missing-ownership-check` rows: an authenticated NestJS update or delete by client-sent id, or a write of a client-sent owner id, whose member and called service method never compare the requester to the owner; a route where the scan read a check is a rule `ownership-check-read` row naming the class and match read, because check reading is a hint, never a reason to hide a route; a file whose route-like decorator gave no route is a tool `privileged-route` not-checked row). gitleaks runs once over the working tree, then (tool `gitleaks-history`) over the last REVIEW_HISTORY_MAX commits of HEAD (default 1000; 0 = skip, listed as "history not scanned"), so a secret removed from the tree but still in history is reported. gitleaks drops
 # fingerprints listed in the repo's .gitleaksignore (as of BASE, HEAD under --full); history reads .gitleaks.toml as of BASE. Airtable object IDs (rec/app/tbl/fld/viw + 14 alnum) are allowlisted for airtable-api-key on gitleaks >= 8.25.1.
 # gitleaks generic-api-key hits tagged likely-fixture collapse to one summary row when a group has >3: per top fixture dir (tagged likely-fixture) for hits under a fixture dir, else per file (rule `generic-api-key-summary`, first hit as line) for any other file; bandit B101 (assert) and ruff F821 (undefined name) hits collapse per file the same way when a file has >3 (rules `B101-summary`, `F821-summary`; the F821 message names the undefined names); a semgrep `github-actions-mutable-action-tag` row is dropped when zizmor flagged the same file:line as `unpinned-uses` (one defect, two tools); every other rule, and name-only matches, stay rows; REVIEW_FIXTURE_ROWS=all lists every hit.
@@ -77,6 +78,9 @@ while [ $# -gt 0 ]; do
 done
 case "$tmo" in ''|*[!0-9]*) echo "review_checks: --timeout must be an integer" >&2; exit 2 ;; esac
 here=$(cd "$(dirname "$0")" && pwd)
+# REVIEW_OFFLINE=1: no registry or advisory lookup leaves the host (private repos must not leak dependency or module names). The online-only checks
+# (dep-currency, the npm/pnpm/pip audit fallback, govulncheck) become not-checked rows "offline"; osv-scanner runs only against a local REVIEW_OSV_DB_DIR; go never fetches.
+if [ "${REVIEW_OFFLINE:-}" = 1 ]; then REVIEW_OSV=; export GOPROXY=off GOSUMDB=off GOFLAGS=-mod=mod GOPRIVATE='*' GONOSUMDB='*' GOTOOLCHAIN=local; fi
 cd "$repo"
 if [ "$wr" = 1 ]; then base=$(git hash-object -t tree /dev/null); ref=HEAD # whole repo: every tracked file against the empty tree
 else ref=$base; git rev-parse --verify -q "$base^{commit}" >/dev/null || { echo "review_checks: unresolvable base '$base'" >&2; exit 2; }; fi
@@ -1069,7 +1073,8 @@ if [ -n "$lock_files" ]; then
       pnpm-lock.yaml) at=(pnpm audit --json) ;;
       requirements*.txt) at=(pip-audit -r "${f##*/}" --no-deps --disable-pip --format json) ;;
     esac
-    if [ ${#at[@]} -eq 0 ]; then add dep-scan "$f" 0 not-checked "no dependency scan ran for this lockfile (no osv-scanner/trivy result and no fallback for its ecosystem)"
+    if [ "${REVIEW_OFFLINE:-}" = 1 ]; then add dep-scan "$f" 0 not-checked "offline: REVIEW_OFFLINE=1, ${at[0]:-registry} audit skipped"
+    elif [ ${#at[@]} -eq 0 ]; then add dep-scan "$f" 0 not-checked "no dependency scan ran for this lockfile (no osv-scanner/trivy result and no fallback for its ecosystem)"
     elif [ "${REVIEW_OSV:-}" != 1 ] && [ -z "${REVIEW_OSV_DB_DIR:-}" ]; then add dep-scan "$f" 0 not-checked "no dependency scan ran; set REVIEW_OSV=1 to scan (osv-scanner, else ${at[0]})"
     elif ! command -v "${at[0]}" >/dev/null; then miss "${at[0]}" "install it: dependency-scan fallback for $f"; add dep-scan "$f" 0 not-checked "no dependency scan ran: osv-scanner/trivy gave no result and ${at[0]} is not installed"
     else
@@ -1188,6 +1193,7 @@ hubcmd() {
 while IFS=';' read -r hn hs hm hre _ hh; do
   [ "$hn" != scorecard ] || [ "${REVIEW_SCORECARD:-0}" != 1 ] || continue # the opt-in REVIEW_SCORECARD route below emits the same tool and rules
   hf=$(changed "$hre"); [ -n "$hf" ] || continue
+  if [ "$hn" = govulncheck ] && [ "${REVIEW_OFFLINE:-}" = 1 ]; then add govulncheck "" 0 not-checked "offline: REVIEW_OFFLINE=1, vuln DB fetch skipped"; continue; fi
   case $hn in bandit|ruff-security)
     hfn=$(printf '%s\n' "$hf" | while IFS= read -r f; do noise "$f" && printf '%s\n' "$f"; done || true)
     if [ -n "$hfn" ]; then
@@ -1682,7 +1688,8 @@ dcf=$(printf '%s\n' "$all" | grep -E '(^|/)(package(-lock)?\.json|npm-shrinkwrap
 dcy=$(printf '%s\n' "$all" | grep -E '\.ya?ml$' | tr '\n' '\0' | xargs -0 grep -lsE -m1 -- '^apiVersion:' || true)  # Kubernetes manifests: container images
 [ -n "$dcy" ] && dcf=$(printf '%s\n%s\n' "$dcf" "$dcy" | sed '/^$/d' | sort -u)
 if [ -n "$dcf" ]; then
-  if [ ! -f "$dc" ]; then skip dep-currency "dependency_currency.py missing"
+  if [ "${REVIEW_OFFLINE:-}" = 1 ]; then add dep-currency "" 0 not-checked "offline: REVIEW_OFFLINE=1, registry, OSV, KEV and endoflife.date lookups skipped"
+  elif [ ! -f "$dc" ]; then skip dep-currency "dependency_currency.py missing"
   else
     dcok=0; run_one dep-currency python3 "$dc" --stdin --budget "$((tmo * 3 / 4))" <<<"$dcf" && scan_ok dep-currency && dcok=1
     if [ "$dcok" = 1 ] || [ "$rc" = 124 ] || [ "$rc" = 142 ]; then while IFS=$'\t' read -r f l r m; do add dep-currency "$f" "$l" "$r" "$m"; done <"$out"; fi

@@ -64,6 +64,33 @@ class Rows(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr[-300:])
             self.assertNotIn("ambiguous argument", r.stderr)
             self.assertIsInstance(json.loads(r.stdout), list)
+            r = subprocess.run(["bash", str(RC), "--repo", t, "--full", "--history"], capture_output=True, text=True, env=ENV)
+            self.assertEqual(r.returncode, 0, r.stderr[-300:])
+            self.assertNotIn("ambiguous argument", r.stderr)
+            self.assertIsInstance(json.loads(r.stdout), list)
+
+    def test_offline_makes_no_network_call(self):
+        """REVIEW_OFFLINE=1: shimmed network tools are never invoked and each online check is a not-checked row."""
+        with tempfile.TemporaryDirectory() as t:
+            shims, g, hit = Path(t) / "shims", Path(t) / "repo", Path(t) / "hit"
+            shims.mkdir(), g.mkdir()
+            for n in ("npm", "pnpm", "pip-audit", "govulncheck", "osv-scanner", "curl", "wget", "guarddog"):
+                (shims / n).write_text(f'#!/bin/sh\necho {n} >> "{hit}"\nexit 99\n')
+                (shims / n).chmod(0o755)
+            (g / "package-lock.json").write_text('{"lockfileVersion":3,"packages":{}}')
+            (g / "package.json").write_text('{"name":"demo","version":"1.0.0"}')
+            (g / "go.mod").write_text("module example.com/demo\n\ngo 1.21\n")
+            (g / "main.go").write_text("package main\n\nfunc main() {}\n")
+            (g / "Dockerfile").write_text("FROM node:18\n")
+            env = dict(ENV, PATH=f"{shims}:/usr/bin:/bin", REVIEW_OFFLINE="1", REVIEW_OSV="1", DCR_CACHE_ROOT=str(Path(t) / "cache"))
+            for a in (["init", "-q"], ["add", "."], ["-c", "user.email=a@example.com", "-c", "user.name=Acme", "commit", "-qm", "fixture"]):
+                subprocess.run(["git", "-C", str(g), *a], check=True, capture_output=True, env=env)
+            r = subprocess.run(["bash", str(RC), "--repo", str(g), "--full"], capture_output=True, text=True, env=env)
+            self.assertEqual(r.returncode, 0, r.stderr[-300:])
+            self.assertFalse(hit.exists(), hit.read_text() if hit.exists() else "")
+            nc = {x["tool"] for x in json.loads(r.stdout) if x["rule"] == "not-checked" and "offline" in x["message"]}
+            self.assertIn("dep-currency", nc)
+            self.assertIn("dep-scan", nc)
 
 
 if __name__ == "__main__":
