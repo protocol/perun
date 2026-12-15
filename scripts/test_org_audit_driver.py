@@ -125,6 +125,13 @@ def main():
         os.chmod(out, 0o755)
         drive(t, "acme/solo\n", env, "i")
         check(os.stat(out).st_mode & 0o777 == 0o700, "existing out not chmod 0700")
+        off = os.path.join(t, "off.sh")
+        open(off, "w").write('#!/usr/bin/env bash\necho "offline=${REVIEW_OFFLINE:-unset}" >"$STUB_LOG"; echo "[]"\n')
+        os.chmod(off, 0o755)
+        drive(t, "acme/solo\n", dict(senv, ORG_AUDIT_REVIEW_CHECKS=off), "j")
+        check(open(log).read() == "offline=1\n", "token set: review_checks lacks REVIEW_OFFLINE=1")
+        drive(t, "acme/solo\n", dict(env, ORG_AUDIT_REVIEW_CHECKS=off), "k")
+        check(open(log).read() == "offline=unset\n", "no token: REVIEW_OFFLINE set")
     print(f"Tests: {N[0]}/{N[0]}")
 
 

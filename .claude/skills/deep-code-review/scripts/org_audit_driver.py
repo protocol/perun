@@ -18,6 +18,9 @@ auth header appended to the parent's GIT_CONFIG_COUNT/KEY_n/VALUE_n env at index
 (raw and base64) is masked in any FAILED reason. --out is created (or chmod-ed) 0700.
 Self-audit of a tree you own whose bench output corpus is huge (this repo's docs/bench): add `--noise-re '(^|/)(mocks|fixtures|e2e|__mocks__|testdata)/|(^|/)docs/bench/'`
 (the default noise ERE plus docs/bench). Never set it for a third-party repo: skipped files are NOT CHECKED, not scanned.
+With ORG_AUDIT_TOKEN set the driver also sets REVIEW_OFFLINE=1 for review_checks: dep-currency, the npm/pnpm/pip audit
+fallback and govulncheck become not-checked rows "offline" (see review_checks.sh), so no private dependency or module name reaches
+a public registry, endoflife.date or the Go vuln DB.
 Env: ORG_AUDIT_BASE_URL (default https://github.com) and ORG_AUDIT_REVIEW_CHECKS (script path) exist for tests.
 Side effects: network clones; writes only under --out and its own temp dir, which is removed on exit.
 Repo-local scanner config (.gitleaks.toml, .gitleaks-allow, .gitleaksignore, .trivyignore, ...) is deleted in the temp clone
@@ -116,6 +119,8 @@ def audit(repo, tmp, rc_script, base_url, timeout):
             raise RuntimeError(f"config strip commit failed (exit {r.returncode})")
     rcd = os.path.join(tmp, "rc"); os.mkdir(rcd)  # review_checks' temp dir lands here, so a kill leaves its partial rows readable
     env = dict(ENV, TMPDIR=rcd, REVIEW_SEMGREP_CONFIG=os.path.join(HERE, "..", "templates", "semgrep-taint"))
+    if tok:  # private repos: no registry/advisory lookup may carry their dependency or module names off the host
+        env["REVIEW_OFFLINE"] = "1"
     partial = False
     try:
         r = run(["bash", rc_script, "--repo", dest, "--full", "--full-history"], env=env, timeout=timeout)
