@@ -3,6 +3,15 @@
 All notable changes to this repository are documented here. Format loosely
 follows Keep a Changelog; versioning follows Semantic Versioning.
 
+## [1.697.0] — 2026-12-15
+
+### Fixed
+- review_checks: `--full` scans an empty repo (unborn HEAD, no commits) instead of failing with git exit 128 "ambiguous argument"; `--full --history` is covered by the same test.
+
+### Added
+- review_checks: `REVIEW_OFFLINE=1` makes no registry or advisory network call. dep-currency (npm registry, Go module proxy, endoflife.date, OSV, KEV), the npm/pnpm/pip audit fallback and govulncheck each become a not-checked row "offline"; `REVIEW_OSV` is ignored (osv-scanner runs only against a local DB), and go gets `GOPROXY=off`, `GOSUMDB=off`, `GOFLAGS=-mod=mod`, `GOPRIVATE=*`.
+- org_audit_driver: sets `REVIEW_OFFLINE=1` for review_checks whenever `ORG_AUDIT_TOKEN` is set, so a private-repo audit never sends dependency or module names to public services. Tests: PATH shims that fail if a network tool runs, and a driver env check.
+
 ## [1.696.0] — 2026-12-15
 
 ### Changed
