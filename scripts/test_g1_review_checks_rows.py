@@ -77,12 +77,14 @@ class Rows(unittest.TestCase):
             for n in ("npm", "pnpm", "pip-audit", "govulncheck", "osv-scanner", "curl", "wget", "guarddog"):
                 (shims / n).write_text(f'#!/bin/sh\necho {n} >> "{hit}"\nexit 99\n')
                 (shims / n).chmod(0o755)
+            (shims / "go").write_text("#!/bin/sh\nexit 1\n")  # local go vet only: must not log, must not need the network
+            (shims / "go").chmod(0o755)
             (g / "package-lock.json").write_text('{"lockfileVersion":3,"packages":{}}')
             (g / "package.json").write_text('{"name":"demo","version":"1.0.0"}')
             (g / "go.mod").write_text("module example.com/demo\n\ngo 1.21\n")
             (g / "main.go").write_text("package main\n\nfunc main() {}\n")
             (g / "Dockerfile").write_text("FROM node:18\n")
-            env = dict(ENV, PATH=f"{shims}:/usr/bin:/bin", REVIEW_OFFLINE="1", REVIEW_OSV="1", DCR_CACHE_ROOT=str(Path(t) / "cache"))
+            env = dict(ENV, PATH=f"{shims}:/usr/bin:/bin", REVIEW_OFFLINE="1", REVIEW_OSV="1", REVIEW_EXPLOIT_RANK="1", REVIEW_SCORECARD="1", DCR_CACHE_ROOT=str(Path(t) / "cache"))
             for a in (["init", "-q"], ["add", "."], ["-c", "user.email=a@example.com", "-c", "user.name=Acme", "commit", "-qm", "fixture"]):
                 subprocess.run(["git", "-C", str(g), *a], check=True, capture_output=True, env=env)
             r = subprocess.run(["bash", str(RC), "--repo", str(g), "--full"], capture_output=True, text=True, env=env)
@@ -91,6 +93,8 @@ class Rows(unittest.TestCase):
             nc = {x["tool"] for x in json.loads(r.stdout) if x["rule"] == "not-checked" and "offline" in x["message"]}
             self.assertIn("dep-currency", nc)
             self.assertIn("dep-scan", nc)
+            self.assertIn("govulncheck", nc)
+            self.assertIn("REVIEW_EXPLOIT_RANK=1 ignored", r.stderr)
 
 
 if __name__ == "__main__":
