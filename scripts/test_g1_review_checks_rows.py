@@ -56,6 +56,15 @@ class Rows(unittest.TestCase):
             self.assertEqual([(x["file"], x["line"], x["rule"]) for x in p], [("api.js", 3, "privileged-route")])
             self.assertEqual(rows("p2", PRIV_OK, "privileged-route"), [])
 
+    def test_empty_repo_full_scans_clean(self):
+        """An unborn HEAD (empty repo, no commits) must not die with git's ambiguous-argument error (exit 128)."""
+        with tempfile.TemporaryDirectory() as t:
+            subprocess.run(["git", "init", "-q", t], check=True)
+            r = subprocess.run(["bash", str(RC), "--repo", t, "--full"], capture_output=True, text=True, env=ENV)
+            self.assertEqual(r.returncode, 0, r.stderr[-300:])
+            self.assertNotIn("ambiguous argument", r.stderr)
+            self.assertIsInstance(json.loads(r.stdout), list)
+
 
 if __name__ == "__main__":
     unittest.main()

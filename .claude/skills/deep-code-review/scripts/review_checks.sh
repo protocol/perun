@@ -89,7 +89,8 @@ sgh=$(mktemp -d "$td/review-sg.XXXXXX") # semgrep HOME: the macOS agent sandbox 
 : >"$raw"; : >"$out"; : >"$tsv"; : >"$lf"; : >"$rep"; : >"$gla"; : >"$gli"
 # Vendored, build and worktree dirs are never scanned (a changed file under them is dropped here, for every tool).
 XRE='(^|/)(node_modules|\.claude/worktrees|vendor|dist|build|\.git|\.venv|venv|target|__pycache__)/'
-if [ "$wr" = 1 ]; then all=$(git -c core.quotePath=false diff --name-only --diff-filter=ACMR "$base" HEAD); else all=$(git -c core.quotePath=false diff --name-only --diff-filter=ACMR "$base"...HEAD); fi
+# unborn HEAD (empty repo): no files, the "0 files" line below says so
+if [ "$wr" = 1 ]; then all=; git rev-parse --verify -q HEAD >/dev/null && all=$(git -c core.quotePath=false diff --name-only --diff-filter=ACMR "$base" HEAD); else all=$(git -c core.quotePath=false diff --name-only --diff-filter=ACMR "$base"...HEAD); fi
 files=$(printf '%s\n' "$all" | grep -Ev "$XRE" || true)
 # Whole-file noise paths for the code scanners only (semgrep, bandit, ruff-security): test doubles and sample data hold deliberately unsafe code. Secret scanners still read them.
 # Whole-repo audits (--full) only: a file in a PR diff is never skipped (a change could hide a vuln there). REVIEW_NOISE_RE replaces the ERE; set it empty to scan these paths too.
