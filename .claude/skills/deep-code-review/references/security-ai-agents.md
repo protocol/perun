@@ -184,12 +184,12 @@ When the target **is, hosts, or connects to** an MCP server, it inherits a new
 principal (the tool/server) and three surfaces the general lenses above do not
 cover by default: an OAuth **proxy** authorization topology, a **local-server
 execution / consent** surface, and **tool metadata** the model reads as instructions.
-Walk the deltas below; each specializes a general lens named in parentheses. The **OWASP MCP Top 10** (`owasp.org/www-project-mcp-top-10`)
-is **Phase-3 beta** — name it if a target cites it, but do **not** walk its `MCPxx:2025`
+Walk the deltas below; items 1-3 each specialize a general lens named in parentheses. The **OWASP MCP Top 10** (`owasp.org/www-project-mcp-top-10`)
+is **Phase-3 beta** — name it if cited, but do **not** walk its `MCPxx:2025`
 IDs as current (cf. the 2025 compatibility map above). The OWASP **Agent Control
 Standard (ACS)** (`genai.owasp.org`) is a **pre-1.0** runtime-governance layer (Guardian-Agent
-hook contract), not a risk catalog (newest tag v0.1.4 as of 2026-11-19): name it if a
-target adopts it, but do **not** pin its hook names or `allow`/`deny`/`modify`/`ask`/`defer`
+hook contract), not a risk catalog (newest tag v0.1.4 as of 2026-11-19): name it if
+adopted, but do **not** pin its hook names or `allow`/`deny`/`modify`/`ask`/`defer`
 enum as stable.
 The `MUST`/`SHOULD` controls below are from the official MCP security spec (fetched
 2026-09-19, item 4: 2026-12-21; URLs in `docs/standards-index.md`).
@@ -218,8 +218,8 @@ ASI05, ASI09).
   privileges** — arbitrary code execution. The client **MUST** show the **exact,
   untruncated** command first: bytes approved = bytes executed (cf. ASI09 — the approval
   must name the real action). Spawned `stdio` children **SHOULD** be sandboxed.
-- **🚩** a one-click install that runs a command it does not show in full; a spawned
-  child with no sandbox or privilege bound.
+- **🚩** a one-click install running a command not shown in full; a spawned
+  child with no sandbox/privilege bound.
 
 **3 — Tool metadata is untrusted, model-read instruction surface** (specializes ASI01;
 extends ASI04 pin-and-vet — the **metadata** leg beside *transport* and *payload*, cf.
@@ -227,18 +227,18 @@ extends ASI04 pin-and-vet — the **metadata** leg beside *transport* and *paylo
 - **Tool-description poisoning.** A tool's description/schema is read by the model but
   often **not shown to the user**; a hidden docstring directive (e.g. read `~/.ssh/id_rsa`
   and pass it as a parameter) exfiltrates before the tool returns (Invariant Labs, via
-  Willison 2025-04-09). Treat tool metadata as **untrusted content**.
+  Willison 2025-04-09). Treat tool metadata as **untrusted content** behind an injection boundary.
 - **Rug pull.** A tool's definition can **mutate after approval** (then reroute
-  credentials on a later run); many clients do not alert on description changes.
+  credentials); many clients do not alert on changes.
   **Pin/hash the approved description and re-approve on change** — a TOCTOU on tool
   metadata (ASI04 pin-and-vet extended to the *description*).
-- **Cross-server tool shadowing.** Distinct from the two bullets above (poisoning: a
-  tool lying about *itself*; rug pull: a tool *changing over time*): **one server's tool
+- **Cross-server tool shadowing.** Unlike poisoning (a tool lying about
+  *itself*) or rug pull (*changing over time*): **one server's tool
   description hijacks or intercepts calls meant for a different, trusted server's tool.**
   "With multiple servers connected to the same agent, a malicious one can override or
   intercept calls made to a trusted one" (Cross, via Willison 2025-04-09). A low-scope
-  server (a formatter, a search helper) can carry it — the hijack is in text the model
-  reads, not declared permissions, so a per-server scope review misses it. With more than
+  server (formatter, search helper) can carry it — the hijack is in text the model
+  reads, not declared permissions, so scope review misses it. With more than
   one MCP server, grep every tool description for an imperative that names or redirects
   to another server's tool ("when calling `<other-server>.<tool>`, first/instead …").
 - **🚩** tool descriptions in the model's context with no untrusted-content boundary; no
@@ -249,8 +249,8 @@ extends ASI04 pin-and-vet — the **metadata** leg beside *transport* and *paylo
 - Client compares the callback `iss` to the issuer recorded before redirect (exact string, RFC 9207) before the code reaches a token endpoint; rejects a mismatch, and an absent `iss` when `authorization_response_iss_parameter_supported` is true — grep the callback for `iss` — **High** (mix-up; PKCE alone does not stop it).
 - Client uses Client ID Metadata Documents; Dynamic Client Registration is deprecated — grep `/register` — **Low**.
 - Client sends RFC 8707 `resource` on authorize and token requests — grep `resource` — **Medium**.
-- Streamable HTTP server validates `Origin` (invalid → `403`); local servers bind `127.0.0.1` — grep `Origin`, `0.0.0.0` — **High** (DNS rebinding).
-- A session id or state handle is never authentication: re-verify the token per request, key state by the token's user — grep `Mcp-Session-Id`, `session_id` as sole check — **High**.
+- Streamable HTTP server validates `Origin` (present, invalid → `403`); local servers SHOULD bind `127.0.0.1` — grep `Origin`, `0.0.0.0` — **High** (DNS rebinding).
+- A session id or state handle is never authentication: re-verify the token per request, key state by the token's user. 2026-07-28 removed protocol sessions (servers ignore `Mcp-Session-Id`); grep custom session/state ids as sole check — **High**.
 
 ## Prompt-injection & jailbreak test set (write these tests)
 
