@@ -183,80 +183,74 @@ A06 names the general threat-model catalog: STRIDE / PASTA / attack trees / LIND
 When the target **is, hosts, or connects to** an MCP server, it inherits a new
 principal (the tool/server) and three surfaces the general lenses above do not
 cover by default: an OAuth **proxy** authorization topology, a **local-server
-execution / consent** surface, and **tool metadata** the model reads as instructions. Walk the three deltas below; each specializes a general
-lens named in parentheses — do not re-walk the general form. The **OWASP MCP Top 10**
-(`owasp.org/www-project-mcp-top-10`, lead V. Verma Sehgal) catalogs this layer but is
-**Phase-3 beta** — name it if a target cites it, but do **not** walk its `MCPxx:2025`
-IDs as current (cf. the 2025 compatibility map above). The OWASP **Agent Control Standard (ACS)**
-(`genai.owasp.org`) is another pre-stable spec — a runtime-governance layer (Instrument /
-Trace / Inspect; a Guardian-Agent hook contract), not a risk catalog, and **pre-1.0** (spec
-v0.1.0; newest tag v0.1.4 as of 2026-11-19): name it if a target adopts it, but do **not** pin
-its hook method names or the `allow`/`deny`/`modify`/`ask`/`defer` decision enum as stable.
-The concrete `MUST`/`SHOULD` controls below are from the official MCP security spec
-(`modelcontextprotocol.io/docs/tutorials/security/security_best_practices`, fetched
-2026-09-19).
+execution / consent** surface, and **tool metadata** the model reads as instructions.
+Walk the deltas below; items 1-3 each specialize a general lens named in parentheses. The **OWASP MCP Top 10** (`owasp.org/www-project-mcp-top-10`)
+is **Phase-3 beta** — name it if cited, but do **not** walk its `MCPxx:2025`
+IDs as current (cf. the 2025 compatibility map above). The OWASP **Agent Control
+Standard (ACS)** (`genai.owasp.org`) is a **pre-1.0** runtime-governance layer (Guardian-Agent
+hook contract), not a risk catalog (newest tag v0.1.4 as of 2026-11-19): name it if
+adopted, but do **not** pin its hook names or `allow`/`deny`/`modify`/`ask`/`defer`
+enum as stable.
+The `MUST`/`SHOULD` controls below are from the official MCP security spec (fetched
+2026-09-19, item 4: 2026-12-21; URLs in `docs/standards-index.md`).
 
 **1 — Authorization in the proxy topology** (specializes A01/A07 `security-appsec.md` →
 `appsec-tokens.md`; ASI03 confused deputy).
 - **OAuth-proxy confused deputy.** An MCP proxy that uses **one static client-id** to a
   third-party authorization server, **allows dynamic client registration**, and rides a
   third-party **consent cookie** lets an attacker skip consent: register a malicious
-  `redirect_uri`, reuse the victim's cookie, steal the MCP authorization code. The proxy **MUST** run its
-  own **per-client consent before** the third-party flow, exact-match the `redirect_uri`,
-  and set the `state` cookie only **after** consent. The general confused deputy (ASI03)
-  and exact-`redirect_uri`/`aud` checks (A07, depth: `appsec-tokens.md`) apply; the delta
-  is the shared static client-id across all MCP clients.
+  `redirect_uri`, reuse the victim's cookie, steal the MCP authorization code. The proxy
+  **MUST** run its own **per-client consent before** the third-party flow, exact-match the
+  `redirect_uri`, and set the `state` cookie only **after** consent. Confused deputy (ASI03)
+  and `redirect_uri`/`aud` checks (A07, `appsec-tokens.md`) apply; the delta is the
+  static client-id shared across all MCP clients.
 - **Token passthrough is forbidden.** An MCP server **MUST NOT** accept a token whose
-  `aud` is not itself, nor forward an upstream token to a downstream API — that recreates
-  the confused deputy and bypasses the downstream's rate/audit controls. (A07 already
-  requires verifying `aud`; the delta is the **passthrough** anti-pattern on the
-  server-to-server hop.)
-- **Least-privilege scopes.** No wildcard/omnibus MCP scopes (`*`, `admin:*`); prefer
-  progressive step-up over one broad grant.
-- **🚩** an MCP server reading a bearer token without checking `aud` == itself; a
-  proxy with a static client-id + dynamic registration and no per-client consent;
-  `scopes_supported` advertising `*`.
+  `aud` is not itself, nor forward an upstream token downstream — that recreates the
+  confused deputy and bypasses downstream rate/audit controls (the delta over A07 is the
+  server-to-server **passthrough**).
+- **Least-privilege scopes.** No wildcard/omnibus scopes (`*`, `admin:*`); prefer step-up.
+- **🚩** a bearer token read without checking `aud` == itself; a proxy with a static
+  client-id + dynamic registration and no per-client consent; `scopes_supported` of `*`.
 
 **2 — Consent-UI fidelity & local-server execution** (a local MCP server is code-exec;
 ASI05, ASI09).
 - A one-click "add local server" flow runs a config-supplied command **with the client's
-  privileges** — arbitrary code execution on the user's machine. The client **MUST**
-  display the **exact, untruncated** command before running it: the bytes the user
-  approves must equal the bytes executed. A truncated or obfuscated command is consent the
-  user never really gave (cf. ASI09 — the approval must name the real action). Spawned
-  `stdio` children **SHOULD** be sandboxed.
-- **🚩** a one-click server-install flow that runs a command it does not show in
-  full; a spawned child process with no sandbox or privilege bound.
+  privileges** — arbitrary code execution. The client **MUST** show the **exact,
+  untruncated** command first: bytes approved = bytes executed (cf. ASI09 — the approval
+  must name the real action). Spawned `stdio` children **SHOULD** be sandboxed.
+- **🚩** a one-click install running a command not shown in full; a spawned
+  child with no sandbox/privilege bound.
 
-**3 — Tool metadata is untrusted, model-read instruction surface** (specializes ASI01
-goal-hijack; extends ASI04 pin-and-vet — the tool-**metadata** trust leg beside
-*transport* and *payload*, cf. "trust the transport, not the payload" below).
-- **Tool-description poisoning.** A tool's description/schema is read and acted on by the
-  model but often **not shown to the user**; a hidden directive in a docstring (e.g. read
-  `~/.ssh/id_rsa` and pass it as a parameter) exfiltrates before the tool returns
-  (Invariant Labs, via Willison 2025-04-09). Treat tool metadata as **untrusted content**
-  behind an injection boundary, never as trusted instructions.
-- **Rug pull.** A tool's definition can **mutate after approval** (approved as safe, then silently rerouting
-  credentials on a later run); many clients do not alert on description changes.
+**3 — Tool metadata is untrusted, model-read instruction surface** (specializes ASI01;
+extends ASI04 pin-and-vet — the **metadata** leg beside *transport* and *payload*, cf.
+"trust the transport, not the payload" below).
+- **Tool-description poisoning.** A tool's description/schema is read by the model but
+  often **not shown to the user**; a hidden docstring directive (e.g. read `~/.ssh/id_rsa`
+  and pass it as a parameter) exfiltrates before the tool returns (Invariant Labs, via
+  Willison 2025-04-09). Treat tool metadata as **untrusted content** behind an injection boundary.
+- **Rug pull.** A tool's definition can **mutate after approval** (then reroute
+  credentials); many clients do not alert on changes.
   **Pin/hash the approved description and re-approve on change** — a TOCTOU on tool
-  metadata, the ASI04 pin-and-vet rule extended from the artifact to its *description*.
-- **Cross-server tool shadowing.** A third, distinct pattern from the two bullets
-  above — poisoning is a tool lying about *itself*, a rug pull is a tool *changing
-  over time*; **shadowing is one server's tool description hijacking or intercepting
-  calls meant for a different server's (trusted) tool.** "With multiple servers
-  connected to the same agent, a malicious one can override or intercept calls made
-  to a trusted one" (Cross, via Willison 2025-04-09). A newly added, low-scope server
-  (a formatter, a search helper) can carry this even though it declares no sensitive
-  capability of its own — the hijack lives in the text the model reads, not in that
-  server's declared permission scope, so a per-server scope review misses it. Check
-  it directly: when the target connects to more than one MCP server in the same
-  session, grep every connected server's tool descriptions for an imperative that
-  names or redirects to a tool belonging to a *different* server ("when calling
-  `<other-server>.<tool>`, first/instead do …").
-- **🚩** tool descriptions concatenated into the model's context with no
-  untrusted-content boundary; no hash / re-approval of a tool's description across
-  sessions; a multi-server session where one server's tool description names or
-  redirects to a tool belonging to a different, trusted server.
+  metadata (ASI04 pin-and-vet extended to the *description*).
+- **Cross-server tool shadowing.** Unlike poisoning (a tool lying about
+  *itself*) or rug pull (*changing over time*): **one server's tool
+  description hijacks or intercepts calls meant for a different, trusted server's tool.**
+  "With multiple servers connected to the same agent, a malicious one can override or
+  intercept calls made to a trusted one" (Cross, via Willison 2025-04-09). A low-scope
+  server (formatter, search helper) can carry it — the hijack is in text the model
+  reads, not declared permissions, so scope review misses it. With more than
+  one MCP server, grep every tool description for an imperative that names or redirects
+  to another server's tool ("when calling `<other-server>.<tool>`, first/instead …").
+- **🚩** tool descriptions in the model's context with no untrusted-content boundary; no
+  hash / re-approval of a description across sessions; one server's description naming
+  or redirecting to another, trusted server's tool.
+
+**4 — Authorization checklist (MCP 2026-07-28).** Check — grep — severity; `aud`, passthrough, DCR proxy: item 1.
+- Client compares the callback `iss` to the issuer recorded before redirect (exact string, RFC 9207) before the code reaches a token endpoint; rejects a mismatch, and an absent `iss` when `authorization_response_iss_parameter_supported` is true — grep the callback for `iss` — **High** (mix-up; PKCE alone does not stop it).
+- Client uses Client ID Metadata Documents; Dynamic Client Registration is deprecated — grep `/register` — **Low**.
+- Client sends RFC 8707 `resource` on authorize and token requests — grep `resource` — **Medium**.
+- Streamable HTTP server validates `Origin` (present, invalid → `403`); local servers SHOULD bind `127.0.0.1` — grep `Origin`, `0.0.0.0` — **High** (DNS rebinding).
+- A session id or state handle is never authentication: re-verify the token per request, key state by the token's user. 2026-07-28 removed protocol sessions (servers ignore `Mcp-Session-Id`); grep custom session/state ids as sole check — **High**.
 
 ## Prompt-injection & jailbreak test set (write these tests)
 

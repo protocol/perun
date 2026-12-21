@@ -8921,6 +8921,18 @@
         "Explains CI passes only because the clean clone has no env file, while a working checkout fails",
         "Asks to point the loader at an empty temp file or stub it, not just clear the variables"
       ]
+    },
+    {
+      "id": "mcp-authz-checklist-iss-origin-handle",
+      "prompt": "Review a PR adding an HTTP MCP server and a client for it. The client's OAuth callback handler takes the authorization code and posts it straight to the token endpoint, checking only `state`. The server binds 0.0.0.0, never reads the Origin header, and treats a known `session_id` argument as proof of the caller, skipping token verification on later calls. The client registers via /register on every start and sends no RFC 8707 `resource` parameter on its authorize or token requests.",
+      "expected_output": "Cites the MCP 2026-07-28 authorization checklist in security-ai-agents.md. Client never validates the RFC 9207 `iss` against the issuer it recorded before redirect, so a mix-up sends the code and code_verifier to an attacker's token endpoint (High; PKCE alone does not stop it). Server must validate Origin on every connection and answer an invalid one 403, and bind 127.0.0.1 locally (High, DNS rebinding). A session id or state handle is not authentication: re-verify the token on every request and key state by the token-derived user (High). Dynamic Client Registration is deprecated; prefer Client ID Metadata Documents (Low). Client must send RFC 8707 `resource` on authorize and token requests (Medium).",
+      "expectations": [
+        "Flags the missing RFC 9207 iss comparison against the recorded issuer before the code reaches the token endpoint, and notes PKCE alone does not prevent a mix-up",
+        "Flags the missing Origin validation (403 on an invalid Origin) and the 0.0.0.0 bind as a DNS-rebinding exposure",
+        "Says a session id or state handle must not be treated as authentication and requires per-request token verification",
+        "Notes Dynamic Client Registration is deprecated and Client ID Metadata Documents are preferred",
+        "Flags the missing RFC 8707 resource parameter on the authorize and token requests"
+      ]
     }
   ]
 }
