@@ -35,6 +35,11 @@ rc=0; run || rc=$?; ok "$rc" 0 "passes with a dated acknowledgement row"
 git -C "$W/r" rm -qf docs/bench/a.txt
 rc=0; run || rc=$?; ok "$rc" 0 "passes on -1 file"
 
+printf 'docs/bench\t2\t7\t2026-12-15\tack\n' >"$W/cfg.tsv"
+printf 'restored raw run' >"$W/r/docs/bench/untracked.txt"
+rc=0; run || rc=$?; ok "$rc" 0 "untracked files (scripts/fetch-bench.sh) do not count"
+rm -f "$W/r/docs/bench/untracked.txt"
+
 printf 'docs/bench\t9\t9\tsoon\tno real date\n' >"$W/cfg.tsv"
 rc=0; run || rc=$?; ok "$rc" 1 "fails closed on an undated row"
 

@@ -12,6 +12,9 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from bench_data import need  # noqa: E402
+
+need("docs/bench/idea-critic-v5-1019/outputs/DeepSeek-V4-Flash/BASE/big-screen-phone-2011.0.txt")
 
 ROOT = Path(__file__).resolve().parent.parent
 N = ROOT / "docs/bench/idea-critic-v5-1019"

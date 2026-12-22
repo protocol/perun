@@ -116,6 +116,8 @@ jobs:
   # Four legs, SHARD=i/4 (the i/N spelling selftests uses): each runs only the scripts/ci-tests.d registrations that scripts/ci-tests-shard.sh lists
   # for it, so the job takes as long as its slowest slice, not the sum. `gates` needs `perpr`, so it fails unless every leg passes.
   perpr:
+    env:
+      REQUIRE_BENCH: "1" # missing raw benchmark runs fail here; on a laptop the checks that need them print SKIP
     strategy:
       fail-fast: false
       matrix:
@@ -135,6 +137,10 @@ jobs:
       - name: Regenerate derived files (unlanded PR)
         if: github.event_name == 'pull_request'
         run: bash scripts/regen-unlanded.sh origin/main
+
+      # The raw benchmark runs are not in the tree; the checks that recompute recorded results from them skip without them.
+      - name: Restore raw benchmark runs
+        run: bash scripts/fetch-bench.sh
 
       # A slow per-PR test registers as scripts/ci-tests.d/<slug>.bg.sh: it starts here, runs alongside this leg's serial
       # tests, and the "Per-PR tests" step waits for it and fails on its exit code (a hang is killed after 15 minutes), so it adds no serial time.

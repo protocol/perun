@@ -7,6 +7,9 @@ correctly. Prints PASS/FAIL per case and a final "Tests: P/N"; exits non-zero on
 """
 import os, sys
 from pathlib import Path
+from bench_data import need  # noqa: E402
+
+need("docs/bench/cf-vs-tk-1016/outputs/CF/asdf-recursive-reserved-env.json")
 
 os.environ.setdefault("PCSS_KEY", "offline-test-key")  # never used: no network call is made here
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "docs/bench/xvendor-judge-1017"))

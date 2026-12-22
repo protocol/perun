@@ -1,6 +1,0 @@
-Cache layer: p95 latency drops from 400 ms to 90 ms; Jordan, please approve the eviction alert threshold before merge.
-
-**Why:** Session lookups were blocking on disk reads; the new cache manager serves 82% of requests from memory.
-**Change:** `cache_manager.py` added; `session_store.py` refactored (6 files, +180/-70); eviction alert set to 5/sec.
-**Results:** ✅ 5,000 requests: p50 120 ms → 35 ms, p95 400 ms → 90 ms; hit rate 82%. ⏳ Not tested: eviction policy on a hot key when the cache is full.
-**Ask:** Jordan, is 5 evictions per second the right alert threshold, or should we adjust it before merging?

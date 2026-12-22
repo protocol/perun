@@ -1,9 +1,0 @@
-Switching the base image from `standard/ubuntu:22.04` (812 MB) to `minimal/alpine:3.19` (98 MB) cuts the compressed size by 88%. This change reduced CI pull times from 45s to 8s on average.
-
-Updates touch three files: `Dockerfile`, `build/pipeline.yml`, and `scripts/entrypoint.sh`. All 47 integration tests and 12 smoke tests passed. Three performance benchmarks ran within 2% of the baseline.
-
-One risk remains: the `geoip-lookup` plugin relies on glibc for locale formatting, which Alpine lacks. This plugin isn't in our CI matrix, and I haven't verified it on the new image. It's also unclear if we still ship this plugin or if it was deprecated last quarter.
-
-Please review the security implications of the base image change and the potential `geoip-lookup` incompatibility. Approval is needed before merging.
-
-Note: Please confirm the status of the `geoip-lookup` plugin so we can address the glibc dependency if it's still active.
