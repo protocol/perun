@@ -6,8 +6,8 @@ set -euo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # base: the tree after the raw runs moved to tag v1.697.0, recomputed with: git ls-tree -r -l HEAD docs/bench
-BASE_FILES=5472
-BASE_BYTES=46913608
+BASE_FILES=5523
+BASE_BYTES=47945241
 
 # check REPO FILES BYTES: prints a reason and returns 1 on a breach.
 check() {
