@@ -15,6 +15,8 @@
 # >=4 moderate, else low). An advisory with neither (e.g. a CVSS vector string) is "unknown" and counts as at or
 # above ANY threshold (fail closed).
 # osv-scanner CLI crash (rc>1) retries via the OSV API with curl and prints "osv: api-fallback"; python3+curl needed.
+# A fallback that could not read every line or lockfile prints "partial coverage: FILE[:LINE] not checked" and exits 1
+# (--allow-skip: 0); with nothing readable at all the CLI failure stands.
 # Exit: 0 every check ran clean; 1 finding at/above threshold or a tool failed; 2 usage;
 #       3 INCOMPLETE: a check was skipped (tool or python3 missing, osv not requested, scorecard with no exportable git HEAD), nothing failed.
 #       Reach: an npm osv row no source file imports prints "(reach: dev-only|transitive)"; only dev-only skips the gate
@@ -41,7 +43,8 @@ have() { command -v "$1" >/dev/null 2>&1; }
 skip() { echo "SKIPPED $1: $2"; skipped="$skipped $1"; }
 
 # --- osv-scanner ---
-# Fallback: npm package-lock.json and pinned requirements*.txt only; other lockfiles print "partial coverage" and fail unless --allow-skip.
+# Fallback: reads npm package-lock.json and name==version lines of requirements*.txt. Every other requirement line or lockfile goes
+# into "unread": printed as "partial coverage", never followed by the clean message, and it fails unless --allow-skip.
 # Prints osv-scanner-shaped JSON; any API or curl error exits 1 so the caller keeps the CLI failure.
 osv_api='import json, os, re, subprocess, sys
 def api(url, body=None):
@@ -49,9 +52,10 @@ def api(url, body=None):
     return json.loads(subprocess.run(c, capture_output=True, text=True, check=True).stdout)
 pk = set()
 cand = []
+other = set("go.mod go.sum Cargo.lock yarn.lock pnpm-lock.yaml poetry.lock Gemfile.lock composer.lock uv.lock bun.lock bun.lockb Pipfile.lock pdm.lock npm-shrinkwrap.json packages.lock.json gradle.lockfile pubspec.lock mix.lock pylock.toml deno.lock".split())
 for d, ds, fs in os.walk(sys.argv[1]):
     ds[:] = [x for x in ds if x not in (".git", "node_modules", ".venv", "venv", "vendor")]
-    cand += [os.path.join(d, f) for f in fs if f == "package-lock.json" or re.fullmatch(r"requirements.*\.txt", f)]
+    cand += [os.path.join(d, f) for f in sorted(fs) if f == "package-lock.json" or f in other or re.fullmatch(r"requirements.*\.txt", f) or (f.endswith(".txt") and os.path.basename(d) == "requirements")]
 # like osv-scanner -r: skip gitignored copies (stale build/worktree locks), else old versions flag a patched repo.
 # One git call; any git failure (missing, not a repo, rc 128) means nothing is treated as ignored.
 ign = set()
@@ -59,18 +63,46 @@ try:
     g = subprocess.run(["git", "-C", sys.argv[1], "check-ignore", "--stdin", "-z"], input="\0".join(cand), capture_output=True, text=True)
     if g.returncode in (0, 1): ign = set(g.stdout.split("\0"))
 except OSError: pass
+unread = []
+readable = {os.path.normpath(p) for p in cand if p not in ign and p.endswith(".txt")}
 for p in cand:
     f = os.path.basename(p)
     if p in ign: print("skipped gitignored: " + p, file=sys.stderr); continue
-    if f == "package-lock.json":
-        for k, v in (json.load(open(p)).get("packages") or {}).items():
-            if "node_modules/" in k and v.get("version"): pk.add(("npm", k.rsplit("node_modules/", 1)[1], v["version"]))
+    if f in other: unread.append(p)
+    elif f == "package-lock.json":
+        lock = json.load(open(p))
+        if lock.get("packages"):
+            for k, v in lock["packages"].items():
+                if "node_modules/" in k and v.get("version"): pk.add(("npm", v.get("name") or k.rsplit("node_modules/", 1)[1], v["version"]))
+            continue
+        todo = [lock.get("dependencies") or {}]  # lockfileVersion 1: a nested "dependencies" tree
+        while todo:
+            for n, v in todo.pop().items():
+                todo.append(v.get("dependencies") or {})
+                ver = str(v.get("version") or "")
+                if ver.startswith("npm:"): n, _, ver = ver[4:].rpartition("@")
+                if re.match(r"\d", ver): pk.add(("npm", n, ver))
+                else: unread.append("%s (%s)" % (p, n))  # git, file or URL spec
     else:
-        for l in open(p):
-            m = re.match(r"([A-Za-z0-9_.-]+)==([^\s;#]+)", l)
+        line, first = "", 0
+        for no, l in enumerate([*open(p, encoding="utf-8-sig", errors="replace"), ""], 1):  # "" ends a join left open by the last line
+            first = first or no
+            l = l.rstrip("\r\n")
+            if l.endswith("\\") and not l.lstrip().startswith("#"): line += l[:-1] + " "; continue  # as pip: a comment line ends the join
+            l = re.sub(r"(^|\s)#.*", "", line + l)
+            l = re.sub(r"\s--hash[= ]\S+", "", l).split(";")[0].strip()  # hashes, then the environment marker
+            no, line, first = first, "", 0
+            inc = re.match(r"(?:-r|-c|--requirement|--constraint)[=\s]*(\S+)$", l)
+            m = re.fullmatch(r"([A-Za-z0-9_.-]+)\s*(?:\[[^\]]*\])?\s*==\s*([A-Za-z0-9_.!+-]+)", l)
             if m: pk.add(("PyPI", m[1], m[2]))
+            elif inc:
+                if os.path.normpath(os.path.join(os.path.dirname(p), inc[1])) not in readable: unread.append("%s:%d" % (p, no))
+            # other pip options (--index-url and the like) add no package; -e does
+            elif l and (not l.startswith("-") or l.startswith(("-e", "--editable"))): unread.append("%s:%d" % (p, no))
+unread.sort(key=lambda u: u.rsplit(":", 1)[-1].isdigit())  # whole files first, so the cut below drops lines, not lockfiles
+if len(unread) > 20: unread[20:] = ["%d more" % (len(unread) - 20)]
 pk = sorted(pk)
-if not pk: sys.exit("osv api fallback: no npm/pip lockfile packages found")
+if not pk: sys.exit("\n".join(["partial coverage: %s not checked" % u for u in unread] + ["osv api fallback: no npm/pip lockfile packages found"]))
 res = []
 for i in range(0, len(pk), 1000):
     q = [{"package": {"ecosystem": e, "name": n}, "version": v} for e, n, v in pk[i:i + 1000]]
@@ -85,7 +117,7 @@ for (e, n, v), r in zip(pk, res):
     pkgs.append({"package": {"name": n, "version": v, "ecosystem": e}, "groups": [], "vulnerabilities": ids})
 for x in vs: vs[x] = api("https://api.osv.dev/v1/vulns/" + x)
 for p in pkgs: p["vulnerabilities"] = [vs[x] for x in p["vulnerabilities"]]
-print(json.dumps({"results": [{"packages": pkgs}]}))
+print(json.dumps({"results": [{"packages": pkgs}], "unread": unread}))
 '
 if [ "$online" != 1 ]; then
   skip osv-scanner "opt-in; it queries api.osv.dev (pass --online or SUPPLY_CHAIN_ONLINE=1)"
@@ -100,17 +132,13 @@ else
   # CLI crash (e.g. Go TLS x509 OSStatus -26276 in the macOS sandbox): POST the lockfile packages to the OSV API via curl.
   if [ "$osv_rc" -gt 1 ] && [ -z "${REVIEW_OSV_DB_DIR:-}" ] && have curl && fb=$(python3 -I -c "$osv_api" "$dir"); then
     out=$fb; osv_rc=0; echo "osv: api-fallback (osv-scanner CLI failed)"
-    # Lockfiles the fallback cannot read: say so and never report a clean pass.
-    unread=$(find "$dir" \( -name .git -o -name node_modules -o -name .venv -o -name venv -o -name vendor \) -prune -o -type f \
-      \( -name go.mod -o -name go.sum -o -name Cargo.lock -o -name yarn.lock -o -name pnpm-lock.yaml -o -name poetry.lock -o -name Gemfile.lock -o -name composer.lock \) -print | tr '\n' ' ')
-    if [ -n "$unread" ]; then echo "partial coverage: ${unread% } not checked"; [ "$allow_skip" = 1 ] || rc=1; fi
   fi
   # osv exit 128 (no package sources) is unconfirmed against osv docs here, so it stays a FAIL.
   if [ "${osv_empty:-}" = 1 ]; then
     echo "FAIL osv-scanner: NOT CHECKED, no pre-seeded DB; warm it once: OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=$REVIEW_OSV_DB_DIR osv-scanner --offline-vulnerabilities --download-offline-databases ."; rc=1
   elif [ "$osv_rc" -gt 1 ]; then echo "FAIL osv-scanner: exit $osv_rc"; rc=1
   else
-    printf '%s' "$out" | DCR_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" python3 -I -c '
+    printf '%s' "$out" | DCR_ALLOW_SKIP="$allow_skip" DCR_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" python3 -I -c '
 import json, os, re, sys
 order = ["low", "moderate", "high", "critical"]
 # Reach tag per row: imported (npm name in a JS/TS import, require or dynamic import outside node_modules/.git, and outside
@@ -156,6 +184,8 @@ def fixed(v):
     return sorted({e["fixed"] for a in v.get("affected", []) for r in a.get("ranges", []) for e in r.get("events", []) if "fixed" in e})
 try: data = json.load(sys.stdin)
 except ValueError: print("FAIL osv-scanner: unparseable output"); sys.exit(1)
+unread = data.get("unread") or []  # set only by the API fallback
+for u in unread: print("partial coverage: %s not checked" % u)
 strict = os.environ.get("SUPPLY_CHAIN_STRICT") == "1"
 counts, gate, rows, down = {}, {}, [], 0
 for res in data.get("results") or []:
@@ -167,12 +197,12 @@ for res in data.get("results") or []:
             if r != "dev-only" or strict: gate[s] = gate.get(s, 0) + 1
             else: down += 1
             rows.append((s, p["package"]["name"], p["package"]["version"], v.get("id"), (",".join(fixed(v)) or "none") + ("" if r == "imported" else " (reach: %s)" % r)))
-print("osv-scanner: " + (", ".join("%s=%d" % (s, counts[s]) for s in reversed(order + ["unknown"]) if s in counts) or "no advisories"))
+print("osv-scanner: " + (", ".join("%s=%d" % (s, counts[s]) for s in reversed(order + ["unknown"]) if s in counts) or ("partial result, nothing found in what was read" if unread else "no advisories")))
 for s, n, ver, i, f in sorted(rows, key=lambda r: -order.index(r[0]) if r[0] in order else 1):
     print("  %-8s %s@%s %s fixed in: %s" % (s, n, ver, i, f))
 if down: print("  %d dev-only: excluded from the --fail-on gate (SUPPLY_CHAIN_STRICT=1 gates them)" % down)
 t = order.index(sys.argv[1])
-sys.exit(1 if any(s == "unknown" or order.index(s) >= t for s in gate) else 0)
+sys.exit(1 if (unread and os.environ["DCR_ALLOW_SKIP"] != "1") or any(s == "unknown" or order.index(s) >= t for s in gate) else 0)
 ' "$fail_on" "$dir" || rc=1
   fi
 fi

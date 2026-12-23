@@ -32,7 +32,7 @@ OF AUTHENTICATION: the scan only sees the call shapes listed below.
    does); a path in the condition of a refusing `if` is a scope (`startsWith` scopes the routes under it by path segment, `===` and any other test only that path), and a `!` before it covers nothing. A quoted path anywhere else (a role table the hook reads, a path
    test in a refusing `if` after the first refusal) says nothing, and a route-registration literal never counts. A bare return before the first refusal under a condition that is no path test and no
    identity check (`if (req.headers["x-preview"]) return;`) is a bypass: the hook covers nothing. The `prefix` option of the register call is put before the route when such a path is judged); else `none`.
-3. SEV: HIGH when auth is none (or presence-check with no Authorization/Bearer credential forwarded in the handler) and the handler mutates (any method but GET; ANY and ACTION count as mutating), else INFO. A handler with no other evidence that reads the caller's cookie/header and forwards it as Authorization/Bearer reads `auth=forwarded` (INFO); a Bearer built from a server secret stays `none`.
+3. SEV: HIGH when auth is none (or presence-check with no Authorization/Bearer credential forwarded in the handler) and the handler mutates (any method but GET; ANY and ACTION count as mutating), else INFO. MED (a lead, not proof): the only evidence is a verify* call or NestJS guard whose name says nothing about identity, or a GET with no sign-in evidence that reads a record by a request id (see Names below). A handler with no other evidence that reads the caller's cookie/header and forwards it as Authorization/Bearer reads `auth=forwarded` (INFO); a Bearer built from a server secret stays `none`.
 
 Known limits (NOT covered, so silence proves nothing): auth applied at a mount in another file (`app.use("/api", authedRouter)`) reads none;
 a middleware's path rules are read only as quoted `/path` literals: any such literal in the file (an allow-list array or Set, a Clerk-style `createRouteMatcher([...])`
@@ -50,9 +50,9 @@ custom names reads none; an identity check that calls no listed name (`ctx.state
 only one level through same-file functions (from a route's own arguments, not from `.use(guard)`), and a name in IDENTITY covers by name alone;
 Flask `before_request` and FastAPI `@app.middleware` guards are not followed (those routes read none); server actions are not matched against
 middleware; the shown route has no mount prefix; ANY has no method check, so a read-only
-pages/api handler can be over-flagged; not handled: Django urls,`.route(path).get()` chains, calls chained on a call result
-(`new Elysia().get(...)`) or split from their receiver by whitespace, `fastify.route({...})`, `app.on(...)`, a call with a spread argument
-(`app.post("/x", ...guards, h)`), inline "use server", wrapped action consts (`export const a = wrap(async ...)`), template or computed route
+pages/api handler can be over-flagged; not handled (the frameworks in FRAMEWORKS, such as Koa `router.del`, tRPC, object-form or chained `.route`, get one not-checked row each): Django urls, calls chained on a call result
+(`new Elysia().get(...)`) or split from their receiver by whitespace, `app.on(...)`, a call with a spread argument
+(`app.post("/x", ...guards, h)`), wrapped action consts (`export const a = wrap(async ...)`), template or computed route
 paths, `.all("/x/*", guard)` as a gate (it reads as an ANY route). A type-argument list is read only when its angle brackets balance within 2000 characters with no `;`, `&&` or `||` outside
 brackets and a `(` follows, so a list that breaks that reads as no route. A `root-hook` row is only as good as the text scan: conditions are not evaluated (a method
 test, a regex or computed path test, a scope held in a variable, an `endsWith`, `includes` or `slice(0, n) ===` test read as a prefix test when it exempts and as the path itself when it scopes, a per-route opt-out inside the hook, or a bypass OR-ed with a path test still reads `root-hook`,
@@ -67,6 +67,12 @@ are matched as text, and a bare IDENTITY name or a 401/403 alone makes a hook co
 autoload, `.route`, a plugin that registers another, `import type`, `export default function`, a typed CJS binding) is not seen, so those routes read none. A decorator above the route decorator
 (Flask/FastAPI register the undecorated function) is ignored, so `@login_required` placed there reads none. A JS handler ends at the next line
 that starts at column 0 and a Python one at the next line indented no deeper than its decorator, so minified one-line files blur spans.
+Names: a `verify*` call or guard name with a captcha, logging, cache, feature-flag or webhook-payload part, or a `verify*` called on an object so named, is no evidence (NOSIGN); one with a signature, auth, jwt, session, token, admin, user,
+owner or API-key part (guards also role, permission, policy, ability) counts, on its name alone; a bare `verify` counts; any other `verify*` call or guard is a MED lead. An imported wrapper
+around a Next handler is not followed: it is no evidence by itself. Rows that rest on one helper name are printed once per name (`N handlers behind imported wrapper X`), at the highest severity
+among them, so two helpers that share a name share a row. A GET with no sign-in evidence that reads a record by a request id is a MED row, one per file; the read is matched by call name, so
+an array `.find(` counts too and a read through a differently named service call does not.
+Under --privileged an `assertCan...(..., user)` call that is handed the requester reads as an ownership check; it is not sign-in evidence.
 Public-by-design routes (login, webhooks, health, NextAuth `[...nextauth]`) read none, or `middleware` when a gate lets them through by a rule that is not a literal path:
 after reviewing one, put a `route-auth-ok` comment on its line or the line above and the row reads `auth=public`. Edit IDENTITY and RECEIVERS for house guards; a handler that itself answers 401 (`status: 401`, `.status(401)`, `sendStatus(401)`, `abort(401)`, `HTTPException(status_code=401)`) reads auth=presence-check (a presence gate, not verification).
 
@@ -82,10 +88,11 @@ sys.dont_write_bytecode = True  # `python3 -I` drops this dir from sys.path: add
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tenant_scope_check import SKIP_DIR, close_of, lineno, mask, parts  # noqa: E402
 
+NOSIGN = r"(?:(?i:captcha|turnstile)|(?:Log|_log)(?:s|ger|ging)?(?![a-z]|In)|(?:Cache|_cache)(?![a-z])|Flag|_flag|Feature|_feature|(?:Webhook|_webhook)_?[Pp]ayload)"  # in a verify* or guard name, or the object verify* is called on: not a sign-in check
 IDENTITY = (  # configurable (require* takes Auth, User, Session, Member, Account...): a call, decorator or (in `.use`/route middleware) bare name like these counts as an identity check
     "getServerSession", "getSession", "getToken", "getAuth", "auth", "currentUser", "getUser", "getCurrentUser",
     r"require(?:Auth|User|Session|Login|Admin|Member|Account|Viewer|Principal)\w*", "withAuth", r"auth(?:Middleware|Guard)", r"authenticate\w*", r"authorize\w*",
-    "isAuthenticated", "isLoggedIn", r"ensure(?:Auth|LoggedIn)\w*", "protect", "validateRequest", r"verify\w*", "constructEvent",
+    "isAuthenticated", "isLoggedIn", r"ensure(?:Auth|LoggedIn)\w*", "protect", "validateRequest", r"verify(?!\w*?" + NOSIGN + r")\w*", "constructEvent",
     "jwt", "expressjwt", "checkJwt", "bearerAuth", "basicAuth", "clerkMiddleware",
     "login_required", "jwt_required", "token_required", "auth_required", "requires_auth", "permission_required", r"get_current_\w+")
 RECEIVERS = {"app", "router", "server", "fastify"}  # `<name>.get("/x", ...)` is a route even without a framework constructor in the file
@@ -97,7 +104,7 @@ H = V.lower()  # route method names as written in code: app.get, @app.post
 ID = "|".join(IDENTITY)
 CALL = re.compile(r"(?<![\w$])(%s)\(" % ID)
 DECO = re.compile(r"@(?:\w+\.)*(%s)\b(?!\.(?:%s|route)\()" % (ID, H))  # not a route decorator on a blueprint named auth
-DEP = re.compile(r"(?:Depends|Security)\(\s*[\w.]*(?:user|auth|token|current|bearer|jwt|api_?key|verify|login)\w*", re.I)
+DEP = re.compile(r"(?:Depends|Security)\(\s*(?!(?-i:[\w.]*?" + NOSIGN + r"))[\w.]*(?:user|auth|token|current|bearer|jwt|api_?key|verify|login)\w*", re.I)
 USE = re.compile(r"(?<![\w$])(%s)\b(?!:)" % ID)  # a bare name; `auth: false` (an object key) is not evidence
 REQ = re.compile(r"\b((?:req|request)\.(?:user|auth|member(?!\s*=(?!=)))|current_user(?=\.)|g\.user)\b")  # `current_user.` only: an import of the name is not a check
 CMP = re.compile(r"[!=]=|timingSafeEqual|compare_digest")
@@ -169,7 +176,7 @@ JOIN = re.compile(r"(?:[?:]|&&|\|\|)\s*|(?<!\s)\s+(?=[.?:]|&&|\|\|)")  # whitesp
 HOOK = re.compile(r"""(["'])(?:onRequest|preHandler|preValidation|preParsing)\1""")
 BARE = re.compile(r"\breturn\s*(?:;|\}|$)|\b(?:done|next)\(\s*\)", re.M)  # a statement that lets the request through unanswered: `return;`, `return }`, `return` ending a line, `done()`
 RCV =re.compile(r"\b(\w+)\s*(?::[^=\n]+)?=\s*(?:await\s+)?(?:new\s+)?(?:express|Router|Hono|Fastify|fastify|Elysia)\b")
-PYDEC = re.compile(r"^([ \t]*)@\w+\.(%s|route)\(" % H, re.M)
+PYDEC = re.compile(r"^([ \t]*)@\w+\.(%s|route|api_route)\(" % H, re.M)
 PYDEF = re.compile(r"\bdef\s+\w+\s*\(")
 JSPRE = re.compile(r"\.(?:%s|all)[(<]|use server" % H)
 OPEN = re.compile(r"\s*\(")
@@ -205,13 +212,42 @@ def blank(t, spans):
     return "".join(o)
 
 
+SIGNIN = re.compile(r"(?i:signature|auth|jwt|session|token|admin|user|owner|api_?key|logged_?in|log_?in(?!g)|signed_?in|sign_?in(?!g)|role|permission|polic|casl)|(?:Own|(?<![A-Za-z])own)(?![a-z])|Abilit")  # name parts that mean identity or authorization
+
+
+class Weak(str):
+    """A label that rests only on a verify* call or a NestJS guard whose name says nothing about who calls: reported as a MED lead, never counted as proven sign-in."""
+
+
+def unproven(lab, before=""):
+    """True when evidence label lab is a verify* name with no identity part in it or in the object it is called on (before: the text ahead of the match). A bare `verify` (`jwt.verify`) is proven."""
+    n = lab.rstrip(")").split("(")[-1]
+    if "verify" not in n.lower() or n.strip("_").lower() == "verify": return False
+    on = re.search(r"([\w$]+)\??\.$", before)
+    return not SIGNIN.search((on[1] + "." if on else "") + n)
+
+
+def elsewhere(before):
+    """True when the object a verify* call is made on (before: the text ahead of the name) is named like a NOSIGN service (`this.captchaService.`)."""
+    on = re.search(r"(?:[\w$]+(?:\([^()]*\))?\s*\??\.\s*)+$", before)
+    if not on: return False
+    names = re.sub(r"\([^()]*\)", "", on[0])
+    return bool(re.search(NOSIGN, re.sub(r"(?<![\w$])[a-z]", lambda m: m[0].upper(), names)))  # logger -> Logger, so NOSIGN's camel-case parts apply
+
+
 def ident(t, bare=False):
-    """Label of the earliest identity evidence in masked text t (bare names count too when bare), else None."""
+    """Label of the earliest proven identity evidence in masked text t (bare names count too when bare); else the earliest unproven() one as Weak; else None."""
     hits = []
     for rx in (CALL, DECO, DEP, REQ) + ((USE,) if bare else ()):
-        x = rx.search(t)
-        if x: hits.append((x.start(), re.sub(r"\s+", "", x.group(0)) + ")" if rx is DEP else x.group(1)))
-    return min(hits)[1] if hits else None
+        for x in rx.finditer(t):
+            lab = re.sub(r"\s+", "", x.group(0)) + ")" if rx is DEP else x.group(1)
+            if rx in (CALL, DECO, USE) and lab.startswith("verify") and elsewhere(t[max(0, x.start(1) - 80):x.start(1)]): continue
+            w = rx is not REQ and unproven(lab, t[max(0, x.start() - 40):x.start()])
+            hits.append((w, x.start(), lab))
+            if not w: break
+    if not hits: return None
+    w, _, lab = min(hits)
+    return Weak(lab) if w else lab
 
 
 def tok(k):
@@ -341,6 +377,47 @@ def mw_pats(m, mk):
         try: pats.append(re.compile(opn + p2re(p)))
         except re.error: pass
     return pats
+
+
+WIMP = re.compile(r"""\b(?:import\s+(?!type\b)([\w$\s{},*]+?)\s+from\s*["']|(?:const|let|var)\s+(\{[\w$\s,:]*\}|[\w$]+)\s*=\s*require\()""")
+WRHS = re.compile(r"(?:export\s+default|module\.exports\s*=|(?:export\s+)?(?:const|let|var)\s+(?:[\w$]+|\{[^}]*\})\s*(?::[^=;\n]*)?=)\s*(?:await\s+)?([\w$]+(?:\.[\w$]+)*)\s*([(<])?")
+INLINE = re.compile(r"""(?:\bfunction\b\s*([\w$]*)\s*\((?:[^()]|\([^()]*\))*\)\s*(?::[^{;=]*)?|(?:\b(?:const|let|var)\s+([$\w]+)\s*=\s*)?(?:\basync\s*)?(?:\((?:[^()]|\([^()]*\))*\)|\b[\w$]+)\s*(?::[^{;=]*)?=>\s*)$""")  # the head of the function whose body opens with "use server"
+
+
+def imported(mk):
+    """Local names bound by an `import ... from` or `require()` in strings-kept text mk."""
+    return {w[-1] for t in WIMP.finditer(mk) for p in re.split(r"[{},]", t[1] or t[2]) for w in [re.findall(r"[\w$]+", p)] if w}
+
+
+def wrapper(m, pos, meth, names, depth=0):
+    """Name of the imported function the handler declared at pos is passed through (`export const POST = withX(...)`, `export default withX(h)`, an alias or `export { h as POST }` of one), else None.
+    A name that itself proves identity (`withAuth`) is none. ponytail: only the outermost call is named; the imported file is not read."""
+    x = re.compile(r"export\s*\{([^}]*)\}").match(m, pos)
+    if x:
+        name = next((lo for lo, ex in items(x[1]) if ex == meth), None)
+    else:
+        x = WRHS.match(m, pos)
+        if not x: return None
+        if x[2]:
+            i = ident(x[1] + "(")
+            return x[1] if x[1].split(".")[0] in names and (i is None or isinstance(i, Weak)) else None
+        name = x[1]
+    d = name and depth < 3 and re.search(r"^(?:export\s+)?(?:const|let|var)\s+%s\b" % re.escape(name), m, re.M)
+    return wrapper(m, d.start(), meth, names, depth + 1) if d else None
+
+
+def inline_actions(m, mk, hs, gone):
+    """Functions whose body opens with "use server", in a file that is not itself a "use server" module: each is an ACTION handler. Returns their positions: an action
+    can be called without rendering the page around it, so code outside its body is no evidence for it."""
+    at = set()
+    for t in re.finditer(r"""\{\s*(["'])use server\1""", mk):
+        a, b = t.start(), close_of(m, t.start())
+        h = INLINE.search(m, max(0, a - 300), a)
+        if b < 0 or not h: continue
+        gone.append((a, b + 1))
+        hs.append((h.start(), "ACTION", h[1] or h[2] or "(inline)", [(a, b + 1)], None, None, None))
+        at.add(h.start())
+    return at
 
 
 def next_hs(m, route, mwb, hs, gone, fn):
@@ -502,9 +579,15 @@ def nest_guards(m, i, j):
     return out
 
 
+def best_guard(names):
+    """The guard name that counts: the first whose name means identity, else the first unknown one as Weak, else None (NOSIGN names and `new` never count)."""
+    ok = [n for n in names if n and n != "new" and not re.search(NOSIGN, n)]
+    return next((n for n in ok if SIGNIN.search(n)), Weak(ok[0]) if ok else None)
+
+
 def nest_guard(m, i, j):
-    """Name of the first nest_guards() argument in masked m[i:j], else None."""
-    return next(iter(nest_guards(m, i, j)), None)
+    """best_guard() of the nest_guards() names in masked m[i:j]."""
+    return best_guard(nest_guards(m, i, j))
 
 
 def app_roots(rel, raw):
@@ -591,8 +674,8 @@ def nest_hs(m, mk, hs, gone, glob=False):
                 o = body_open(m, pc) if pc > 0 else -1
                 if 0 < o < e: j = max(j, close_of(m, o))
             g, mp = nest_guard(m, i, dj), NESTPUB.search(m, i, dj)  # a member guard or member @Public beats the class guard
-            g = g or (None if mp else cg)
-            lab = "UseGuards(%s)" % g if g else "public" if cp or mp else "global guard, unverified" if glob else None
+            g = best_guard([g, None if mp else cg])
+            lab = (Weak if isinstance(g, Weak) else str)("UseGuards(%s)" % g) if g else "public" if cp or mp else "global guard, unverified" if glob else None
             for r in NESTM.finditer(m, i, j):
                 o = r.end() - 1; c2 = close_of(m, o)
                 for y in nest_paths(mk[o + 1:c2] if c2 > 0 else ""):
@@ -618,7 +701,7 @@ def py_hs(m, mk, hs, gone):
         sc = close_of(m, dm.end() - 1) if dm else -1
         if sc < 0: continue
         km = re.search(r"\bmethods\s*=\s*[\[(]([^\])]*)", mk[op + 1:cl])
-        if t.group(2) != "route": meths = [t.group(2).upper()]
+        if t.group(2) not in ("route", "api_route"): meths = [t.group(2).upper()]
         elif km: meths = [v for v in VERBS if re.search(r"""['"]%s['"]""" % v, km.group(1), re.I)]
         else: meths = ["GET"]
         if not meths: continue
@@ -838,6 +921,11 @@ CLS = {}  # @Injectable class name -> the files that define it (a name two files
 SKIPPED = []  # (file, first line) of each JS/TS file with a route-like decorator on a line no row came from, filled by scan()
 
 
+HELPER, IDREAD, MWWEAK = {}, set(), {}  # (file, line, METHOD) -> (kind, name) of the one helper a row rests on; GETs with no sign-in that read by a request id; middleware dir -> its unproven label
+IDREQ = re.compile(r"""\bparams\??\.\w*(?:[Ii]d|[Ss]lug)\b|\bsearchParams\.get\(\s*["']\w*[Ii]d["']|\bquery\??\.\w*[Ii]d\b""")  # a request id read
+DBREAD = re.compile(r"\.(?:find\w*|select|query|execute|filter_by|first|one|scalar\w*|get_or_404)\(|\b(?:get|find|fetch|load|read)\w*(?:By|_by_)\w*\(|\bget_object_or_404\(|\b(?:session|db)\.get\(|\bSELECT\b[^;]{0,200}\bFROM\b")  # a record read
+
+
 def analyze(rel, raw, mws, sites=None, hooks=None, glob=False):
     """[(path, line, METHOD, route, auth)] for one file; sites: the wiring() sites that wire the file, for the root-hook evidence; hooks: the wiring() hooks of the file itself.
     A non-GET route is also covered by the hook of its own receiver declared before it in a block that holds the route (a route above the hook keeps its own evidence, and a GET reads INFO either way).
@@ -847,7 +935,8 @@ def analyze(rel, raw, mws, sites=None, hooks=None, glob=False):
     mk_ = pymask if py else mask
     m, mk, rl = mk_(raw), mk_(raw, True), raw.splitlines()
     fn = defs(m, py)
-    hs, uses, gone = [], [], []  # handlers (pos, METHOD, route, spans, pre-label, receiver, middleware base); `.use` auth; spans hidden from module-level text
+    names = set() if py else imported(mk)
+    hs, uses, gone, inner = [], [], [], set()  # handlers (pos, METHOD, route, spans, pre-label, receiver, middleware base); `.use` auth; spans hidden from module-level text
     if py: py_hs(m, mk, hs, gone)
     else:
         n, p = NAPP.match(rel), NAPI.match(rel)
@@ -860,6 +949,7 @@ def analyze(rel, raw, mws, sites=None, hooks=None, glob=False):
             for t in re.finditer(r"^export\s+async\s+function\s+(\w+)|^export\s+const\s+(\w+)\s*=\s*async\b", m, re.M):
                 gone.append((t.end(), nextdecl(m, t.start())))
                 hs.append((t.start(), "ACTION", t.group(1) or t.group(2), [gone[-1]], None, None, None))
+        else: inner = inline_actions(m, mk, hs, gone)
         n0 = len(hs)
         nctx = nest_hs(m, mk, hs, gone, glob)
         nestpos = {h[0] for h in hs[n0:] if h[1] in ("HEAD", "OPTIONS")}
@@ -879,13 +969,25 @@ def analyze(rel, raw, mws, sites=None, hooks=None, glob=False):
         if any(FWD.search(mk[a:b]) for a, b in spans): FWDROWS.add((rel, ln))
         if not py and pos in nestpos: NESTSAFE.add((rel, ln))
         if not py and pos in nctx: NESTCTX[(rel, ln)] = nctx[pos]
-        got = [(ident(m[a:b]), tok(mk[a:b])) for a, b in spans + [fn[w] for w in sorted(set(re.findall(r"[\w$]+", own))) if w in fn]] + [(mod, False)]
+        got = [(ident(m[a:b]), tok(mk[a:b])) for a, b in spans + [fn[w] for w in sorted(set(re.findall(r"[\w$]+", own))) if w in fn]] + [(None if pos in inner else mod, False)]
         use = next((u[3] for u in uses if u[0] == rcv and u[1] < pos and (route == u[2] or route.startswith(u[2] + "/"))), None)
         pats = mws.get(mwb) if mwb is not None else None
         mw = "middleware" if pats and any(x.fullmatch(route) for x in pats) else None
         mine = [h for p, q, h in hooks.get(rcv, ()) if p < pos < q]  # hooks on this route's receiver declared before it, in a block that holds it
+        weak = next((c for c in [pre, use] + [g[0] for g in got] if isinstance(c, Weak)), None)
+        if weak:
+            pre, use = (None if isinstance(c, Weak) else c for c in (pre, use))
+            got = [(None if isinstance(g, Weak) else g, t) for g, t in got]
         lab = pre or use or next((g[0] for g in got if g[0]), None) or ("token" if any(g[1] for g in got) else None) or mw or ("root-hook" if gated(sites, route) or meth != "GET" and gated([("", mine)], route) else None) or ("presence-check" if any(EARLY401.search(mk[a:b]) for a, b in spans) else None) or ("forwarded" if forwarded("\n".join(mk[a:b] for a, b in spans + [fn[w] for w in set(re.findall(r"[\w$]+", own)) if w in fn]), meth == "ACTION") else None) or "none"
+        if weak and lab in ("presence-check", "forwarded", "none"): lab = weak
+        if lab == "middleware": lab = MWWEAK.get(mwb, lab)
         if any(MARK in l for l in rl[max(0, ln - 2):ln]): lab = "public"
+        key, wrap = (rel, ln, meth), None if py or lab != "none" and lab != "presence-check" and not isinstance(lab, Weak) else wrapper(m, pos, meth, names)
+        if wrap:
+            HELPER[key] = ("wrapper", wrap)
+            if isinstance(lab, Weak): lab = "none"  # a changing handler behind an unknown wrapper stays HIGH
+        elif isinstance(lab, Weak): HELPER[key] = ("guard" if lab.startswith("UseGuards(") else "check", lab[len("UseGuards("):-1] if lab.startswith("UseGuards(") else lab)
+        if "GET" in meth.split("|") and lab in ("none", "presence-check") and (re.search(r"/:\w", route) or IDREQ.search(BODY[(rel, ln)])) and DBREAD.search(BODY[(rel, ln)]): IDREAD.add(key)
         out.append((rel, ln, meth, route, lab))
     return out
 
@@ -908,13 +1010,14 @@ def scan(root):
             rel = os.path.relpath(os.path.join(dp, f), root).replace(os.sep, "/")
             if f.endswith(EXT) and not TEST.search(rel): files.append(rel)
     known = set(files)
-    NESTSAFE.clear(); FWDROWS.clear()
+    NESTSAFE.clear(); FWDROWS.clear(); HELPER.clear(); IDREAD.clear(); MWWEAK.clear()
     NESTCTX.clear(); CLS.clear()
     TSRC.clear()
     glob, mws, rows, todo, cov, own, deco = set(), {}, [], [], {}, {}, {}  # todo: files with handlers; cov: file -> wiring() sites that wire it; own: file -> its own wiring() hooks; deco: file -> route-like decorator lines
     for rel in files:
         raw = read(root, rel) if MWF.fullmatch(os.path.basename(rel)) else None
         if raw is not None: mws[os.path.dirname(rel)] = mw_pats(mask(raw), mask(raw, True))
+        if raw is not None and isinstance(w := ident(mask(raw), True), Weak) and "next-auth/middleware" not in raw and not REFUSE.search(mask(raw, True)): MWWEAK[os.path.dirname(rel)] = w
     for rel in files:
         raw = read(root, rel)
         if raw is None: continue
@@ -1331,13 +1434,16 @@ def ownership(rows, root, skip=()):
             return bt[o:close_of(bt, o) + 1]
         rc = requester_compare(bt, not cid) or next((x[0] for x in ownchk.finditer(bt) if (x["a"] or x["b"]) in wr and (not cv or cv.search(where(x)))), None)
         dg = guard_decorator(hdr + "\n" + own)
+        ac = next((bt[x.start():x.end()] + "...)" for x in ASSERTCAN.finditer(bt) if REQARG.search(bt[x.end():max(close_of(bt, x.end() - 1), x.end())])), None)
         cls, hit = (("machine", ", ".join(gs)[:60]) if gs and all(MACHINE.search(n) for n in gs) else ("decorator-guard", dg) if dg else
-                    ("requester-compare", plain(rc)) if rc else (None, None))
+                    ("requester-compare", plain(rc)) if rc else ("requester-check", plain(ac)) if ac else (None, None))
         lst = lists.get(re.sub(r"/:\w+$", "", route)) if why.startswith("write") else None
         out.append((r, "%s; no requester-to-owner check in the member%s%s" % (why, "".join(" or " + n for n in names), "; ids listed by GET %s auth=%s" % (re.sub(r"/:\w+$", "", route), lst) if lst else ""), cls, hit))
     return out
 
 
+ASSERTCAN = re.compile(r"(?<![\w$])(?:assertCan|assert_can)(?=[A-Z_])\w*\s*\(")  # an assertion helper: a check when the requester is passed in
+REQARG = re.compile(r"\b(?:req(?:uest)?\.user\w*|user|me|current_?[uU]ser\w*|requester\w*|actor\w*|principal\w*|caller\w*)\b")
 PRIVF = r"(?:[Ii]s_?)?(?:roles?|[Aa]dmin|[Vv]erified|[Ss]uperuser|[Ss]taff)|is[A-Z]\w*Admin|(?:owner|creator|author)\w*(?:Uid|Id)|createdBy\w*"  # a field a client must not set on its own record
 DEADGATE = re.compile(r"\bif\s*\((?:(?!\bif\b)[^;{]){0,200}?\bisEmpty\(\s*[\w$.?]+\.(?:(?:[Ii]s_?)?(?:[Aa]dmin|[Vv]erified|[Ss]uperuser|[Ss]taff)|is[A-Z]\w*Admin)\s*\)[^;{]*")  # lodash isEmpty on a boolean/number is always true: a gate on it never fires
 OWNID = r"(?:owner|author|creator)\w*(?:Uid|Id)"  # an owner/author id a client must not set on a record (the NestJS `data:` path; free-text role fields are PRIVF only; `*MemberUid`, `userId`, `createdBy*` are references, not owners)
@@ -1524,6 +1630,39 @@ def unjudged(root):
     return [(f, first[0], len(x), first[1], first[2]) for f, x in sorted(by.items()) for first in [min(x)]]
 
 
+JSF = r"\.[cm]?[jt]sx?$"
+FRAMEWORKS = (  # (name, file path, patterns that must all be in the file): routes of these give no row here, so each gets one not-checked row
+    ("Koa router.del", JSF, (r"""["'](?:@koa/router|koa-router)["']""", r"""\.del\(\s*["'`]/""")),
+    ("object-form .route({ method })", JSF, (r"\.route\(\s*\{[^{}]{0,200}?\bmethod\b",)),
+    ("chained .route(path).post()", JSF, (r"""\.route\(\s*["'`][^"'`]*["'`]\s*\)\s*\.(?:post|put|patch|delete)\(""",)),
+    ("tRPC mutation", JSF, (r"[Pp]rocedure\b", r"\.mutation\(")),
+    ("GraphQL mutation", JSF, (r"\bMutation\s*:\s*\{|@Mutation\(",)),
+    ("Remix action", r"(?:^|/)app/routes/", (r"\bexport\s+(?:(?:async\s+)?function|const)\s+action\b",)),
+    ("SvelteKit", r"(?:^|/)\+(?:server|page\.server)\.[jt]s$", (r"\bexport\s+(?:(?:async\s+)?function|const)\s+(?:POST|PUT|PATCH|DELETE|actions)\b",)),
+    ("Flask add_url_rule", r"\.py$", (r"\badd_url_rule\(",)),
+    ("Rails controller", r"\.rb$", (r"\bclass\s+[\w:]+\s*<\s*[\w:]*Controller\b",)),
+    ("ASP.NET controller", r"\.cs$", (r"\[Http(?:Post|Put|Patch|Delete)\b",)),
+)
+
+
+def frameworks(root):
+    """[(name, first file, line, number of files)] of each FRAMEWORKS entry found under root (tests skipped). ponytail: a marker scan, so a framework not listed stays silent."""
+    by = {}
+    for dp, dn, fn in os.walk(root):
+        dn[:] = sorted(set(dn).difference(SKIP_DIR))
+        for f in sorted(fn):
+            rel = os.path.relpath(os.path.join(dp, f), root).replace(os.sep, "/")
+            cand = [e for e in FRAMEWORKS if re.search(e[1], rel)]
+            if not cand or NOTSRC.search(rel): continue
+            raw, mk = read(root, rel) or "", None
+            for name, _, pats in cand:
+                if not all(re.search(x, raw) for x in pats): continue
+                if mk is None: mk = (pymask if rel.endswith(".py") else mask)(raw, True)  # a marker in a comment is none
+                m = [re.search(x, mk) for x in pats]
+                if all(m): by.setdefault(name, []).append((rel, lineno(mk, m[-1].start())))
+    return [(name, *fs[0], len(fs)) for name, fs in sorted(by.items())]
+
+
 def cl(s):
     """s with every control character (a tab, newline or carriage return in a file name or route) as `?`: review_checks.sh splits a row at tabs and lines, so one would cut it."""
     return "".join(c if c.isprintable() else "?" for c in s)
@@ -1564,12 +1703,32 @@ def main(argv):
         return 0
     print("heuristic; scanned %d files with %d handlers; silence is not proof of authentication" % (files, len(rows)), file=sys.stderr)
     print(coverage(), file=sys.stderr)
-    out = [(r, "HIGH" if (r[4] == "none" or r[4] == "presence-check" and (r[0], r[1]) not in FWDROWS) and any(x != "GET" and (x not in ("HEAD", "OPTIONS") or (r[0], r[1]) not in NESTSAFE) for x in r[2].split("|")) else "INFO") for r in rows]
-    for r, s in out: print(cl("%s:%d: %s: %s %s auth=%s" % (r[0], r[1], s, r[2], r[3], r[4])))
+    out, groups, text = [], {}, []
+    for r in rows:
+        h = HELPER.get(r[:3])
+        sev = "MED" if h and h[0] != "wrapper" else "HIGH" if (r[4] == "none" or r[4] == "presence-check" and (r[0], r[1]) not in FWDROWS) and any(x != "GET" and (x not in ("HEAD", "OPTIONS") or (r[0], r[1]) not in NESTSAFE) for x in r[2].split("|")) else "MED" if r[:3] in IDREAD else "INFO"
+        out.append((r, sev))
+        key = h or (("read", r[0]) if sev == "MED" else None)
+        if key: groups.setdefault(key, []).append((r, sev))
+        else: text.append((r[0], r[1], "%s: %s %s auth=%s" % (sev, r[2], r[3], r[4])))
+    for (kind, name), g in groups.items():
+        sev = next(s for s in ("HIGH", "MED", "INFO") if any(y == s for _, y in g))
+        r, n, first = g[0][0], len(g), ", ".join("%s:%d" % x[:2] for x, _ in g[:3])
+        why = ("behind imported wrapper %s, not followed: check it once" % name if kind == "wrapper" else
+               "a name that says nothing about who calls: check it once" if kind != "read" else
+               "no sign-in evidence, reads a record by a request id: check who may read it")
+        if n == 1: msg = "%s %s auth=%s; %s" % (r[2], r[3], r[4], why)
+        elif kind == "wrapper": msg = "%d handlers %s (first: %s)" % (n, why, first)
+        elif kind == "read": msg = "%d GET handlers with no sign-in evidence read a record by a request id (first GET %s): check who may read it (first: %s)" % (n, r[3], first)
+        else: msg = "%d handlers whose only %s is %s, %s (first: %s)" % (n, "guard" if kind == "guard" else "sign-in evidence", name if kind == "guard" or "(" in name else "a call to " + name, why, first)
+        text.append((r[0], r[1], "%s: %s" % (sev, msg)))
+    for f, ln, msg in sorted(text, key=lambda x: x[:2]): print(cl("%s:%d: %s" % (f, ln, msg)))
     hi = [(r, s) for r, s in out if s == "HIGH"]
     uj = unjudged(a[0])
     for f, ln, n, m, p in uj: print(cl("%s:%d: UNJUDGED: %d route(s) accept state-changing methods here (first %s %s); route-auth does not judge auth for this language, read the handlers" % (f, ln, n, m, p)))
-    print(json.dumps({"tool": "route_auth_map", "handlers": len(rows), "files": files, "high": len(hi), "unjudged": sum(u[2] for u in uj),
+    fw = frameworks(a[0])
+    for name, f, ln, n in fw: print(cl("%s:%d: UNJUDGED: %s: %d file%s, route-auth does not judge these handlers (first here); read them" % (f, ln, name, n, "" if n == 1 else "s")))
+    print(json.dumps({"tool": "route_auth_map", "handlers": len(rows), "files": files, "high": len(hi), "unjudged": sum(u[2] for u in uj) + sum(x[3] for x in fw),
                       "findings": [{"file": r[0], "line": r[1], "severity": s, "message": "%s %s auth=%s" % r[2:]} for r, s in hi]}))
     return 0
 
