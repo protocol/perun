@@ -246,6 +246,7 @@ ENV = {"osv-scanner": (re.compile(lit("REVIEW_OSV not set; osv-scanner queries t
        "cargo-audit": (re.compile(re.escape("no local advisory DB at ") + ".+" + re.escape("/advisory-db (never fetched)")), True),
        # built-in scanners: a per-file partial read or one-file container is a size limit a rescan cannot close (the file is named, so the row
        # is a full match with a file); the output cap, unreadable, collapsed containers and per-file containers under the cap stay blocking
+       "agent-injection": (lit("larger than 1 MB", "binary plist", "could not parse: SyntaxError"), False),
        "invisible-chars": (re.compile(r"partially scanned: file over \d+ MB, only the first \d+ MB were read"), False),
        "committed-data": (re.compile(r"compressed/columnar container \([^()]+\): addresses inside its pages may not be seen, so this is not a clean result"
                                      r"; only the first \d+ bytes were read|partially scanned: file over \d+ bytes, only the first \d+ were read"), False),

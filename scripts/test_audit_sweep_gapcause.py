@@ -122,6 +122,7 @@ PART_PD = "partially scanned: file over 33554432 bytes, only the first 33554432 
 CONT = "compressed/columnar container (parquet): addresses inside its pages may not be seen, so this is not a clean result"
 CASES = [
     ("invisible-chars", "partially scanned: file over 2 MB, only the first 2 MB were read", "a.txt", "env"),
+    ("agent-injection", "larger than 1 MB", "a.ts", "env"), ("agent-injection", "timeout 60s", "", "gap"),
     ("invisible-chars", "partially scanned: file over 2 MB, only the first 2 MB were read", "", "gap"),  # per-file row needs its file
     ("invisible-chars", "output capped at 200 rows; later findings and files were not scanned", "a.txt", "gap"),
     ("invisible-chars", "partially scanned: file over 2 MB, only the first 2 MB were read; timeout 60s", "a.txt", "gap"),
