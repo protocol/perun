@@ -3,6 +3,141 @@
 All notable changes to this repository are documented here. Format loosely
 follows Keep a Changelog; versioning follows Semantic Versioning.
 
+## [1.698.0] — 2026-12-23
+
+### Added
+
+- `perun.js.missing-await-check`: an async function of the same file used as a condition without `await`, which makes
+  the check always pass.
+- `perun.js.idor-no-identity-framework` (INFO lead): a NestJS `@Param`, `@Query` or `@Body` value, a Next.js App Router
+  route parameter or a server action argument that reaches a by-id lookup, update or delete with no owner check in the
+  same function.
+- More spellings of known sinks: `require("child_process").exec`, a shell started with `-c`, file writes and deletes
+  (`fs`, `fs/promises`), a `pathlib` join, `os.remove`, `requests` and `httpx` client objects, and `undici` `request`.
+- Hono request accessors and tRPC procedure inputs are read as untrusted input.
+- `perun.js.orm-where-from-request` (INFO lead): the whole query or body object used as a where-filter.
+- More forms of switched-off TLS checks: `rejectUnauthorized = false`, a `checkServerIdentity` that returns nothing,
+  `InsecureSkipVerify` in Go, and `curl -k` or `wget --no-check-certificate` in shell scripts and Dockerfiles.
+- INFO leads for a token verified against a remote or shared issuer with no audience (`jwt-no-audience`) and for an
+  archive entry name turned into a file path with no recognised containment check (`archive-entry-path`): in Python
+  `commonpath`, `is_relative_to`, `filter=` or `members=`; in Go `filepath.IsLocal` or `strings.HasPrefix`; in
+  JavaScript `startsWith`, `relative`, `includes("..")`, `isPathInside` or `isSubPath`.
+
+### Fixed
+
+- `perun.py.idor-no-identity` and `perun.js.idor-no-identity` no longer time out on large files. The list of identity
+  names is spelled out, one pattern per name, instead of one regular expression tried on every expression. The rows
+  they report are unchanged on the fixtures.
+
+### Fixed
+
+- `bench_check.py --changed` now reads every `SHA256*frozen*.txt` under `docs/bench`: deleting or renaming a file that any of them names fails, and so does editing it when it sits under `docs/bench`. Such a list can no longer be deleted, renamed or edited either. Before, only the changed bench's own folder was checked, so a cleanup could delete files that another bench had frozen and the check stayed green.
+
+### Changed
+
+- The raw benchmark runs under `docs/bench` are no longer in the tree (86,214 of 91,737 files), so clones and installs are much smaller. All 129 benchmark folders stay, each with every file that sat directly in it; the recorded evil-twin runs stay too, and no file that a kept SHA256 list names was removed. Runs in subfolders are otherwise mostly gone, including some behind published numbers, some per-run result files and some inputs that no such list names. `scripts/scoreboard.py --check` passes without them. Everything is unchanged at tag `v1.697.0`; `bash scripts/fetch-bench.sh` restores it. History is not rewritten (#2531).
+- Checks that recompute recorded results from raw runs print one `SKIP` line without them; CI restores the runs first and fails if they are missing (`REQUIRE_BENCH=1`). The evil-twin recorded runs stay in the tree, so a plain clone never repeats those model calls. The `docs/bench` size ratchet baseline is lowered to the new size.
+
+### Added
+
+- `cost_limit_map.py` now lists `send...Email` and `send...Sms` calls, bot `sendMessage` calls and NestJS file interceptors without a `fileSize` limit.
+
+### Fixed
+
+- `tenant_scope_check.py` reads typed calls (`findMany<Row>(`, `delete<Row>(`), so typed calls by id are now reported as well, leaves `seeders` and `cron` folders outside `app/api` out of the list checks, and says that an unfiltered list reads every tenant's rows unless the client is scoped.
+
+### Changed
+
+- `docs/technical-overview.md` no longer carries its own list of recent releases, which had gone stale; it links to `CHANGELOG.md`.
+- The roadmap records four items as already shipped instead of in flight: the shared gate cache, the sandbox preflight, the one-command PR state and the move to `protocol/perun` with the plugin rename.
+- `docs/for-leaders.md` quotes the review-only cost per case (USD 0.080 for one pass, USD 0.163 for two) in every place, says what the higher benchmark figures include, and drops an extra-bugs estimate that the current benchmark does not support.
+
+### Fixed
+
+- First-use documents: the README and getting started send a diff to `/code-review` and a whole repository to a `FULL` audit, name the typed `/perun:` commands as plugin-only, and say that `install.sh` writes a block into `AGENTS.md`.
+- `CONTRIBUTING.md` says where a Semgrep rule's test really runs, how to turn on the push hook, and that the land step is for maintainers.
+- The leaders page gives the pilot's clone and install commands, names `/code-review`'s higher recall and where to ask, and corrects the claims about open models, the privacy gate and what Perun publishes without a human.
+- README review numbers now state the lower strict recall and drop an unsupported comparison.
+- `report-format.md` closes a code fence that was never closed; a new test keeps the fences of every `SKILL.md` and reference file paired. A whole-project report's final answer opens with its plain-language sections.
+- The report linter accepts the verdict "Not ready to ship" that the opening section uses; it rejected it as a safety claim.
+- The small-diff quick path no longer applies to high-stakes changes.
+- Getting started says what a `FAILED` checksum line means and where an audit of many repositories starts.
+
+size-budget-raise: .claude/skills/deep-code-review/references/whole-project-report.md 7053→7201 the final answer opens with the plain-language sections
+size-budget-raise: .claude/skills/deep-code-review/references/tool-hub.md 74485→74668 settings audit install flag and the token variable for private repositories
+size-budget-raise: README.md 9726→10015 typed plugin commands, the AGENTS.md block and the exact review numbers
+
+### Added
+- The dependency currency check now asks OSV for Go standard library advisories when a Dockerfile, compose file, go.mod `toolchain`
+  line, `.tool-versions` or `mise.toml` names an exact Go release. The row reports the advisory count and is marked KEV when one of them is on
+  the CISA list. A `toolchain` line is a suggestion, so a newer installed Go is used instead, and its row says so. A `go` directive is a
+  minimum and is not asked, a floating image tag such as `golang:1.25` is not asked, and a `.go-version` file is not read.
+
+### Changed
+
+- The hash-locked tool set for the real-hub CI job moves `wcmatch` from 12.0.1 to 13.0.2 and `bracex` from 3.2.2 to 3.4. Only `scripts/real-hub-requirements.txt` changes; the Semgrep and mobsfscan sets keep their own `wcmatch` 8.x pin, which Semgrep requires.
+
+### Fixed
+
+- CI runs every live semgrep rule test. A test carries the line `# semgrep-live-test`, and
+  `scripts/semgrep-live-tests.sh` runs all of them; with `REQUIRE_SEMGREP=1` a missing semgrep fails instead of skipping,
+  and a test that reports a skip counts as failed.
+- `perun.js.unsafe-api-consumption` gives the same findings for `await (await fetch(url)).json()` and `.text()` in
+  semgrep 1.172.0 and 1.190.0. Version 1.190.0 missed the use of the response, and 1.172.0 also reported the URL of that
+  same request as response data; a URL taken from an earlier response is still reported. A variable reassigned to a clean
+  value is not reported after that; a sink before the reassignment still is.
+- The `migrations`, `alembic/versions` and `pages/api` path excludes of three JavaScript and Python rules now also apply
+  below the repository root.
+- The land-release identity test no longer rewrites tracked files.
+
+### Changed
+
+- The `real-hub` CI job runs in three legs; `scripts/test_class_seeds.py` accepts `SHARD=i/n`.
+
+### Fixed
+
+- `merge_findings.py` reads `review.scope` from the machine report, so a full or single-file audit keeps low-confidence findings.
+- Every dropped finding is now listed in `dropped_rows` with its reason, and a row absorbed as a duplicate names the surviving row in `merged_into`. The cap and the merge rule are unchanged.
+- `post_review.sh` applies the verdict rules before posting and refuses unrated, rejected and `needs_validation` rows, and rows without an id or a title (an id must be a text value, a title of only spaces does not count), with their ids instead of failing with a traceback. Rows without a `verdict` field are not checked for an evidence chain. Dropped rows are never posted.
+
+### Fixed
+
+- `org_inventory.py --results-dir` now reads the file names the organisation audit driver writes (`<owner>__<repo>-<date>.json` and `summary-<date>.tsv`), so driver results are no longer reported as not checked.
+- A repository counts as covered only when the newest summary row says OK and that run's JSON file is a JSON array. An empty, broken or unrelated file no longer counts.
+- Each repository that is not covered is listed as partial, failed or not run, followed by one `coverage:` total line.
+
+### Fixed
+- The route map no longer reads a route as protected because of a captcha, logging, cache, feature-flag or webhook-payload check, told by the name of the check or of the object it is called on (`captchaService.verify`).
+- A session read by a page no longer covers an inline `"use server"` action inside it.
+
+### Changed
+- Handlers behind an imported wrapper, an unknown `verify*` call or an unknown NestJS guard are printed as one row per helper name. A changing handler behind an imported wrapper is HIGH until you check the wrapper once.
+- `review_checks.sh --full` reports the new MED rows as `auth-unproven` rows whose message starts with `lead:`.
+
+### Added
+- Inline `"use server"` actions and FastAPI `api_route` are judged.
+- One not-checked row per framework the route map cannot judge (Koa `router.del`, object-form or chained `.route`, tRPC, GraphQL, Remix, SvelteKit, Flask `add_url_rule`, Rails, ASP.NET).
+- `--privileged` accepts an `assertCan...` call that is handed the requester as an ownership check.
+
+### Added
+
+- `review_checks.sh --full` now reads SQL files for Postgres row policies and `SECURITY DEFINER` functions (`scripts/sql_policy_map.py`, rows of the tool `sql-policy`, all leads): a policy that lets everyone update or delete (`open-write-policy`), a policy that lets anonymous users insert anything (`anon-insert-policy`), and a definer function or procedure that runs SQL text made from a parameter (`definer-dynamic-sql`).
+- Each policy and function is judged on its last state in migration order. A repository with no SQL file is `SKIPPED`; a file that was not read is a `not-checked` row.
+
+### Fixed
+
+- `supply_chain_check.sh`: when `osv-scanner` crashes, the OSV API fallback no longer drops pins silently. It now reads pins with extras or spaces around `==`, the lockfileVersion 1 `dependencies` tree npm aliases by their real name and the `*.txt` files of a `requirements/` folder.
+- A requirement line or lockfile the fallback cannot read is printed as `partial coverage: FILE[:LINE] not checked` (now also `uv.lock`, `bun.lock`, `pylock.toml`, `deno.lock` and others; lockfiles first, at most 20 rows and then a count of the rest), and a partial result no longer prints `osv-scanner: no advisories`.
+
+### Changed
+
+- Exit codes of a partial fallback result: 1, or 0 with `--allow-skip`; a finding exits 1. Unchanged: 2 for usage errors, 3 for a skipped check, and a failure when the fallback can read nothing at all.
+
+### Added
+
+- `tenant_scope_check.py` now judges list and aggregate calls (`findMany`, `count`, `aggregate`, `groupBy`) on tenant models: no `where` or an empty one is HIGH, a filter without the tenant field is a lead, and calls whose `where` is built elsewhere are counted in one line so they do not read as checked.
+- It also scans `src/lib`, `services` and `repositories` folders. Migration, worker, seed and script folders outside `app/api` are left out of the list checks.
+
 ## [1.697.0] — 2026-12-15
 
 ### Fixed
