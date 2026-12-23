@@ -4,8 +4,10 @@ scanned from a full (unshallowed) clone with --full-history, --full and no --tes
 plus the cached pack; NOT CHECKED tools are listed; a missing repo and a bad name are FAILED rows with exit 1; a repo-local
 .gitleaks.toml/.gitleaksignore and every symlink are gone from the scanned tree and HEAD; a one-commit repo works; a
 failing config-strip commit fails closed; a duplicate output name is FAILED; an empty list exits 2; the temp clone is
-removed. Also: the REAL review_checks.sh runs end to end on a file:// repo; owner/.github is accepted, owner/.. rejected; a failing review_checks puts its last stderr line in the reason. No network; every name is fictional."""
-import base64, glob, os, shutil, subprocess, sys, tempfile
+removed. Also: the REAL review_checks.sh runs end to end on a file:// repo; owner/.github is accepted, owner/.. rejected; a failing review_checks puts its last stderr line in the reason. PAGE.md: counts, severity only from
+the row, inert text, no secrets, cut list,
+broken files, same bytes twice. No network; every name is fictional."""
+import base64, glob, importlib.util, json, os, re, shutil, subprocess, sys, tempfile
 
 D = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".claude", "skills", "deep-code-review", "scripts", "org_audit_driver.py")
 STUB = """#!/usr/bin/env bash
@@ -50,6 +52,119 @@ def mk(t, name, commits, link=False):
     sh("git", "clone", "-q", "--bare", src, bare)
 
 
+SPEC = importlib.util.spec_from_file_location("oad", D)
+M = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(M)
+
+
+def row(rule="r", file="a.py", line=1, message="m", tool="t", **kw):
+    return dict(kw, rule=rule, file=file, line=line, message=message, tool=tool)
+
+
+def nc(tool, file=""):
+    return row("not-checked", file, 0, "why", tool)
+
+
+def folder(t, tag, day="20260101", **repos):
+    """A result folder by hand: name=list of rows, a str (raw file text), None (no file) or a ("FAILED", reason) tuple."""
+    out = os.path.join(t, tag)
+    os.makedirs(out)
+    lines = ["repo\tstatus\tfindings\tnot_checked_or_reason"]
+    for name, rows in repos.items():
+        if isinstance(rows, tuple):
+            lines.append(f"acme/{name}\tFAILED\t-\t{rows[1]}")
+            continue
+        lines.append(f"acme/{name}\tOK\t0\t-")
+        if rows is not None:
+            open(os.path.join(out, f"acme__{name}-{day}.json"), "w").write(rows if isinstance(rows, str) else json.dumps(rows))
+    open(os.path.join(out, f"summary-{day}.tsv"), "w").write("\n".join(lines) + "\n")
+    return out
+
+
+def line_of(page, repo):
+    return next(l for l in page.splitlines() if l.startswith(f"| `acme/{repo}`"))
+
+
+def page_tests(t):
+    empty = os.path.join(t, "empty")
+    os.makedirs(empty)
+    r = sh(sys.executable, D, "--page", "--out", empty)
+    check(r.returncode == 2 and "no summary" in r.stderr and "Traceback" not in r.stderr and not os.listdir(empty), f"empty folder: {r.returncode} {r.stderr}")
+    open(os.path.join(empty, "summary-20260101.tsv"), "w").write("<html>\nnot found\n")
+    r = sh(sys.executable, D, "--page", "--out", empty)
+    check(r.returncode == 2 and "is not a summary" in r.stderr and not os.path.exists(os.path.join(empty, "PAGE.md")), f"damaged summary: {r.stderr}")
+    page = M.render(folder(t, "clean", ok=[]))
+    check(page.startswith("**1 repository: 1 checked fully, 0 partly, 0 not at all. 0 findings rated critical or high, in 0 repositories.** 0 findings have no rating."), page)
+    check("| `acme/ok` | checked fully | 0 | 0 | 0 | 0 | 0 | 0 |" in page and "Every check that applied ran." in page, page)
+    rated = [row(severity="critical"), row("s", line=2, message="x [CWE-78, high] [also reported by: b r]"), row("d", message="medium: pkg@1.0: t"),
+             row("missing-auth", tool="route-auth"), row("z", message="HIGH risk, critical!"), row("e", message="x [CWE-1, error]"),
+             row("w", message="x [CWE-1, warning]"), row("n", message="high: left-pad"), row("l", message="error: lint"), row("g", severity="low"), row("not-checked", "", 0, "off by default (license)", "codeql")]
+    page = M.render(folder(t, "sev", a=rated, b=("FAILED", "clone failed (exit 128): SECRETTAIL"), c="{not json", d=None, e="[1]"))
+    check(line_of(page, "a") == "| `acme/a` | checked partly | 1 | 4 | 2 | 1 | 2 | 1 |", page)
+    check("5 repositories: 0 checked fully, 1 partly, 4 not at all. 5 findings rated critical or high, in 1 repository.** 2 findings" in page, page)
+    # a rule that a check of this repository calls HIGH is rated high although review_checks.sh drops the word; its MED and LEAD rules are not
+    src = lambda f: open(os.path.join(os.path.dirname(D), f)).read()
+    own = [("sql-policy", r) for r in re.findall(r'"HIGH", "([a-z-]+)"', src("sql_policy_map.py"))]
+    own += [("tenant-scope", r.replace(" ", "-")) for r in re.findall(r'"HIGH", f"([a-z ]+):', src("tenant_scope_check.py"))]
+    check(len(own) > 3 and {M.severity(row(r, tool=n)) for n, r in own} == {"high"}, f"HIGH rules of the bundled checks: {own}")
+    leads = ("sql-policy", "anon-insert-policy"), ("tenant-scope", "model-missing-tenant-key"), ("tenant-scope", "tenant-list-lead")
+    check({M.severity(row(r, tool=n)) for n, r in leads} == {"none"}, "a lead is not rated")
+    skipped = re.search(r'"message": "(blob over [^"]+)"', open(D).read())[1]  # git log and with it the history scan stop at such a blob
+    check(M.why([skipped]).startswith("history not read to its end"), M.why([skipped]))
+    for name in "cde":
+        check(f"`acme/{name}`: not checked at all (`result file missing or unreadable`)" in page, page)
+        check(line_of(page, name) == f"| `acme/{name}` | NOT CHECKED | - | - | - | - | - | - |", page)
+    check("clone failed (exit 128)" in page and "SECRETTAIL" not in page, "reason tail leaked")
+    check("| `codeql` | 1 | off by default |" in page and "not-checked" not in page, page)
+    check(page.index("| critical |") < page.index("| high |"), "critical first")
+    evil = "x|y\n[click](http://example.com) `</b>\u2028\u202e"
+    s3 = "AKIA" + "Q" * 16
+    page = M.render(folder(t, "evil", a=[row(evil, evil, 2, evil, evil, severity="high"), nc(evil), row("aws-access-token", "k.env", 7, s3, "gitleaks", severity="high", text=s3, secret=s3)]))
+    check(s3 not in page and "| high | `acme/a` | `aws-access-token` | `k.env:7` |" in page, page)
+    check("\u2028" not in page and "\u202e" not in page and all(l.count("|") in (0, 4, 5, 9) for l in page.splitlines()), page)
+    spans = "".join(page.split("`")[::2])  # everything outside a code span
+    check("click" not in spans and "example.com" not in spans and "</b>" not in spans, "scanned text outside a code span")
+    page = M.render(folder(t, "cut", a=[row(line=i, severity="high") for i in range(1, 54)]))
+    check(page.count("| high |") == 50 and "3 more places are not shown" in page, "cut list")
+    twice = [row("github-pat", severity="high"), row("Github", severity="critical"), row("github-pat", severity="high")]
+    page = M.render(folder(t, "place", a=twice + [nc("devskim"), row("not-checked", "", 0, "SKIPPED: no *.sql", "sql-policy")]))
+    check("| critical | `acme/a` | `Github`, `github-pat` | `a.py:1` |" in page and "3 findings rated" in page, page)
+    check("| `sql-policy` | 1 | found nothing it can read |" in page and "| `devskim` | 1 | failed or covered only part |" in page, page)
+    gaps = [row("not-checked", "", 0, "timed out after 9s", "jq"), row("not-checked", "", 0, "timed out after 9s", "ruff")]
+    check("| `jq`, `ruff` | 1 | timed out |" in M.render(folder(t, "grouped", a=gaps)), "checks with one reason share a row")
+    pack = row("not-checked", ".", 0, "p/default registry pack not run (no local snapshot)", "semgrep")
+    page = M.render(folder(t, "p2", a=[pack]))
+    check("| `semgrep` | 1 |" in page, page)
+    # a scan killed at --timeout says so, names the repository and keeps the rows with a hidden sixth column (secrets, dependencies)
+    os.makedirs(os.path.join(t, "rc", "review.x"))
+    open(os.path.join(t, "rc", "review.x", "raw"), "w").write("gitleaks\tk.env\t7\taws-access-token\tkey found\thash\ngitleaks\tk.env\t7\taws-access-token\tkey found\tother\nbandit\ta.py\t1\tB1\tm\n")
+    open(os.path.join(t, "rc", "review.x", "progress"), "w").write("start gitleaks 1\ndone gitleaks 2\nstart jq 3\n")
+    late = M.timed_out(os.path.join(t, "rc"), 9, "unused")
+    check([x["tool"] for x in late] == ["gitleaks", "bandit", "jq", "review_checks"], f"rows of a killed scan: {late}")
+    page = M.render(folder(t, "cut2", a=late, b=("FAILED", "x")))
+    check(line_of(page, "a") == "| `acme/a` | SCAN CUT OFF | 0 | 0 | 0 | 0 | 2 | unknown |", page)
+    check("0 partly, 1 cut off, 1 not at all" in page and "- `acme/a`: scan cut off by the time limit." in page and "into another `--out` folder" in page and "review_checks" not in page, page)
+    check("No finding is rated critical or high. 2 findings have no rating" in page and "`jq`" not in page, page)
+    check("No repository was checked." in M.render(folder(t, "none", a=("FAILED", "x"))), "nothing checked must not read as clean")
+    # a check with nothing to read is listed but is no gap; a repeated name keeps the scanned entry
+    idle = folder(t, "idle", a=[row("not-checked", "", 0, "SKIPPED: no SQL files", "sql-policy")])
+    open(os.path.join(idle, "summary-20260101.tsv"), "a").write("acme/a\tFAILED\t-\toutput name collision with an earlier repo\n")
+    page = M.render(idle)
+    check(line_of(page, "a") == "| `acme/a` | checked fully | 0 | 0 | 0 | 0 | 0 | 0 |" and "| `sql-policy` | 1 | found nothing it can read |" in page, page)
+    # CLI: --page renders an existing folder again, byte for byte, and no message text reaches it
+    b = folder(t, "again", a=[row()])
+    r = sh(sys.executable, D, "--page", "--out", b)
+    one = open(os.path.join(b, "PAGE.md"), "rb").read()
+    check(r.returncode == 0 and sh(sys.executable, D, "--page", "--out", b).returncode == 0 and open(os.path.join(b, "PAGE.md"), "rb").read() == one == M.render(b).encode(), r.stderr)
+    # set order differs between processes: the page must not
+    many = folder(t, "seeds", a=[nc(c) for c in "abcdefgh"] + [nc("i", "x"), row("not-checked", "", 0, "SKIPPED: n", "j"), row("not-checked", "", 0, "timed out", "k"), row("not-checked", "", 0, "install: n", "l"), row("p", severity="high"), row("q", severity="high")])
+    pages = set()
+    for seed in "1234":
+        sh(sys.executable, D, "--page", "--out", many, env=dict(os.environ, PYTHONHASHSEED=seed))
+        pages.add(open(os.path.join(many, "PAGE.md"), "rb").read())
+    check(len(pages) == 1, "page bytes depend on set order")
+
+
 def main():
     with tempfile.TemporaryDirectory() as t:
         mk(t, "widgets", 2, link=True)
@@ -71,6 +186,17 @@ def main():
         check(ln == "0", f"symlink left in scanned tree: {ln}")
         check(not os.path.exists(clone), "temp clone not cleaned")
         check(len(glob.glob(out + "/acme__widgets-*.json")) == 1 and glob.glob(out + "/summary-*.tsv"), "result files")
+        page = open(os.path.join(out, "PAGE.md")).read()
+        check("3 repositories: 1 checked fully, 0 partly, 2 not at all." in page, f"page after a batch: {page}")
+        # a scanner that only stderr names as not installed becomes a not-checked row, once
+        miss = os.path.join(t, "miss.sh")
+        open(miss, "w").write('#!/usr/bin/env bash\nfor x in gitleaks ruff/pyflakes jq gitleaks; do echo "review_checks: not run: $x (not installed)" >&2; done\n'
+                              'echo "review_checks: trivy: secret-only (misconfig bundle unreachable)" >&2\n'
+                              'echo \'[{"file":"","line":0,"rule":"not-checked","message":"m","tool":"jq"}]\'\n')
+        r, o2, rows = drive(t, "acme/solo\n", dict(env, ORG_AUDIT_REVIEW_CHECKS=miss), "m")
+        got = [x["tool"] for x in json.load(open(glob.glob(o2 + "/acme__solo-*.json")[0]))]
+        check(got == ["jq", "gitleaks", "ruff/pyflakes", "trivy"] and "gitleaks (not installed)" in rows["acme/solo"][3], f"missing tools: {got} {rows}")
+        page_tests(t)
         # one-commit repo (nothing to unshallow) scans fine
         r, _, rows = drive(t, "acme/solo\n", env, "b")
         check(r.returncode == 0 and rows["acme/solo"][1] == "OK", f"one-commit repo: {r.stdout} {r.stderr}")

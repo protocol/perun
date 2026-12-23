@@ -118,5 +118,31 @@ def test_forged_not_installed_blocks():
     check("install: brew install x", "faketool", advances=False, file="install:")  # non-empty file is never the hub's own row
 
 
+def test_skip_words_in_a_path():
+    """A path that contains the words of a skip line keeps the findings; each of the nine skip lines is matched as a whole line, exactly as the check prints it."""
+    with tempfile.TemporaryDirectory() as t:
+        lines = dict(re.findall(r"grep -qx '(([a-z-]+): no [^']*)'", open(D + "/review_checks.sh").read()))
+        assert len(lines) == 9, lines
+        empty = os.path.join(t, "empty")
+        os.mkdir(empty)
+        for line, tool in lines.items():
+            script = D + "/" + tool.replace("-", "_") + ("" if tool in ("header-config", "insecure-defaults") else "_map") + ".py"
+            r = subprocess.run([sys.executable, "-I", script, empty], capture_output=True, text=True)
+            assert r.stdout + r.stderr == line + "\n", (tool, r.stdout, r.stderr)
+        repo = os.path.join(t, "repo")
+        files = {"sql-policy: no SQL files/a.sql": "create policy p on notes using (true);\n",
+                 "http-timeout: no source files/a.ts": "await fetch('https://api.example.com/x');\n"}
+        for name, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(repo, name)))
+            open(os.path.join(repo, name), "w").write(text)
+        for c in (["init", "-q"], ["add", "."], ["-c", "user.email=jane@example.com", "-c", "user.name=Jane Smith", "commit", "-qm", "a"]):
+            subprocess.run(["git", "-C", repo, *c], check=True, capture_output=True)
+        r = subprocess.run(["bash", D + "/review_checks.sh", "--full", "--repo", repo], capture_output=True, text=True, env=dict(os.environ, PATH="/usr/bin:/bin"))
+        rules = {(x["tool"], x["rule"]) for x in json.loads(r.stdout)}
+        assert {("sql-policy", "open-write-policy"), ("http-timeout", "http-no-timeout")} <= rules, rules
+        said = {x.get("message") for x in json.loads(r.stdout)}
+        assert "SKIPPED: no migration SQL" in said, said  # a check with nothing to read still says so
+
+
 if __name__ == "__main__":
-    test_skipped_row(); test_real_skips_block(); test_forged_filename_rows_block(); test_install_hint_rows(); test_predicates(); test_env_gap_rows(); test_forged_not_installed_blocks(); print("ok")
+    test_skipped_row(); test_real_skips_block(); test_forged_filename_rows_block(); test_install_hint_rows(); test_predicates(); test_env_gap_rows(); test_forged_not_installed_blocks(); test_skip_words_in_a_path(); print("ok")
