@@ -57,6 +57,11 @@ JS_POS = {
     "chain_field.js": 'const cp = require("child_process");\nasync function f(u, ALLOW) {\n  let d = await (await fetch(u)).json();\n  cp.execSync("run " + d.name);  // HIT\n}\n',
     "chain_items.js": 'const cp = require("child_process");\nasync function f(u, ALLOW) {\n  let d = await (await fetch(u)).json();\n  d = d.items;\n  cp.execSync("run " + d);  // HIT\n}\n',
     "chain_inline.js": 'const cp = require("child_process");\nasync function f(u, ALLOW) {\n  cp.execSync("run " + (await (await fetch(u)).json()).name);  // HIT\n}\n',
+    "chain_next.js": 'async function f(u) {\n  const j = await (await fetch(u)).json();\n  const n = await (await fetch(j.next)).json();  // HIT\n  return n;\n}\n',
+    "chain_nested.js": 'async function f(u) {\n  return await (await fetch((await (await fetch(u)).json()).next)).json();  // HIT\n}\n',
+    "chain_destructure.js": 'const cp = require("child_process");\nasync function f(u) {\n  const { items } = await (await fetch(u)).json();\n  cp.execSync("run " + items);  // HIT\n}\n',
+    "chain_await_later.js": 'const cp = require("child_process");\nasync function f(u) {\n  const a = (await fetch(u)).json();\n  const b = (await fetch(u)).text();\n  cp.execSync("run " + (await a).name);  // HIT\n  cp.execSync("run " + (await b));  // HIT\n}\n',
+    "chain_helper.js": 'const cp = require("child_process");\nasync function load(u) {\n  return await (await fetch(u)).json();\n}\nasync function f(u) {\n  const d = await load(u);\n  cp.execSync("run " + d.name);  // HIT\n}\n',
     "sink_then_reassign.js": 'const cp = require("child_process");\nasync function f(u, ALLOW) {\n  let d = await (await fetch(u)).json();\n  cp.execSync("run " + d.name);  // HIT\n  d = "done";\n}\n',
     "sql_json.js": 'async function f(db) {\n  const res = await fetch("https://api.acme.example/u");\n  const body = await res.json();\n  await db.query(`SELECT * FROM t WHERE n = \'${body.name}\'`);  // HIT raw-sql-concat\n}\n',
     "path_axios.js": 'const fs = require("fs");\nconst path = require("path");\nasync function f() {\n  const { data } = await axios.get("https://api.acme.example/f");\n  fs.readFileSync(path.join("/srv", data.file));  // HIT\n}\n',
@@ -72,6 +77,8 @@ JS_POS = {
     "fs_write.js": 'const fs = require("fs");\nasync function f() {\n  const r = await axios.get("https://api.acme.example/f");\n  await fs.promises.writeFile(r.data.target, "x");  // HIT\n}\n',
 }
 JS_NEG = {
+    "chain_nested_option.js": 'async function f(u) {\n  return await (await fetch("https://api.acme.example/u", { method: (await (await fetch(u)).json()).method })).json();\n}\n',
+    "chain_return.js": 'async function f(u) {\n  return (await fetch(u)).json();\n}\n',
     "chain_reassign_int.js": 'const cp = require("child_process");\nasync function f(u, ALLOW) {\n  let d = await (await fetch(u)).json();\n  d = parseInt(d.id, 10);\n  cp.execSync("run " + d);\n}\n',
     "chain_reassign_const.js": 'const cp = require("child_process");\nasync function f(u, ALLOW) {\n  let d = await (await fetch(u)).json();\n  d = { n: "const" };\n  cp.execSync("run " + d.n);\n}\n',
     "chain_allowlist.js": 'const cp = require("child_process");\nasync function f(u, ALLOW) {\n  let d = await (await fetch(u)).json();\n  if (!ALLOW.has(d.kind)) throw new Error("kind");\n  cp.execSync("run " + d.kind);\n}\n',
@@ -108,8 +115,8 @@ def marked(files, tag="HIT"):
 class Api10(unittest.TestCase):
     def check(self, cfg, pos, neg, rule):
         files = {**pos, **neg}
-        rows = {(f, line) for f, line, r in semgrep_hits(cfg, tree(files)) if r.endswith(rule)}
-        self.assertEqual(rows, marked(pos))
+        rows = sorted((f, line) for f, line, r in semgrep_hits(cfg, tree(files)) if r.endswith(rule))
+        self.assertEqual(rows, sorted(marked(pos)))  # findings, not lines: a second one on a HIT line fails too
 
     def test_py_unsafe_consumption(self):
         self.check("py.yml", PY_POS, PY_NEG, UAC)

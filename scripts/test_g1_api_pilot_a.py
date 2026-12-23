@@ -44,7 +44,7 @@ def script_rows(script, d):
 
 
 def semgrep_hits(cfg, d):
-    """(file, line, short rule id) from the bundled semgrep taint rules."""
+    """(file, line, short rule id) of every finding of the bundled semgrep taint rules; two findings on one line are two entries."""
     if not shutil.which("semgrep"):
         if os.environ.get("REQUIRE_SEMGREP") == "1":
             raise AssertionError("REQUIRE_SEMGREP=1 but semgrep is not installed")
@@ -52,7 +52,7 @@ def semgrep_hits(cfg, d):
     r = subprocess.run(["semgrep", "--config", str(TAINT / cfg), "--metrics=off", "--disable-version-check", "--json", "-q", str(d)],
                        capture_output=True, text=True, timeout=300, env=tool_env())
     assert r.returncode in (0, 1), r.stderr
-    return {(Path(x["path"]).name, x["start"]["line"], x["check_id"].rsplit("perun.", 1)[-1]) for x in json.loads(r.stdout)["results"]}
+    return [(Path(x["path"]).name, x["start"]["line"], x["check_id"].rsplit("perun.", 1)[-1]) for x in json.loads(r.stdout)["results"]]
 
 
 class Case(unittest.TestCase):
