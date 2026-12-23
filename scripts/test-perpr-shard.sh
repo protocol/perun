@@ -94,5 +94,11 @@ echo 'exit 7' >"$FX/$D/d.sh"; echo 'exit 3' >"$FX/$D/e.bg.sh"   # d is serial in
 rcs=""; for i in 1 2 3; do leg $i; rcs="$rcs$(( $? > 0 )) "; done
 [ "$rcs" = "0 1 1 " ]; ok $? "a failing serial test fails leg 3 and a failing background test fails leg 2, leg 1 stays green (failed: $rcs)"
 
+echo 'exit 5' >"$FX/$D/a.sh"; echo 'exit 6' >"$FX/$D/b.bg.sh"   # leg 1 now holds two failures, serial and background
+GITHUB_STEP_SUMMARY="$WORK/summary" leg 1; rc=$?
+want="FAILED $D/a.sh"$'\n'"FAILED $D/b.bg.sh"
+[ "$rc" -ne 0 ] && [ "$(tail -2 "$WORK/leg1.out")" = "$want" ] && [ "$(cat "$WORK/summary")" = "$want" ] && grep -q "^== $D/f.sh" "$WORK/leg1.out"
+ok $? "a leg with two failing tests runs the rest and names both, last in the log and in the step summary"
+
 echo "Tests: $pass/$total"
 [ "$pass" -eq "$total" ]

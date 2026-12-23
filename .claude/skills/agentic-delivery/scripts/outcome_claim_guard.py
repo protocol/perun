@@ -69,8 +69,12 @@ SUBJECT = re.compile(r"\b(pipelines?|ci|gates?|trains?|queues?|merg\w+|land\w*|l
 COUNT = re.compile(r"\b\d+\s+(?:\w+\s+)?(?:PRs?|pull requests?|lanes?|tests?|files?|commits?|agents?|subagents?)\b"
                    r"(?:\s+\w+)?\s+(?:merged|landed|opened|spawned|added|touched|shipped|launched|running|in flight)",
                    re.I)
-TALLY = re.compile(r"(?<![#\w])\d+\s+(?:\w+\s+)?(?:have\s+)?(?:merged|landed)\s+(?:today|so far|this (?:week|session|run)|since)\b",
+TALLY = re.compile(r"(?<![#\w])(?<!\bthe\s)(?<!\bthose\s)(?<!\bthese\s)\d+\s+(?:\w+\s+)?(?:have\s+)?(?:merged|landed)\s+(?:today|so far|this (?:week|session|run)|since)\b",
                    re.I)
+STATE = re.compile(r"\b\d+\s+(?:\w+\s+)?(?:still\s+)?(?:open|queued|waiting|pending|remaining)\b", re.I)  # a tally beside a backlog is a status
+DELIV = r"\b(?:audits?|reports?|drafts?|logs?|notes?|memos?|summary|write-?ups?)"
+EDIT = re.compile(r"\s+(?:(?:one|two|three|some|an?|the|\d+|small)\s+){0,2}(?:errors?|typos?|mistakes?|wording)\b", re.I)  # "fixed one error"; "fixed the build error" still counts
+TRIAGED = re.compile(r"\s*(?:[,.;)]|$)|\s+(?:issues?|tickets?)\b", re.I)  # "6 already fixed, 3 duplicates"; "3 already fixed the gate" still counts
 NOUN_FIX = re.compile(r"(?:^|\s)(?!(?:it|which|that|now|also|\d+)\b)\w+\s+$", re.I)  # "pipeline fixes #12" is a noun
 PROGRESS = re.compile(r"\b(progress|productive|momentum|velocity|on track|shipped|delivered|wins?)\b", re.I)
 NEGATED = re.compile(r"(?:\b(?:not|no|never|nothing|without|until|unless|being)|n['’]t)\W+(?:\w+\W+){0,2}$", re.I)
@@ -140,6 +144,14 @@ def _sentences(text, code=CODE):
     return [s for s in re.split(r"(?<=[.!?;])\s+|\n+", code.sub(" ", text)) if s.strip()]
 
 
+def _document_done(s, before):
+    """True when "done" is about finished documents only: "the pipeline audit is done", "Done: the note and the log"."""
+    if re.search(DELIV + r"\s+(?:is|are|was|were)\s+$", before, re.I):
+        return not re.search(r",|\band\b", before, re.I)
+    m = re.match(r"\W*done\W*:(.+)", s, re.I)
+    return bool(m) and all(re.search(DELIV + r"\W*$", p, re.I) for p in re.split(r",|\band\b", m.group(1), flags=re.I) if p.strip())
+
+
 def claims(text):
     """Outcome-claim sentences in `text` (stripped, at most 120 chars each); [] when none. Pure."""
     out = []
@@ -151,10 +163,18 @@ def claims(text):
             before = s[:m.start()]
             if m.group(0).lower() == "fixes" and "#" in s[m.end():m.end() + 3] and NOUN_FIX.search(before):
                 continue
+            word, rest = m.group(0).lower(), s[m.end():]
+            if word == "done" and _document_done(s, before):
+                continue
+            edit = EDIT.match(rest)
+            if word in ("fixed", "resolved", "solved") and (
+                    edit and not SUBJECT.search(re.split(r"[,:;.]", rest[edit.end():])[0]) or
+                    (n := re.search(r"(?:\b\d+(?:\s+\w+)?|\bthe)\s+already[\s-]+$", before, re.I)) and not SUBJECT.search(n[0]) and TRIAGED.match(rest)):
+                continue
             if SUBJECT.search(s) and not NEGATED.search(before) and not MODAL.search(before):
                 hit = True
                 break
-        if not hit and (TALLY.search(s) or COUNT.search(s) and (PROGRESS.search(s) or CLAIM.search(s))):
+        if not hit and (TALLY.search(s) and not (STATE.search(s) and not PROGRESS.search(s)) or COUNT.search(s) and (PROGRESS.search(s) or CLAIM.search(s))):
             hit = True
         if hit:
             out.append(s.strip()[:120])

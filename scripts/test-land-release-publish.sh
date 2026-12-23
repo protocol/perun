@@ -22,6 +22,7 @@ cat >"$WORK/gh" <<'S'
 echo "$*" >>"$STUB_LOG"
 case "$1 $2" in
   "pr list") echo '[]' ;;
+  "issue list") printf '7\n9\n' ;;
   "repo view") echo '{"isFork":false}' ;;
   "release view") [ -f "$STUB_LOG.created" ] ;;
   "release create") touch "$STUB_LOG.created"; shift 2; while [ $# -gt 0 ]; do [ "$1" = --notes-file ] && cp "$2" "$STUB_LOG.notes"; shift; done ;;
@@ -60,6 +61,11 @@ cmd=$(sed -n 's/^warning: 1 branch(es) on upstream without an open pull request;
 list=$(cd "$R" && GH="$WORK/gh" STUB_LOG="$STUB_LOG" $cmd)
 [ $rc -eq 0 ] && [ -n "$cmd" ] && grep -q ' only-upstream  ->' <<<"$list"; ok $? "REMOTE=upstream: the printed command lists upstream's branches"
 g remote remove upstream
+out=$(pub); rc=$?
+[ $rc -eq 0 ] && grep -qx 'land-release publish: open issues without a milestone: 7 9' <<<"$out"; ok $? "publish names open issues without a milestone, exit 0"
+cp "$WORK/gh" "$WORK/gh-noissue"; sed -i.bak 's/"issue list") .*;;/"issue list") exit 1 ;;/' "$WORK/gh-noissue"
+out=$(GH="$WORK/gh-noissue" pub); rc=$?
+[ $rc -eq 0 ] && grep -qx 'land-release publish: issues without a milestone not checked (gh failed)' <<<"$out"; ok $? "issue list fails: not checked line, exit 0"
 # gh failure on first run leaves a tag but no release; the re-run completes it
 git -C "$WORK/origin.git" tag -d "v$exp" >/dev/null; g tag -d "v$exp" >/dev/null; rm -f "$STUB_LOG" "$STUB_LOG.created"
 out=$(GH=false pub); rc=$?

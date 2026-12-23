@@ -70,6 +70,8 @@ s "summary line, skips alone exit 0" '^3 pass / 0 fail / 2 skipped\(sandbox\)$' 
 s "a fail exits 1" '^3 pass / 1 fail / 0 skipped\(sandbox\)$' 1 3 1 0
 s "DCR_NO_SKIP=1 with a skip exits 1" '^3 pass / 0 fail / 2 skipped\(sandbox\)$' 1 3 0 2 1
 s "DCR_NO_SKIP=1 with no skip exits 0" '^3 pass / 0 fail / 0 skipped\(sandbox\)$' 0 3 0 0 1
+out="$(bash -c "set -euo pipefail; . '$WORK/block.sh'; record 1 'first case'; record 0 'good case'; record 1 'second: case'; sbx_summary")"; rc=$?
+n=$((n + 1)); if [ "$rc" -eq 1 ] && [ "$(printf '%s\n' "$out" | tail -2)" = $'FAILED first case\nFAILED second: case' ]; then echo "PASS  a red summary ends with every failed name"; else echo "FAIL  failed names: rc=$rc $out"; bad=$((bad + 1)); fi
 # the suite ends by calling sbx_summary, so its summary line and exit status are the ones tested above
 n=$((n + 1)); if [ "$(grep -v '^$' "$SUITE" | tail -1)" = sbx_summary ]; then echo "PASS  suite's last line is sbx_summary"; else echo "FAIL  suite's last line is not sbx_summary"; bad=$((bad + 1)); fi
 n=$((n + 1)); if grep -qF "printf '\\n%d pass / %d fail / %d skipped(sandbox)\\n' \"\$pass\" \"\$fail\" \"\$skip\"" "$SUITE"; then echo "PASS  summary printf pinned"; else echo "FAIL  summary printf changed"; bad=$((bad + 1)); fi

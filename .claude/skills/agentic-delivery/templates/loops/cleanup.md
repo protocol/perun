@@ -9,7 +9,7 @@ minutes.
 /loop 30m Cleanup wake. Run once, then stop.
 1. `ROOT=<repo-root> bash .claude/skills/agentic-delivery/scripts/reap_own.sh` (own idle dev servers only).
 2. `ROOT=<repo-root> bash .claude/skills/agentic-delivery/scripts/clean_finished.sh` (worktrees of merged or
-   closed PRs; dirty ones are archived first, unpushed ones are kept).
+   closed PRs, and merged local branches; dirty ones are archived first, unpushed ones are kept).
 3. `ROOT=<repo-root> bash .claude/skills/agentic-delivery/scripts/reap_own.sh --report`: orphans must be 0.
    Report any FINDING line; delete nothing by hand.
 ```

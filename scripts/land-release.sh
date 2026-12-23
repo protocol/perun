@@ -20,6 +20,7 @@
 # on the commit that introduced that VERSION on origin/main; refuses if origin/main is not at that version;
 # an existing local tag is skipped with a message. Land itself never tags.
 # `publish` ends with one warning line when branches on the remote have no open pull request (never fails the run).
+# It also lists open issues without a milestone (never fails the run).
 # `land-release.sh publish` = `tag` plus a GitHub release (gh release create --verify-tag --latest) whose notes are the
 # CHANGELOG section for the version plus a link to the full CHANGELOG. No-op (exit 0) unless origin/main is at this
 # checkout's version, or when policy `release_every` (.perun/policy.json, default 1) = N and the minor is not a
@@ -103,6 +104,10 @@ if [ "$mode" = tag ] || [ "$mode" = publish ]; then
   fi
   # one warning line about leftover branches; the release is already out, so this never fails the run
   python3 scripts/perun_doctor.py --branches-warning --remote "$REMOTE" || echo "warning: branches without an open pull request NOT CHECKED"
+  # open issues without a milestone, printed and never a failure
+  if nomile=$("${GH:-gh}" issue list --state open --limit 1000 --search no:milestone --json number --jq '.[].number' 2>/dev/null); then
+    echo "land-release publish: open issues without a milestone: $(paste -sd ' ' - <<<"${nomile:-none}")"
+  else echo "land-release publish: issues without a milestone not checked (gh failed)"; fi
   exit 0
 fi
 
