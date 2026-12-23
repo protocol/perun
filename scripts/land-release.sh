@@ -16,6 +16,7 @@
 # size-budgets.tsv rows are rewritten to current sizes; a raise still needs the `size-budget-raise:`
 # marker in the fragment (enforced by `ci-gates.sh size-ratchet`). Land refuses a fragment that
 # `ci-gates.sh fragments` rejects (a malformed marker, a `## ` heading): the check .githooks/pre-commit runs on staged fragments.
+# The version's part starts with real_misses.py's reported misses fixed (or a "not checked" line) and ends with a "not run" line for the hidden cases when a skill changed.
 # `land-release.sh tag` (run AFTER the release commit is on origin/main): creates and pushes annotated tag vX.Y.Z
 # on the commit that introduced that VERSION on origin/main; refuses if origin/main is not at that version;
 # an existing local tag is skipped with a message. Land itself never tags.
@@ -170,8 +171,11 @@ for m in .claude-plugin/plugin.json .codex-plugin/plugin.json gemini-extension.j
   sed -E "s/^(  \"version\": \")[0-9.]+(\")/\1$ver\2/" "$m" >p.new && mv p.new "$m"
 done
 
+base=$(git log -1 --format=%H -- .claude/skills/deep-code-review/VERSION)
 { printf '## [%s] — %s\n\n' "$ver" "${RELEASE_DATE:-$(date +%F)}"
+  python3 scripts/real_misses.py "$ver" "$base" || printf '**Real misses fixed: not checked for this version.**\n\n'
   for f in "${frags[@]}"; do cat "$f"; echo; done
+  git diff --quiet "$base" HEAD -- .claude/skills || printf '**Test on hidden cases: not run for this version.** Results so far: [Does it work?](https://github.com/protocol/perun/blob/v%s/README.md#does-it-work)\n\n' "$ver"
 } >release.new
 awk 'NR==FNR{r=r $0 "\n"; next} !d && /^## /{printf "%s", r; d=1} {print}' release.new CHANGELOG.md >CHANGELOG.new
 mv CHANGELOG.new CHANGELOG.md; rm release.new

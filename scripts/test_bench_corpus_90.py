@@ -4,8 +4,12 @@ import collections
 import hashlib
 import json
 import re
+import sys
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bench_corpus  # noqa: E402
 
 BENCH = Path(__file__).resolve().parent / "eval-fixtures/bench"
 MAN = json.loads((BENCH / "manifest.json").read_text(encoding="utf-8"))
@@ -29,6 +33,16 @@ class Expansion(unittest.TestCase):
         for m in TEST:
             self.assertRegex(m["id"], r"^test-[0-9a-f]{10}$")
             self.assertFalse({"fix_sha", "intro_sha", "source", "files"} & set(m), m["id"])
+
+    def test_no_case_name_is_in_both_sets(self):
+        """A TRAIN name, hidden the way TEST names are, must not be a TEST id."""
+        def both(train, test):
+            hidden = bench_corpus.public_manifest([{"id": m["id"], "split": "test"} for m in train])
+            return {m["id"] for m in hidden} & {m["id"] for m in test}
+
+        self.assertEqual(both([m for m in MAN if m["split"] == "train"], TEST), set())
+        planted = bench_corpus.public_manifest([{"id": TRAIN[0]["id"], "split": "test"}])
+        self.assertEqual(both(TRAIN[:1], planted), {planted[0]["id"]})
 
     def test_train_fixtures_unique_small_and_secret_free(self):
         fixes, patches = set(), set()

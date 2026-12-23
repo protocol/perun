@@ -22,6 +22,10 @@ labels: bug
 - Host agent (Claude Code / Cursor / Codex / other):
 - OS:
 
+## If Perun missed a problem
+
+<!-- A made-up example with the problem, and the same example without it. -->
+
 ## Confidentiality
 
 Do not paste secrets, real names, internal IDs, or private hostnames.

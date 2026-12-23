@@ -69,6 +69,17 @@ Parallel lanes must not bump the version: each one claims "main + 1" and all but
 - **PR body:** one `Closes #N` line per issue. `Closes #a, #b` closes only `#a`.
 - **Check:** `bash scripts/test-land-release.sh` lands two fragment branches back-to-back.
 
+## Recording a fixed miss
+
+A real miss is a problem in real use that Perun did not report, and that has a public issue.
+
+1. The miss has a public issue with a made-up example.
+2. The pull request with the fix adds a test with made-up examples and a row in `docs/real-misses.tsv`.
+3. CI runs that test on the last release and refuses the row unless it fails there with `old_output`.
+4. The next release text shows it.
+
+If a published row turns out to be false, correct that release page and its part of `CHANGELOG.md`, and put "Withdrawn:" in front of `what`; do not delete the row.
+
 ## Where work lives
 
 | What | Where |

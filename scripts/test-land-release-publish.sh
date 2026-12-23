@@ -90,4 +90,21 @@ out=$(pub); rc=$?
 [ $rc -eq 0 ] && grep -q 'release_every=1000000, skipping' <<<"$out" && [ ! -e "$STUB_LOG" ] && [ -z "$(git -C "$WORK/origin.git" tag -l)" ]; ok $? "release_every=N skips non-multiple minors"
 echo '{"release_every": 0}' >"$R/.perun/policy.json"
 pub >/dev/null; [ $? -ne 0 ]; ok $? "release_every=0 fails closed"
+# real misses: a lane with a new row puts the block first in the notes; a broken script never stops a release
+rm -f "$R/.perun/policy.json"
+# $1 = lane name; lands the staged lane, publishes it, prints the first non-empty line of the notes
+land() {
+  mkdir -p "$R/changelog.d"; printf '### Added\n- %s.\n' "$1" >"$R/changelog.d/$1.md"; g add -A; g commit -q -m "$1"
+  (cd "$R" && bash scripts/land-release.sh) >/dev/null || return 1
+  g push -q origin HEAD:main; rm -f "$STUB_LOG.created" "$STUB_LOG.notes"; pub >/dev/null || return 1
+  grep -m1 . "$STUB_LOG.notes"
+}
+g checkout -q -B lane2 main; g reset -q --hard "$(git -C "$WORK/origin.git" rev-parse main)"
+printf '999999\tIt is fixed.\ttool.py\tnothing\tscripts/test_tool.py\tmiss\n' >>"$R/docs/real-misses.tsv"
+echo x >"$R/.claude/skills/deep-code-review/changed.txt"  # a skill change: the notes also say the hidden cases were not run
+first=$(land newrow); rc=$?
+[ $rc -eq 0 ] && grep -q '^\*\*Real misses fixed: 1\*\* ' <<<"$first" && grep -q '^\*\*Test on hidden cases: not run for this version\.\*\* ' "$STUB_LOG.notes"; ok $? "a new row: the release lands and the notes start with the block; a skill change adds the not-run line"
+printf 'raise SystemExit(1)\n' >"$R/scripts/real_misses.py"
+first=$(land broken); rc=$?
+[ $rc -eq 0 ] && [ "$first" = '**Real misses fixed: not checked for this version.**' ] && ! grep -q 'hidden cases: not run' "$STUB_LOG.notes"; ok $? "broken script: the release still goes out and says not checked"
 exit $fail

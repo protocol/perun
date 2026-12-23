@@ -560,6 +560,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ matrix.leg == 'a' && '0' || '1' }} # leg a runs test_real_misses.py, which needs the last release; quoted: the number 0 counts as false
       - name: Install tfsec 1.28.11 (pinned sha256)
         run: |
           set -euo pipefail
