@@ -12,8 +12,8 @@ Handlers come from route_auth_map.py (Express/Router/Hono/Fastify, Next route ha
 handler of the same file. It is costly when, comments ignored, that text (or its route path) shows one of:
 - llm: an OpenAI/Anthropic/Gemini/Mistral/Groq/Cohere/Replicate/ElevenLabs/Vercel-AI-SDK call (`chat.completions`, `messages.create`, `generateText`, `streamText`, `api.openai.com`...);
 - llm: also a caller-supplied `prompt` field read from the request, an `llm|ai|gpt|claude|model...->chat|complete|generate|ask(` call, or a call to a same-repo function (one hop, by name) whose own text shows an llm call;
-- send: email or SMS (a `/send` endpoint on a mail/sms host, sendgrid, mailgun, postmark, twilio, nodemailer, smtplib, SES, `Mail::send`, `mailer->send`, `send_mail(`);
-- upload: multer/busboy/formidable, `formData()`, `req.file(s)`, `request.files`, `UploadFile`, `get_data()`, `MultipartFile`, `FormFile`, or a Go `io.ReadAll|Copy(.., r.Body)`, or an `upload` route token;
+- send: email, SMS or bot message (a `/send` endpoint on a mail/sms host, sendgrid, mailgun, postmark, twilio, nodemailer, smtplib, SES, `Mail::send`, `mailer->send`, `send_mail(`, a `send...Email(` or `send...Sms(` call, `sendMessage` on a bot, telegram or slack receiver);
+- upload: multer/busboy/formidable, `formData()`, `req.file(s)`, `request.files`, `UploadFile`, `get_data()`, a NestJS `FileInterceptor` with no `fileSize` limit in the call, `MultipartFile`, `FormFile`, or a Go `io.ReadAll|Copy(.., r.Body)`, or an `upload` route token;
 - search: a `search` route token; export: an `export` or `report` route token;
 - page-size: `limit`, `pageSize`, `page_size`, `per_page` or `perPage` read from the query string in a handler with no `min`/`max`/`clamp`/`le=`/`MAX_` cap anywhere in it.
 Evidence is read per handler (attempt_limit_map.scoped): limit code inside the handler, or at module level, covers it (an import, require, `use` line or PHP property or constructor-parameter declaration that only names a limiter library is not evidence; a Go `.Use(limiter)` inside a `Route(`/`Group(` closure covers only the routes registered in that closure, a root-level Use covers the package); code inside another handler, or in a helper function only
@@ -36,13 +36,15 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from attempt_limit_map import covered, declend, defs, pkgroot, regskips, shown, spans, units, walk  # noqa: E402
 from route_auth_map import pymask, read  # noqa: E402
-from tenant_scope_check import lineno, mask  # noqa: E402
+from tenant_scope_check import close_of, lineno, mask  # noqa: E402
 
 LLM = re.compile(r"chat\.completions|\.messages\.(?:create|stream)|\.responses\.create|\bgenerate(?:Text|Object)\s*\(|\bstream(?:Text|Object)\s*\(|api\.(?:openai|anthropic|groq|mistral|cohere|elevenlabs)\.|"
                  r"generativelanguage\.googleapis|api\.replicate\.com|"
                  r"(?:\b(?:req|request|body|json|data|payload|form|POST|args|params|query|input|FormValue|getParameter)\b[^\n]*?[.\"'\[(]\s*|@Request\w+[^\n]*\b)prompt\b|\b(?:OpenAI|Anthropic|AsyncOpenAI|AsyncAnthropic|Groq|Cohere|Replicate)\s*\(|ChatCompletion|\bgenerate_content\s*\(|\b(?:llm|ai|gpt|claude|gemini|openai|anthropic|model)\w*\s*(?:->|\.)\s*(?:chat|complete|completion|generate|ask|invoke)\s*\(|\.invoke\(\s*\{?\s*(?:messages|prompt)", re.I)
 SEND = re.compile(r"https?://[^\s\"'`]*(?:mail|sms|email)[^\s\"'`/]*/[^\s\"'`]*send|\b(?:sendgrid|mailgun|postmark|twilio|nodemailer)\b|\bapi\.resend\.com|\bsmtplib\b|\bsmtp\.SendMail\s*\(|\b(?:SESClient|SendEmailCommand|SendRawEmail)\b|"
-                  r"\b(?:Mail|Mailer)::(?:to|send|raw)\b|\bmailer\s*(?:->|\.)\s*send\s*\(|\bSmtpClient\b|\bsend_mail\s*\(|\bsendMail\s*\(|\b\w*[mM]ail\w*\.send\s*\(|\.createTransport\s*\(", re.I)
+                  r"\b(?:Mail|Mailer)::(?:to|send|raw)\b|\bmailer\s*(?:->|\.)\s*send\s*\(|\bSmtpClient\b|\bsend_mail\s*\(|\bsendMail\s*\(|\b\w*[mM]ail\w*\.send\s*\(|\.createTransport\s*\(|"
+                  r"\bsend\w*(?:Email|SMS)\s*\(|\b\w*(?:bot|telegram|slack)\w*\??\.(?:\w+\??\.)?send(?:Chat)?Message\s*\(", re.I)
+INTERCEPT = re.compile(r"\b(?:(?:Any)?Files?|FileFields)Interceptor\s*\(")  # NestJS upload; a literal `fileSize` limit in the call clears it
 UPLOAD = re.compile(r"\b(?:multer|busboy|formidable|multiparty)\b|\.formData\s*\(|\breq\.files?\b|\brequest\.files\b|\bUploadFile\b|\bupload\.(?:single|array|any|fields)\b|\brequest\.get_data\s*\(|\bMultipartFile\b|\brequest\.FILES\b|\.FormFile\(|\bParseMultipartForm\b|\b(?:io|ioutil)\.(?:ReadAll|Copy)\([^)\n]*\b(?:r|req|request)\.Body\b")
 SIZE = re.compile(r"(?:query|searchParams|args|params|Query|(?-i:GET|POST)|FormValue|getParameter)[^\n]*\b(?:limit|pageSize|page_size|per_page|perPage)\b|\b(?:limit|pageSize|page_size|per_page|perPage)\b[^\n]*(?:req\.query|searchParams|request\.args|Query\()|@RequestParam[^\n]*\b(?:(?:int|long|Integer|Long)\s+(?:limit|pageSize|page_size|per_page|perPage)\b|(?:limit|pageSize|page_size|per_page|perPage)\s*:\s*(?:Int|Long)\b)", re.I)
 SIZEP = re.compile(r"@RequestParam[^\n]*\b(?:(?:int|long|Integer|Long)\s+size|size\s*:\s*(?:Int|Long))\b")
@@ -172,6 +174,9 @@ def kinds(text, route):
     if LLM.search(text): k.add("llm")
     if SEND.search(text): k.add("send")
     if UPLOAD.search(text): k.add("upload")
+    for x in INTERCEPT.finditer(text):
+        e = close_of(text, x.end() - 1)
+        if "fileSize" not in text[x.end():e if e > 0 else None]: k.add("upload")
     z = SIZE.search(text) or (len(re.findall(r"(?<![\w.\"'])size\b(?![\"'])", text)) > 1 and SIZEP.search(text))  # a bare `size` parameter counts only when the body uses it (not a quoted "size" or a `.size` property)
     if z and not CAP.search(text) and not cmp_cap(text, z): k.add("page-size")  # any cap in the handler (a multi-line `Query(..., le=200)` too) clears it
     return sorted(k)

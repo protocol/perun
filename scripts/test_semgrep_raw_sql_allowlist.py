@@ -4,6 +4,7 @@ constant Set/array membership check that exits (or wraps the query), or came fro
 literals (a constant-map lookup with a literal fallback), is not reported; unchecked request input, and a check on a different
 variable, still are. Fixtures use `// ruleid:` / `// ok:` and `# ruleid:` / `# ok:` (the NEXT line must / must not be a finding);
 names are fictional. RULES=<dir|file> checks another copy. Without semgrep this prints SKIP."""
+# semgrep-live-test
 import json, os, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

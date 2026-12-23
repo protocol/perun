@@ -174,6 +174,20 @@ def run_cases(cs):
     return [run_case(c) for c in cs]
 
 
+def shard(cases, spec):
+    """The cases of shard `spec` ("i/n", 1 <= i <= n), in list order; None (SHARD unset) is every case. Hub cases and the
+    others are sliced separately, so each leg gets its share of the slow serial chain. Anything else exits non-zero."""
+    if spec is None:
+        return cases
+    m = re.fullmatch(r"(\d+)/(\d+)", spec)
+    i, n = (int(m[1]), int(m[2])) if m else (0, 0)
+    if not 1 <= i <= n:
+        sys.exit(f"FAIL: bad SHARD {spec!r}, want i/n with 1 <= i <= n")
+    groups = [[k for k, c in enumerate(cases) if c["tool"].startswith("hub:") is h] for h in (True, False)]
+    keep = {k for g in groups for k in g[i - 1::n]}
+    return [c for k, c in enumerate(cases) if k in keep]
+
+
 def main():
     """Run every case and print one line per kind in case order, then the ok/fail/skip summary; return 1 on a fail, no
     seed run, or a skip under REQUIRE_SEMGREP=1. Cases run concurrently in threads (their work is subprocesses), at most
@@ -182,7 +196,10 @@ def main():
     heavy scanners take a machine-wide lease (review_checks.sh lease_take waits REVIEW_LEASE_WAIT s, then runs degraded)
     and share on-disk caches (REVIEW_TRIVY_CACHE, REVIEW_OSV_DB_DIR, the grype DB), and review_checks.sh has no
     single-tool switch, so concurrent hub runs could degrade or contend. Output is collected per case and printed in
-    case order, so the log and the counts do not depend on SEED_JOBS."""
+    case order, so the log and the counts do not depend on SEED_JOBS. SHARD=i/n runs one slice (see shard())."""
+    every = CASES + [x for f in sorted(glob.glob(os.path.join(SEEDS, "cases.d", "*.json"))) for x in json.load(open(f))]
+    cases = shard(every, os.environ.get("SHARD"))  # first, so a bad value exits before any scanner runs
+    print(f"class seeds: running {len(cases)} of {len(every)} cases (SHARD={os.environ.get('SHARD', 'unset')})")
     if shutil.which("semgrep"):  # self-check: a broken semgrep run (missing target) must raise, never read as a miss
         try:
             semgrep(os.path.join(SEEDS, "vuln", "no-such-seed.py"), {"rule": "perun."})
@@ -190,7 +207,6 @@ def main():
             return 1
         except AssertionError:
             pass
-    cases = CASES + [x for f in sorted(glob.glob(os.path.join(SEEDS, "cases.d", "*.json"))) for x in json.load(open(f))]
     is_hub = [c["tool"].startswith("hub:") for c in cases]
     jobs = max(1, int(os.environ.get("SEED_JOBS") or os.cpu_count() or 1))
     with concurrent.futures.ThreadPoolExecutor(jobs) as ex:

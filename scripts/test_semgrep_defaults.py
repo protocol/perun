@@ -2,7 +2,8 @@
 """Tests for the bundled insecure-default rules in templates/semgrep-taint/defaults.yml.
 
 Each rule has seeded bad fixtures marked `ruleid: <id>` on the line before and a clean twin that must stay silent: recall 100%, zero hits
-on the twins. The live check needs semgrep and prints SKIP without it (CI installs none). All names and values are fictional."""
+on the twins. The live check needs semgrep and prints SKIP without it (CI sets REQUIRE_SEMGREP=1, which fails instead). All names and values are fictional."""
+# semgrep-live-test
 import json, os, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -560,6 +561,8 @@ CLEAN = {"app/clean.py": CLEAN_PY, "app/clean_cors.py": CLEAN_CORS_DJANGO, "app/
 SKIPPED = {"tests/bad.py": BAD_PY, "app/bad.spec.ts": BAD_JS}
 
 if not shutil.which("semgrep"):
+    if os.environ.get("REQUIRE_SEMGREP") == "1":
+        sys.exit("FAIL: REQUIRE_SEMGREP=1 but semgrep is not installed")
     print("SKIP: semgrep not installed; the live fixture check did not run")
     sys.exit(0)
 d = tempfile.mkdtemp()
@@ -572,6 +575,7 @@ try:
         want |= {(rel, i + 2, l.split("ruleid: ")[1]) for i, l in enumerate(lines) if "ruleid: " in l}
     run = subprocess.run(["semgrep", "--config", CFG, "--metrics=off", "--disable-version-check", "--json", "--quiet", "--", "."],
                          cwd=d, capture_output=True, text=True)
+    assert run.stdout.startswith("{"), f"semgrep printed no JSON (exit {run.returncode}): {run.stderr}"
     out = json.loads(run.stdout)
     got = {(r["path"], r["start"]["line"], re.search(r"perun\.(?:py|js)\..*$", r["check_id"])[0]) for r in out["results"]}
     # a multi-line try is reported at its first line; the annotation sits on the line before it

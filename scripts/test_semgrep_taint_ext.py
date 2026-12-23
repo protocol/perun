@@ -5,9 +5,11 @@ receiver, non-zero cap, each pattern shape) and perun.js.limiter-key-forwarded-h
 Fixtures are annotated like semgrep's own tests: a `// ruleid: <id>` comment marks the NEXT line as a required finding, an
 `// ok: <id>` comment marks the next line as one that must stay clean, and every unannotated line must stay clean too, whichever
 rule would report it. All names and values are fictional. RULES=<dir> checks another copy of the rules (used to show the cases
-fail without them). The live check needs semgrep and prints SKIP without it (CI installs none); the offline checks always run.
+fail without them). The live check needs semgrep and prints SKIP without it (CI sets REQUIRE_SEMGREP=1, which fails instead); the offline checks always run.
 `semgrep --validate` needs the network (it fetches a lint pack), so the live part loads the rules instead: a schema error makes
 semgrep report an error and exit non-zero, which a mutated copy below proves. Plain asserts."""
+# semgrep-live-test
+import sys
 import json, os, re, shutil, subprocess, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -239,11 +241,13 @@ if shutil.which("semgrep"):
     want = {(p, ln, rid) for p, body in FILES.items() for ln, rid in annotated(body, "ruleid")}
     assert got == want, ("unexpected", sorted(got - want), "missed", sorted(want - got))
 else:
+    if os.environ.get("REQUIRE_SEMGREP") == "1":
+        sys.exit("FAIL: REQUIRE_SEMGREP=1 but semgrep is not installed")
     print("SKIP: semgrep not installed; the live fixture check did not run, the offline checks below do")
 
 # Offline: severity, languages, message and test-path skip of each rule, the ponytail ceiling in the header, every pattern shape, and the
-# name, value and receiver regexes each rule carries (semgrep anchors metavariable-regex at the start, like Python's re.match). CI installs
-# no semgrep, so every guard the live fixtures prove is pinned here too: dropping one fails this file even when the live part is skipped.
+# name, value and receiver regexes each rule carries (semgrep anchors metavariable-regex at the start, like Python's re.match). A run without
+# semgrep skips the live part, so every guard the live fixtures prove is pinned here too: dropping one fails this file even when the live part is skipped.
 JS = open(os.path.join(RULES, "js.yml")).read()
 block = lambda src, rid: src.split(f"- id: {rid}\n")[1].split("\n- id:")[0]
 rx = lambda b, mv: re.search(r"metavariable: " + re.escape(mv) + r"\n\s+regex: (.*)", b).group(1)

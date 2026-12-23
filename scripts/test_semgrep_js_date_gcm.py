@@ -4,8 +4,9 @@
 Fixtures are annotated like semgrep's own tests: a `// ruleid: <id>` comment marks the NEXT line as a required finding, an
 `// ok: <id>` comment marks the next line as one that must stay clean, and every unannotated line must stay clean too
 (so must a copy of the date fixture under a test path). All fixture names and values are fictional. RULES=<file|dir> checks another copy of the rules (used to show the cases fail
-without them). The live check needs semgrep and prints SKIP without it (CI installs none); the offline checks always run.
+without them). The live check needs semgrep and prints SKIP without it (CI sets REQUIRE_SEMGREP=1, which fails instead); the offline checks always run.
 Plain asserts."""
+# semgrep-live-test
 import json, os, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -138,11 +139,13 @@ if shutil.which("semgrep"):
     want = {(p, ln, rid) for p, body in FILES.items() for ln, rid in annotated(body, "ruleid")}
     assert got == want, ("unexpected", sorted(got - want), "missed", sorted(want - got))
 else:
+    if os.environ.get("REQUIRE_SEMGREP") == "1":
+        sys.exit("FAIL: REQUIRE_SEMGREP=1 but semgrep is not installed")
     print("SKIP: semgrep not installed; the live fixture check did not run, the offline checks below do")
 
 # Offline: severities, the fix named in each message, the cipher regex (semgrep anchors metavariable-regex at the start, so
-# a bare `gcm$` matches nothing; Python's re.match anchors the same way) and structural pins on the rule text. CI installs no
-# semgrep, so every guard the live fixtures prove (round-trip suppression, test-path skip, authTagLength exemption, no
+# a bare `gcm$` matches nothing; Python's re.match anchors the same way) and structural pins on the rule text. A run without
+# semgrep skips the live part, so every guard the live fixtures prove (round-trip suppression, test-path skip, authTagLength exemption, no
 # variable-bound forms) is pinned here too: dropping one fails this file even when the live part is skipped.
 SRC = open(RULES if os.path.isfile(RULES) else os.path.join(RULES, "js.yml")).read()
 block = lambda rid: SRC.split(f"- id: {rid}\n")[1].split("\n- id:")[0]

@@ -7,6 +7,7 @@ Fixtures are annotated like semgrep's own tests: `// ruleid: <id>` (`# ruleid:` 
 `ok: <id>` marks the next line as one that must stay clean, and every unannotated line must stay clean too. All names and values are fictional.
 RULES=<dir> checks another copy of the rules. The live check needs semgrep: it prints SKIP and exits 0 without it, unless REQUIRE_SEMGREP=1
 (the real-hub CI job sets it), which fails instead. The offline pins always run. Plain asserts."""
+# semgrep-live-test
 import json, os, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

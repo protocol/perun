@@ -3,6 +3,7 @@
 template (jinja2.Template, Template, Environment.from_string, render_template_string) is a finding; a literal template with the data
 passed as render context stays clean. Fixtures use `# ruleid: <id>` (next line must be a finding) and `# ok: <id>` (next line must
 stay clean). Live check needs semgrep and prints SKIP without it. Fictional names only. RULES=<dir> checks another copy."""
+# semgrep-live-test
 import json, os, re, shutil, subprocess, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
