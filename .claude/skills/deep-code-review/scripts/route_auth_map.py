@@ -7,7 +7,7 @@ mutates state and never touches an identity check is reachable by anyone, and ge
 OF AUTHENTICATION: the scan only sees the call shapes listed below.
 
 1. Inventory every handler: Next.js app/**/route.(ts|tsx|js|jsx|mjs) exported GET/POST/PUT/PATCH/DELETE (function, const, destructured or re-exported),
-   pages/api/** (methods read from `req.method` checks, else ANY), "use server" exported async functions (METHOD ACTION), Express/Router/Hono/
+   pages/api/** whose text shows what could be a served export: a default export, `exports`, `export *`, `export =`, a destructured export, a request method, `action` or `loader` (methods read from `req.method` checks, else ANY), "use server" exported async functions (METHOD ACTION), Express/Router/Hono/
    Fastify `<receiver>.get|post|put|patch|delete|all("/path", ...)` (TS type arguments allowed: `app.post<{ Body: Widget }>("/path", h)`), raw node:http / fetch-handler dispatch (a file that calls `createServer(`,
    `Deno.serve(`, `Bun.serve(` or defines `fetch(request) {`: one handler per `if (pathname === "/x" && req.method === "POST")` branch or `switch (pathname) { case "/x": ... }` case, either operand order,
    `url.pathname`, a `pathname` variable or `req.url`, a path literal or a same-file `const X = "/x"`; the method comes from the condition, the block or an enclosing `if`, and a branch with no method test, a branch in a class that is not `export default class` (a Durable Object), a `startsWith` or regex dispatch and an imported path constant are not seen; identity evidence before the dispatch in the enclosing function counts, an earlier branch's block does not), FastAPI `@x.get(...)` and Flask `@x.route(..., methods=[...])` decorators, NestJS `@Controller('prefix' | { path })` classes with `@Get|Post|Put|Patch|Delete|All|Head|Options('path' | ['a', 'b'])` members (`@UseGuards(X)` on the member or class is the evidence, a Throttler or RateLimit guard is not, `@Public()`-style decorators read `public`, `none` otherwise; a repo that wires a non-rate-limit `APP_GUARD` or `useGlobalGuards(` reads `global guard, unverified` for the unguarded ones; a constant path reads `{?}`); in those classes a ts-rest member (`@Api(server.route.x)`, `@TsRest(contract.x)`, `@TsRestHandler(c.x)`) is one row with the same guard evidence, METHOD and path read from the scanned contract (`name = x.router({ x: { method: 'PUT', path: '/v1/a/:id' } })`, a `${...}` reading `{?}`), else route `contract:x` (method `ANY` unless the entry names one; never guessed). A coverage line counts the files with a `@Get(`-style or ts-rest decorator this scan emitted no row for.
@@ -113,6 +113,9 @@ HDR = re.compile(r"header|authorization", re.I)
 TEST = re.compile(r"\.(?:test|spec)\.|(?:^|/)(?:__tests__|tests?|e2e)/|(?:^|/)(?:test_[^/]*|[^/]*_test|conftest)\.py")
 NAPP = re.compile(r"(?:(.*)/)?app/(?:(.*)/)?route\.(?:[tj]sx?|mjs)$")
 NAPI = re.compile(r"(?:(.*)/)?pages/(api/.+)\.(?:[tj]sx?|mjs)$")
+SVERB = "(?i:GET|HEAD|OPTIONS|POST|PUT|PATCH|DEL|DELETE|ALL|ACTION|LOADER)"
+SNAMES = r"\{(?:(?!\bexport\b)[^}])*\b(?:default|" + SVERB + r")\b"  # an export or destructuring name list; it stops at the next `export`, so the search stays linear
+SERVED = re.compile(r"\bexport\s*(?:default\b|=|\*|(?:(?:async\s+)?function|const|let|var)\s*(?:" + SVERB + r"\b|[\[{])|" + SNAMES + r")|\bexports\b(?!\s*:)|,\s*(?:GET|HEAD|OPTIONS|POST|PUT|PATCH|DELETE|ALL)\s*[=:]")  # a pages/api file that shows none of these, masked or raw, serves nothing: no route. action/loader: a React Router API route
 MWF = re.compile(r"(?:middleware|proxy)\.[jt]s")
 REFUSE = re.compile(r"""\bstatus[:(]\s*40[13]|Response\(\s*["'](?:Unauthorized|Forbidden)|\.code\(\s*40[13]|\bstatusCode\s*=\s*40[13]|\.(?:unauthorized|forbidden)\(""")  # a middleware or hook that can answer 401/403 gates what it covers, whatever its check is called
 FWD = re.compile(r"""(?:^|[{,])\s*["']?authorization["']?\s*:|Bearer\s*\$\{|Bearer\s*["'`]\s*\+|(?<!res)(?<!response)\.set\(\s*["']authorization""", re.I | re.M)  # a credential forwarded in an outbound call: the upstream verifies it (object-key position only, so a string "authorization: none" is no forward; res.set is a response header)
@@ -918,6 +921,7 @@ FWDROWS = set()  # (file, line) of handlers whose span forwards an Authorization
 BODY = {}  # (file, line) -> the handler's own and helper text with strings kept, filled by analyze() for --privileged
 NESTCTX = {}  # (file, line) of a NestJS member -> (class decorator text, {name: type name}), filled by analyze() for --privileged's ownership rows
 CLS = {}  # @Injectable class name -> the files that define it (a name two files define reads both), filled by scan() for --privileged's ownership rows
+DROPPED = set()  # pages/api files of the last scan() that serve nothing, so have no row
 SKIPPED = []  # (file, first line) of each JS/TS file with a route-like decorator on a line no row came from, filled by scan()
 
 
@@ -941,6 +945,7 @@ def analyze(rel, raw, mws, sites=None, hooks=None, glob=False):
     else:
         n, p = NAPP.match(rel), NAPI.match(rel)
         if n: next_hs(m, nroute(n.group(2) or ""), n.group(1) or "", hs, gone, fn)
+        elif p and not (SERVED.search(m) or SERVED.search(raw)): DROPPED.add(rel)  # raw too: mask() can lose its place after a regular expression or a nested template
         elif p:
             segs = p.group(2).split("/")
             d = re.search(r"^(?:export\s+default|module\.exports)", m, re.M)
@@ -999,6 +1004,7 @@ def read(root, rel):
 
 
 def scan(root):
+    DROPPED.clear()
     files, mf = [], set()
     for dp, dn, fn in os.walk(root):
         dn[:] = sorted(d for d in dn if d not in SKIP_DIR)
@@ -1034,6 +1040,7 @@ def scan(root):
             for f, site in sites: cov.setdefault(f, []).append(site)
         if NAPP.match(rel) or NAPI.match(rel) or (PYDEC if rel.endswith(".py") else JSPRE).search(raw) or not rel.endswith(".py") and (NEST.search(raw) or SRV.search(raw)): todo.append((rel, raw))
     for rel, raw in todo: rows += analyze(rel, raw, mws, cov.get(rel), own.get(rel), app_of(rel, mf) in glob)
+    DROPPED.difference_update(r[0] for r in rows)  # another reader (NestJS, Express) gave the file a row
     got = {(r[0], r[1]) for r in rows}
     SKIPPED[:] = [(f, l[0]) for f, ls in sorted(deco.items()) for l in [[x for x in ls if (f, x) not in got]] if l]
     return sorted(rows), len(todo)
@@ -1041,7 +1048,7 @@ def scan(root):
 
 def coverage():
     """The coverage line for the last scan(): how many JS/TS files hold a route-like decorator (`@Get|Post|...(`, a ts-rest `@Api|TsRest|TsRestHandler(ref)`) on a line with no row, and the first few."""
-    return "coverage: %d file(s) with route-like decorators this scan skipped%s" % (len(SKIPPED), "".join(" %s:%d" % (cl(f), ln) for f, ln in SKIPPED[:3]) + (" ..." if len(SKIPPED) > 3 else ""))
+    return "coverage: %d file(s) with route-like decorators this scan skipped%s" % (len(SKIPPED), "".join(" %s:%d" % (cl(f), ln) for f, ln in SKIPPED[:3]) + (" ..." if len(SKIPPED) > 3 else "")) + ("; %d pages/api file(s) with no served export have no row:%s%s" % (len(DROPPED), "".join(" " + cl(f) for f in sorted(DROPPED)[:3]), " ..." if len(DROPPED) > 3 else "") if DROPPED else "")
 
 
 GOCH = r'((?:\.(?:With|Use)\((?:[^()]|\([^()]*\))*\)|\.(?:Group|PathPrefix)\(\s*"[^"]*"\s*\)|\.Subrouter\(\))*)'  # a call chain between receiver and route call: x.With(mw).Group("/a").Get(...)
@@ -1690,6 +1697,7 @@ def main(argv):
     rows, files = scan(a[0])
     if "--privileged" in argv[1:]:
         pv = privileged(rows)
+        if DROPPED: print(coverage(), file=sys.stderr)  # the files left out have no PRIV, OWN or MASS row either
         print("heuristic; %d privileged routes with authentication but no role check; silence is not proof" % len(pv), file=sys.stderr)
         for r, why in pv: print(cl("%s:%d: PRIV: %s %s auth=%s (%s)" % (*r[:2], *r[2:], why)))
         ow = ownership(rows, a[0], {(r[0], r[1], r[3]) for r, _ in pv})
