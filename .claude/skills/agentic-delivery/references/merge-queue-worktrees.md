@@ -1,6 +1,6 @@
 # Fast agentic delivery — merge-queue cadence and train landing
 
-Read this when: draining a ready queue or a single merge seat, landing a train (`merge_train.py`, `train_land.sh`, `land_train.sh`, the review gate), scoping an auto-merger, hitting a permission asymmetry or a human-run escape hatch, staggering ready-flips, rebasing a moving base under stacked lanes, offloading a heavy gate to CI, an opt-in throughput lever, the window's not-red admission check, an independent-PR queue cascade, draft-gated heavy checks, fleet delivery rules (footprint-sized trains, one merge at a time), or an OOM-killed train.
+Read this when: draining a ready queue or a single merge seat, landing a train (`merge_train.py`, `train_land.sh`, `land_train.sh`, the review gate), scoping an auto-merger, hitting a permission asymmetry or a human-run escape hatch, staggering ready-flips, rebasing a moving base under stacked lanes, offloading a heavy gate to CI, an opt-in throughput lever, the window's not-red admission check, an independent-PR queue cascade, draft-gated heavy checks, fleet delivery rules (footprint-sized trains, one merge at a time), an OOM-killed train, a union built on a base about to move, or a job that waits for a heavy slot only to fail in seconds.
 Part of the `fast-agentic-delivery.md` ledger (index and sources there); an "above"/"below" pointer to a missing section is in `red-gate-triage.md` or `worktree-isolation.md`.
 
 ---
@@ -125,6 +125,10 @@ user-executed shell prefix — e.g. Claude Code's `! <command>` — that command
 agent's own auto-mode classifier: a legitimate escape hatch, **not** permission-laundering, because the human
 issues it — the agent must not run the prefix itself or re-route the denied action through any agent-controlled
 path) or one GUI action, surfaced prominently and repeated, not buried under status ticks.
+**Keep any line a human pastes short** (under the terminal width): a wrapped paste can put a newline right after a
+`>` redirect and fail before anything runs. A longer command goes into a script file checked with `bash -n`, its
+full content shown in the same message (nothing hidden), and the human gets one short line, `bash <path>` (with the
+host's `!` prefix where it has one).
 **Make the one action a query the human can re-run, not a snapshot list that goes stale.** A command hard-coded
 to today's green PR numbers is correct once and wrong an hour later, forcing a re-issued command every batch —
 the repeated pinging this section exists to stop. Hand over a **self-updating, idempotent** command instead:
@@ -211,6 +215,8 @@ queue) — this is the check's **threshold** (which base state admits the next m
 not-red threshold applied at whatever cadence — they do not overlap. It is exactly as narrow as the
 serial-fallback carve-out already states: wait for the base between merges only where a true dependency stack
 cannot share one union.
+
+**Pre-check the union while the heads wait.** `scripts/union-check.sh --base REF HEAD...` cherry-picks every waiting head into one throwaway detached tree (a conflicting head is printed `CONFLICT` and skipped), runs the whole-repo gate battery once, and pins each failure by re-running it on REF plus each head alone (`gate FAIL union-only`, `gate FAIL <head>` or `gate FAIL base`). A union-only failure is re-run once per head with that head left out, naming each head it needs with its partners (`gate FAIL <head> with <partner>`); post that line on each named change. It never pushes or deletes; it prints the tree path for you to remove. Run it again after each landing round; the train stays the authority.
 
 **🚩** a seat that requeries the base's full check suite to **green** before admitting each next member — paying
 a base-CI cycle per merge inside what was supposed to be one draining window — or a batch that closes with no
@@ -304,6 +310,46 @@ instead of risk.
 default job invocation passes `--affected` (or equivalent) — the merge got credited; the wiring, which is what
 would have actually moved the number, did not happen.
 
+## Affected-only test selection by import graph misses tests that read repo files by path string
+
+A fast gate or train that runs only the tests "affected" by an import graph skips every test that reads a repo
+file by path string: doc pins, ledgers, fixtures, size budgets. Edit such a file and the importing code is
+unchanged, so the pinning test is never selected, goes unrun, and the base turns red on the next full run.
+
+1. The selector also picks any test whose source contains a changed file's repo path (a plain substring match on
+   the repo-relative path), in addition to the import-graph picks.
+2. Unsure → full suite: a changed file the selector cannot map, or a selector error, runs everything. A per-change check that caps its run (first N entries) must never cap that fallback list, which is in directory-walk order and ignores the change: run the full suite, or skip visibly and print the reason.
+3. A base-red fix rides a solo train, never inside a full train, so the red base is cleared by one change that
+   is itself fully tested rather than hidden among other members.
+4. Judge each selected test's failure against a base-branch run: one already red on the base is reported as pre-existing and does not refuse the change.
+
+**🚩** a green affected-only run on a diff that edits a doc, ledger or fixture, while the full suite on the
+same tree is red.
+
+## A heavy slot guards the contended stage, not the whole train
+
+A per-kind slot (or lease) held from the start of a train to its end serializes trains on an idle host: the setup, union
+build and lint stages do not contend for anything. Scope the slot to the stage that does (the browser or e2e run, one shared
+database, one port range) and take it per stage with a bounded wait; `stage_run.py` is per stage (`train-verify`,
+`train-browser`, each re-run), and `train_land.sh` drops its exclusive lease while it waits for a full slot. Check that a new
+gate takes its lease around the contended command, not around the whole script.
+
+**🚩** two trains queued on a host with idle cores because one holds a slot across stages that share nothing.
+
+Cap live heavy trains, not just workers per train: a Kanban WIP limit on the contended stage, since by Little's Law lead time = work in progress / throughput, so extra concurrent trains past the host's capacity lengthen every train's wall time (a measured peer ran 5 at once, load1 113, a 25-min suite blew its 60-min box, landings fell to 6/day). Policy `train_gate` (`shadow` default logs WOULD-BLOCK, `enforce` holds; `heavy_trains`, default 1) lets one `train-browser` stage plus one prepared train run; the rest wait before compile/unit.
+
+## Around the heavy slot: cheap checks before the wait, a settled base after the grant
+
+The slot stays scoped to the contended stage (above), widened only by the bounded wait and the compose of the second rule below; these rules fix what runs before the wait and which base the tested union sits on.
+
+- **Cheap preconditions run before the queue for the slot.** Mergeability, receipts present, base fresh and lint fail in seconds and need no slot, so a job should never wait for the slot only to fail in seconds. It is the cheapest-first order of `merge-operations.md`, placed ahead of the slot queue. A base that was fresh before queueing can still move during the wait, so this check does not replace the next rule.
+- **Compose the tested union after the grant, once the previous holder's landing has settled.** A slot is released when the heavy stage ends, before its holder lands, so a union composed earlier sits on a base that is about to move and the next job spends its whole stage on a union that no longer matches the base it will land on. Take the slot, wait (bounded) until the previous holder's landing has settled, landed or abandoned (its `perun/train-stage` has left `landing`, below), then compose on the base as it now stands and run the contended command. The slot sits idle during that wait, so bound it to one landing, not a stage, and let the next rule catch an expiry. A union composed earlier for the cheap checks is provisional: recompose it when the base head differs. Installs and build caches that do not depend on the union stay outside the slot; the compose, then any build step that needs the union, run inside the grant.
+- **End the stage early when the base moves on a path the union touches.** While the stage runs, compare the base head with the one the union was composed on. If it moved and the new commits change a file a member also changes, end the stage and recompose instead of running to a green for a base that has gone; a move on paths no member touches does not end it. That decides only when to abort the stage: landing still needs the proven base (`merge-operations.md`, "Merge only onto the base the union proved"), because disjoint paths do not carry a green to a new base (a rename in a file no member edits can break a call from a file a member does edit). This also catches a landing the bounded wait missed.
+
+**Shipped versus doctrine.** `train_land.sh` waits out a landing train's push lock once, at train start; its union comes from the verify stage, the browser slot is granted afterwards, and nothing recomposes or compares the base head after the grant, so the recompose and the mid-stage compare are doctrine only. At land time `land_train.sh` only prints a `WARN` when the base moved and then merges each PR pinned to its own head, so a non-split train lands onto a moved base unless repo-side branch protection refuses it (a split half refuses: `CANT leaf`). That falls short of "Merge only onto the base the union proved" (`merge-operations.md`): compare the base head before the land step until a script does.
+
+**🚩** a job queued for the browser slot that then fails on lint or a missing receipt; a heavy stage that ran to green and then found its union's base had moved.
+
 ## CI-offload the heavy gate by default — lane weight, not lane count, drives memory cost
 
 A lane that runs a project's full local aggregate gate — a real build plus the complete browser/E2E suite plus
@@ -363,6 +409,11 @@ GitHub token, so the gate logs "same-account review: run-id separation only"), a
 signature. Policy key `review_gate` in `.perun/policy.json`: `warn` (default; **warn-only for this release**, prints a
 WARN and merges anyway), `enforce` (skips the PR; `land_train.sh` prints `REFUSE #N no independent review`), `off`
 (opt out). Expect `enforce` to become the default in a later release.
+Policy key `lockfile_skip_review` (`on|off`, default `off`): with `on`, `review_gate.py check <pr> --head SHA --audit-clean` passes a PR with no
+receipt when every changed file (and every rename source) is a lockfile from a fixed list (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`,
+`poetry.lock`, `Cargo.lock`, `Gemfile.lock`, `go.sum`, `uv.lock`, `composer.lock`, matched by exact basename), the PR's current head equals `--head`,
+and the PR has fewer than 100 files; any other case fails closed to the normal receipt check. `--audit-clean` is the caller's assertion that
+the dependency audit diff for that head is clean; the gate does not run the audit.
 
 ## Releases publish right after each land, from the lander's box, not a CI runner
 
@@ -396,3 +447,17 @@ post prints `WARN ... NOT posted`). Once, in the repo's branch protection or a r
 `perun/train-gate` as a required status check; nothing here creates it. Then only train-verified heads can merge.
 `operating_selfcheck.py --base <branch>` prints `WARN: train-gate` when the base does not require it, and
 `COULD_NOT_CHECK` (never green, never "not required") when protection or rulesets cannot be read; it matches the name only.
+
+**Judge a red union by new failures, admit into a red main by touched test, publish stages from the queue process.** `merge_train.py verify --rerun-cmd CMD --vs-base` re-runs only the union's failing ids on the base commit; ids that also fail there are `KNOWN-RED` (not this train's fault) and a base run that errors fails closed. `--admit-red` (verify, merge) lets a red main still take a PR that touches a test failing on the base (changed file equal to the id's path, or a `Fixes: <id>` commit line); never decide by PR title. `train_land.sh` calls `merge_train.py stage` (the queue process, not the agent session) to post commit status `perun/train-stage` on each head: `<stage> run=<id> at=<epoch> eta<=Ns`, stages queued, gating, landing, done, failed, skipped (exit 0, not landed), deferred (exit 4 or 5; retry later); an admitted id that still fails on the union rejects it. A second host reads `gh api repos/OWNER/NAME/commits/<sha>/statuses`; a stale `at=` on a non-terminal stage means the queue died and the PR can be re-queued. `TRAIN_STAGES=0` opts out; a failed post is a WARN.
+
+**Trains self-limit; external stops are human-only in agent hosts.** An agent host refuses agents that kill or cancel a running workload, so a train bisecting a red base can run for hours until a human steps in. `train_land.sh` therefore stops itself: a wall-clock budget (`train_budget_min`, default 90) and a cap on whole gate rounds (`train_max_bisect_rounds`, default 8; the first gate plus split halves, not per-PR bisect steps), each stage timeout clamped to the budget left. On exhaustion it releases its locks and leases, prints the culprit-suspect PRs and exits 5 (DEFER; exit 4 stays "lease held, nothing built"); `BASE_RED_FAILFAST=enforce` ends a train on a red base at once with no bisect (default `shadow` until replay evidence). `merge_train.py verify` takes `--budget-min` (default `$TRAIN_BUDGET_MIN`, else policy `train_budget_min`) and `--max-rounds` with the same exit 5.
+
+**Gate budgets: one source, derived, checked.** Don't hard-code per-entry-point budgets. The train entry points (`train_land.sh`, `merge_train.py verify`) share `train_budget_min`; other entry points to the same gate (manual, pool) should read one shared default too. A subset scope has its own entry in policy `train_scope_budgets` (`{scope: {"budget_min": N, "stages": [timing names]}}`): `merge_train.py verify --scope NAME` takes that budget instead of the full-suite number (an unknown scope is a usage error; `--budget-min` and `$TRAIN_BUDGET_MIN` still win). Before the run it compares the budget with the sum of this host's p95 for those stages (rows with stage `train` in `pipeline-timings.tsv`, or `$PIPELINE_TIMINGS`; the full suite sums every recorded train name) and prints "WARN: predicted 73 min ... > 60 min budget"; no record or a stage without rows prints "not checked" and keeps the policy value, never a guess; an unreadable record is a usage error. It warns, it does not refuse. Still prose: the manual entry point's own default, the widen-to-full-suite switch inside a gate runner, a hand-off to a host that fits, and predicted/actual minutes in the receipt.
+
+**Roll pipeline-script updates by draining, not killing.** CI pins the pipeline definition per run; for a train what is pinned is the `train_land.sh` private copy and the loaded `merge_train.py`, while helper scripts (`land_train.sh`, `perun_policy.py`, gate commands) are re-invoked fresh from disk. A running train therefore finishes and lands on its own version; `STALE_SELF_EXIT=enforce` is checked only before a gate starts (a shadow log for an edit made mid-bisect now appears at the next cycle start). An urgent stop is explicit (`touch <log>.cancel` for `train_land.sh`, honored at every tick and right before landing; `<run-id>.stop` for `merge_train.py`, honored in every poll and gate; both exit 6) and belongs to the human operator or an owner-approved tool, never an agent cancelling a peer's train.
+
+**A fixes-only train lands only if its union fixes every red title on the base.** `train_land.sh` reads a `FIX_MAP` (`<pr><TAB><red title>` per line) against the base's red set (`BASELINE_FAILS`); a red title with no fix PR in the batch is uncovered, so no train starts: it prints those titles (lane them first) and exits 4 (DEFER). `FIXES_COVER` is `shadow` by default (logs the would-DEFER), `enforce` acts. It checks coverage only; fixes-first ordering is `feeder_order.py`.
+
+## A train that drops a PR records the refusal on the PR, bound to the head sha — no re-ride at the same head
+
+Invariant: when the train parks a PR (bisect culprit, failed check), `merge_train.py park()` posts a PR comment whose first line is `perun-train-refused: <full head sha>`; admission (`eligible()` -> `refused()`) skips any PR whose comments carry that exact line for its current head. Same head, same verdict: the PR is not re-ridden into the next train. A new push changes the head, the old line no longer matches, and the PR is admitted again (the GitHub merge-queue / Bors dequeue rule). Only comments by the authenticated `gh` user count (any commenter could otherwise block a re-ride; an unknown login falls back to counting all, toward refusing), and the reason text is stripped of @mentions and markdown links. The comment survives a lost local state file, so a second runner sees the refusal too; if it cannot be posted after one retry the train prints `REFUSAL-NOT-RECORDED`. A refusal for a transient cause (flaky check) is lifted without a push by commenting `perun-train-cleared: <full head sha>`. Unverified: whether `gh pr list --json comments` pages past its nested-list cap on a very busy PR; the local state file is the backstop. Pinned by `scripts/test_train_refusal.py` (drop at X, refused at X, allowed at Y).

@@ -86,6 +86,19 @@ def _cache_write():
         pass
 
 
+def _gh_fix(repo):
+    """The gh fix text. When the settings we can read already list a gh exclusion, say so: a script cannot use that
+    exclusion, so repeating the entry would send the reader in a circle. Unreadable settings give the default text."""
+    default = 'add "gh *" to sandbox.excludedCommands (sandbox_preflight.py rule: gh)'
+    try:
+        import sandbox_preflight as sp  # sibling module
+        listed = sp._covers(sp._effective(Path(repo), Path.home())["exclude"], "gh *")
+    except Exception:  # noqa: BLE001 - settings unreadable: keep the default advice
+        return default
+    return ("gh is listed in excludedCommands, but a script cannot use that exclusion; run `gh api rate_limit` as its own "
+            "command. If that passes, run gh that way; if it fails, the exclusion is not working") if listed else default
+
+
 def checks(repo):
     """(name, callable that raises on failure, plain-English cause, exact fix) for each probe."""
     return [
@@ -100,7 +113,7 @@ def checks(repo):
          'add "~/.cache" to sandbox.filesystem.allowWrite'),
         ("gh", lambda: _tool(["gh", "api", "rate_limit"], block=r"x509|OSStatus|certificate verif|tls handshake|\": forbidden"),
          "gh fails TLS verification under macOS Seatbelt, or the sandbox proxy refuses its API host",
-         'add "gh *" to sandbox.excludedCommands (sandbox_preflight.py rule: gh)'),
+         _gh_fix(repo)),
         ("chromium", _chromium, "headless Chromium cannot launch (it needs macOS XPC/Mach services)",
          'add the browser command you run (for example "playwright *") to sandbox.excludedCommands (sandbox_preflight.py rule: browser)'),
         ("postgres", lambda: _tool(["psql", "-h", "127.0.0.1", "-w", "-c", "select 1"], block=r"not permitted|failed: permission denied",

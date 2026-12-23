@@ -1,4 +1,4 @@
-Read this when reviewing a small DIFF (the fast path in SKILL.md), before the first read or command.
+Read this when reviewing a small DIFF (the fast path in SKILL.md), after step 0, before other reads.
 Read/output budget for the fast path; it never skips a security check in SKILL.md.
 
 - `git diff --stat -p` is the one patch read; do not re-run it per file.

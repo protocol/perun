@@ -124,6 +124,11 @@ DEFAULT_QUIET_MINUTES = 20.0
 DEFAULT_SAMPLE_SECONDS = 0.5
 
 
+OWN_TREE_ONLY = "occupancy scope: own process tree only"
+# pid -> parent pid from lsof's R field, refilled by each lsof scan; a pid with no R field is absent.
+PPIDS = {}
+
+
 def _pid_alive(pid: int) -> bool:
     """True iff a process with this pid exists (see the zombie caveat above)."""
     try:
@@ -138,16 +143,20 @@ def _pid_alive(pid: int) -> bool:
 
 
 def _cwd_pids_via_lsof(root: str):
-    """pids whose cwd resolves inside `root`, via `lsof -a -d cwd -F pn`.
+    """pids whose cwd resolves inside `root`, via `lsof -a -d cwd -F pnR` (R = parent pid, kept in PPIDS).
 
-    Returns (pids, None) on a scan that succeeded, or (None, reason) when the
+    Returns (pids, note) on a scan that succeeded, or (None, reason) when the
     scan is blind: lsof erroring, timing out, or not seeing this process's own
-    pid (the canary that the scan saw this user's processes at all).
+    pid (the canary that the scan saw this user's processes at all). `note` is
+    None, or OWN_TREE_ONLY when every live process lsof listed is this
+    process's own ancestor or descendant (a per-command sandbox hides all
+    others, so "no foreign process" was not actually checked).
     """
+    PPIDS.clear()
     try:
         # cwd="/" so lsof never lists itself as a process inside the lane.
         proc = subprocess.run(
-            ["lsof", "-a", "-d", "cwd", "-F", "pn"],
+            ["lsof", "-a", "-d", "cwd", "-F", "pnR"],
             capture_output=True, text=True, timeout=10, cwd="/",
         )
     except subprocess.TimeoutExpired:
@@ -170,20 +179,45 @@ def _cwd_pids_via_lsof(root: str):
                 pid = None
                 continue
             seen.add(pid)
+        elif tag == "R" and pid is not None and value.isdigit():
+            PPIDS[pid] = int(value)
         elif tag == "n" and pid is not None and same_tree(value, root):
             pids.add(pid)
     if os.getpid() not in seen:
         return None, "lsof ran but did not see this script's own process"
-    return pids, None
+    others = {p for p in seen - process_ancestors() - _descendants() if _pid_alive(p)}
+    return pids, (None if others else OWN_TREE_ONLY)
+
+
+def _descendants(pid=None):
+    """Live descendant pids of `pid` (default: this process) from one `ps -axo pid=,ppid=`; empty when ps fails."""
+    pid = os.getpid() if pid is None else pid
+    try:
+        out = subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    kids = {}
+    for line in out.splitlines():
+        f = line.split()
+        if len(f) == 2 and f[0].isdigit() and f[1].isdigit():
+            kids.setdefault(int(f[1]), []).append(int(f[0]))
+    found, todo = set(), [pid]
+    while todo:
+        for k in kids.get(todo.pop(), ()):
+            if k not in found:
+                found.add(k)
+                todo.append(k)
+    return found
 
 
 def _cwd_pids_via_proc(root: str):
-    """Linux fallback: read /proc/<pid>/cwd. Same (pids, None) / (None, reason) contract as lsof."""
+    """Linux fallback: read /proc/<pid>/cwd. Same (pids, note) / (None, reason) contract as lsof, including OWN_TREE_ONLY
+    when every readable process is this process's own ancestor or descendant."""
     try:
         entries = os.listdir("/proc")
     except OSError:
         return None, "/proc unavailable"
-    pids = set()
+    pids, seen = set(), set()
     saw_self = False
     for name in entries:
         if not name.isdigit():
@@ -192,13 +226,15 @@ def _cwd_pids_via_proc(root: str):
             cwd = os.readlink(f"/proc/{name}/cwd")
         except OSError:
             continue
+        seen.add(int(name))
         if int(name) == os.getpid():
             saw_self = True
         if same_tree(cwd, root):
             pids.add(int(name))
     if not saw_self:
         return None, "/proc listed but this script's own cwd was unreadable"
-    return pids, None
+    others = {p for p in seen - process_ancestors() - _descendants() if _pid_alive(p)}
+    return pids, (None if others else OWN_TREE_ONLY)
 
 
 def _inside(candidate: str, root: str) -> bool:
@@ -253,13 +289,13 @@ def cwd_pids(root: str):
     if shutil.which("lsof"):
         found, why = _cwd_pids_via_lsof(root)
         if found is not None:
-            return found - {os.getpid()}, "lsof ok"
+            return found - {os.getpid()}, "lsof ok" + (f" ({why})" if why else "")
         reasons.append(why)
     else:
         reasons.append("lsof not installed")
     found, why = _cwd_pids_via_proc(root)
     if found is not None:
-        return found - {os.getpid()}, "/proc ok"
+        return found - {os.getpid()}, "/proc ok" + (f" ({why})" if why else "")
     reasons.append(why)
     return None, "BLIND (" + "; ".join(reasons) + ")"
 
@@ -275,11 +311,20 @@ def process_ancestors(pid=None, ps_bin="ps"):
     hangs or fabricates a parent. Bounded to 10_000 hops as a cycle guard; any
     `ps` failure, a blank/unparseable ppid, or reaching pid <= 1 stops the walk
     and returns whatever ancestors were already found — it never invents one.
+    With `pid=None` only the direct parent is seeded from `os.getppid()` (no
+    `ps` needed), so the caller's parent is excluded even when the sandbox
+    denies `ps`. With `ps` denied, an intermediate process (make/npm/driver)
+    between the worktree shell and the guard still makes the guard refuse (safe
+    side), so start the guard directly from the worktree shell.
     """
     if pid is None:
         pid = os.getpid()
-    seen = {pid}
-    current = pid
+        parent = os.getppid()
+        seen = {pid, parent} if parent > 1 else {pid}
+        current = parent if parent > 1 else pid
+    else:
+        seen = {pid}
+        current = pid
     for _ in range(10_000):
         try:
             proc = subprocess.run([ps_bin, "-o", "ppid=", "-p", str(current)],
@@ -646,17 +691,35 @@ def _selftest() -> int:
         finally:
             _module.cwd_pids = _orig_cwd_pids
 
+        # lsof R field: a stubbed lsof listing records each pid's parent in PPIDS; a pid without R is absent.
+        _real_run = subprocess.run
+        fake = f"p{os.getpid()}\nR1\nfcwd\nn/elsewhere\np4242\nR77\nfcwd\nn{tmp}/lane-x\np4243\nfcwd\nn{tmp}/lane-x\n"
+        subprocess.run = lambda *a, **k: subprocess.CompletedProcess(a, 0, fake, "")
+        try:
+            got_pids, _ = _cwd_pids_via_lsof(f"{tmp}/lane-x")
+        finally:
+            subprocess.run = _real_run
+        total[0] += 1
+        if got_pids != {4242, 4243} or PPIDS.get(4242) != 77 or 4243 in PPIDS:
+            failures.append(f"lsof-r-field-parsed: {got_pids!r} {PPIDS!r}")
+
         # process_ancestors: always includes the caller's own pid, and a
-        # broken `ps_bin` fails closed (returns just the seed pid) instead of
-        # hanging or fabricating a parent.
+        # broken `ps_bin` fails closed (returns the seed pid plus its getppid
+        # parent) instead of hanging or fabricating a parent.
         me = process_ancestors()
         total[0] += 1
         if os.getpid() not in me:
             failures.append(f"process-ancestors-includes-self: {me!r}")
         broken = process_ancestors(ps_bin=os.path.join(tmp, "no-such-ps"))
         total[0] += 1
-        if broken != {os.getpid()}:
+        pp = os.getppid()
+        expected = {os.getpid(), pp} if pp > 1 else {os.getpid()}
+        if broken != expected:
             failures.append(f"process-ancestors-broken-ps-fails-closed: {broken!r}")
+        explicit = process_ancestors(pid=os.getpid(), ps_bin=os.path.join(tmp, "no-such-ps"))
+        total[0] += 1
+        if explicit != {os.getpid()}:
+            failures.append(f"process-ancestors-explicit-pid-no-ppid-seed: {explicit!r}")
 
         # QUIET: a live process, but no recent product signal — quiet-minutes
         # set to 0 so even a just-written file does not count as "recent",

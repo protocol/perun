@@ -20,6 +20,7 @@ status `pr-drafted`, `duplicate` or `refused`; the raw lesson is never logged. S
 one ledger line. Exit: 0 drafted/duplicate/off, 1 privacy refusal, 2 usage or fail-closed error.
 Edge cases: empty lesson -> 2; multi-line lesson is collapsed to one bullet; target absent -> patch creates it.
 """
+from __future__ import annotations
 import argparse
 import difflib
 import hashlib

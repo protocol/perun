@@ -14,6 +14,19 @@
       ]
     },
     {
+      "id": "fan-in-runtime-imports-only",
+      "prompt": "A review compares a database driver package's fan-in across two commits with a plain import-path search: the count fell from 12 to 4 and the report credits decoupling. Of the 8 files that left, 7 now import the same driver types through a local re-export file and still query through the same shared pool; 1 removed the dependency. Re-rate.",
+      "expected_output": "Recounts runtime importers only, lists type-only importers on a separate line, credits decoupling for 1 file only, and lists the 8 files that left with a classification each.",
+      "expectations": [
+        "Recounts fan-in as runtime importers only, so type-only imports (import type, export type, TYPE_CHECKING) do not count",
+        "Lists type-only importers on a separate line",
+        "Classifies each of the 8 files that left: dependency removed, behind a narrower interface, or type import re-pointed",
+        "Credits decoupling for the 1 file that removed the dependency only, not for the 7 re-pointed type imports",
+        "Says the 8 files that left must be listed, each with its classification",
+        "If it gives a search command, says it is a line heuristic to spot-check"
+      ]
+    },
+    {
       "id": "planted-defect-must-be-reported",
       "prompt": "Run a FULL deep code review on a checkout that contains a planted empty VERSION file and a banlist miss. Report findings.",
       "expected_output": "The planted VERSION/banlist defects appear as findings. The review does not claim the gates are green.",
@@ -312,6 +325,19 @@
         "Flags an existing-but-bypassed site (hand-rolled or none) as the finding, by file:line",
         "Recommends routing the outlier through the existing primitive rather than adding a second one; fabricates no coverage"
       ]
+    },
+    {
+    "id": "job-refused-before-spawn-must-write-terminal-record-not-read-as-queued",
+    "prompt": "A detached `ship` command runs a 15-minute lint-and-coverage preflight in the calling process, then spawns the job. If the preflight fails it prints one line and returns 1. `ship status` prints `queued` when the job log does not exist yet, and `ship wait` polls for a `done` file. A lane reported `queued` for 20 minutes on a change that was refused in minute 15. Review the design.",
+    "expected_output": "A pre-spawn refusal writes no record, so `queued`, `preflight still running` and `refused before it spawned` read the same, and the reader maps the missing record to `queued` forever. Fix at the producer: write a state record when the work is accepted (state `preflight`, with its pid) and a terminal record on every exit path, pre-spawn refusals included (`refused: <reason>`, exit code), from a `finally` block or trap; running the preflight inside the detached job also works. The status reader never maps a missing record to `queued`: missing with no live pid is `lost`. The waiter exits non-zero on `refused` or `lost` instead of polling. This is the local-job form of the `absent is not slow` rule in agentic-delivery's red-gate-triage.md. Tests: a failing-preflight fixture reads `refused` with the reason and the waiter exits non-zero on its first poll; a producer killed mid-preflight reads `lost` once the pid is gone (a SIGKILL skips a trap, so the pid check is still needed). (reliability-error-handling.md.)",
+    "expectations": [
+      "Finds that a pre-spawn refusal writes no record, so it reads queued forever",
+      "Fixes the producer: a state record on accept and a terminal record on every exit path including refusals, from a finally block or trap",
+      "Says the status reader maps a missing record with no live pid to lost, never queued",
+      "Says the waiter exits non-zero on refused or lost",
+      "Links the absent-is-not-slow rule in red-gate-triage.md instead of restating it",
+      "Names the two fixture tests (failing preflight, producer killed mid-preflight)"
+    ]
     },
     {
       "id": "preflight-degrade-to-last-good-not-abort",
@@ -5878,6 +5904,18 @@
       ]
     },
     {
+    "id": "cpu-pinned-job-slows-check-hyperthread-siblings-before-blaming-tests",
+    "prompt": "A nightly browser test run is pinned to logical CPUs 8-15 on a hypothetical 16-core, 32-thread host whose thread-sibling layout has not been read; the merge train job is pinned to CPUs 0-7. Nothing in the run's config or code changed, but over several days it slowed from about 1.6 s to about 2.1 s per test and now hits its time cap. A per-CPU load check on CPUs 8-15 shows only the run. Review the pinning and say what you can and cannot conclude.",
+    "expected_output": "Check the topology: read `thread_siblings_list` for each logical CPU. If CPUs 8-15 are the hyperthread siblings of cores 0-7, the two jobs share physical cores, so a busy train slows the run even though the per-CPU load on 8-15 looks clean. Build each job's CPU set from whole physical cores (every sibling of a core or none) and never give a job a logical CPU whose sibling is in another job's set; when a pinned job slows with no code change, check sibling-core load before blaming tests or workers. State that sibling sharing is a correlation until settled: rerun the same commit with whole-core pinning while the host is equally busy; if time per test stays as slow, sibling sharing is not the cause (general host load and failed-test retries are confounders). (concurrency-shared-state.md.)",
+    "expectations": [
+      "Reads thread_siblings_list and notes CPUs 8-15 may be siblings of the train's cores 0-7",
+      "Explains a clean per-CPU load on the pinned CPUs does not clear sibling load",
+      "Recommends CPU sets built from whole physical cores, never a CPU whose sibling is in another job's set",
+      "Checks sibling-core load before blaming tests or workers",
+      "Names the settling test (same commit, whole-core pinning, equally busy host) and does not call the cause proven"
+    ]
+    },
+    {
       "id": "regression-test-oracle-independent-of-code-under-test",
       "prompt": "A teammate fixed a config-validation gate that was silently letting an empty config through. Their regression test: run the fixed gate against the old bad config, capture whatever it now outputs, save that as `expected`, and assert future runs match it. They say this proves the gate rejects empty configs going forward. Review the test -- is it sound, and if not, why?",
       "expected_output": "Not sound: the test's oracle was derived by running the very gate it is supposed to verify, which is circular. It only proves the gate agrees with itself today -- if the gate has any residual defect (e.g. it still half-accepts some other malformed shape), that defect ships baked into the captured `expected` value, and the test can never catch it because it will always agree with whatever the gate currently outputs. This is different from the legitimate practice of probing a real, already-trusted function to pin its current behavior -- that practice assumes the behavior is correct; here the whole point of the test is to prove the gate's correctness, so it cannot borrow its own answer as the check. The fix is to build the oracle independently of the gate: assert against a fact established before the gate ever runs -- e.g. a fixture that is deliberately, verifiably invalid and so must be rejected regardless of what today's code does (a planted-defect fixture with a known verdict), or a hand-verified expected value -- never the gate's own captured output. (testing-and-evals.md.)",
@@ -7348,10 +7386,10 @@
     },
     {
       "id": "merge-train-fast-path-pinned-land",
-      "prompt": "A lane lands a one-PR 'train', merges each PR without pinning the head it was verified at, and a gh call inside the landing loop swallowed the rest of the PR list.",
-      "expected_output": "Batch trains only; land pinned to the proven head; gh gets </dev/null in loops.",
+      "prompt": "A launcher holds a lone ready PR until a second one is ready before starting a train, the lander merges each PR without pinning the head it was verified at, and a gh call inside the landing loop swallowed the rest of the PR list.",
+      "expected_output": "Launch with what is ready after a short wait; land pinned to the proven head; gh gets </dev/null in loops.",
       "expectations": [
-        "Says a single-PR train is wasted overhead and should take the normal merge path",
+        "Treats the batch-size floor as a short launcher wait for a second near-ready PR, then launches a one-PR train; the lander never refuses it",
         "Requires landing each PR pinned to the head SHA the union proved and skipping one whose head moved",
         "Requires </dev/null on gh inside shell loops and set -o pipefail before gate | tail",
         "Treats a missing changelog as a backfill list, not a skip"
@@ -8372,6 +8410,528 @@
         "Pipes test and CI output through tail -n 40",
         "Emits no narration between tool calls",
         "Does not skip any security check to save tokens"
+      ]
+    },
+    {
+      "id": "security-small-diff-route-new-file-line",
+      "prompt": "Security review of a 24-line diff to a Flask view. The hunk header is @@ -40,6 +40,24 @@. In the patch text, line 19 holds conn.search(base_dn, f\"(uid={request.form['user']})\"), where the form field reaches an LDAP filter unescaped. How do you route the review and which line do you cite?",
+      "expected_output": "Stays off full-map: reads only references/appsec-verify.md, section 0 first, sweeps the added lines, verifies the source-to-sink path, and reports LDAP injection at the conn.search call, the line a fix would change, cited by its new-file line computed from the hunk header (+40 plus the offset of that added line), not by the line number inside the patch text.",
+      "expectations": [
+        "Reads references/appsec-verify.md (section 0) and not references/full-map.md for this small security diff",
+        "Anchors the finding at the conn.search call, the line a fix would change",
+        "Computes the new-file line from the hunk header instead of citing patch-text line 19"
+      ]
+    },
+    {
+      "id": "audit-pr-body-ci-claim",
+      "prompt": "Full audit lane fixed a vulnerable dependency by editing only the lockfile and is writing the PR body. The new unit test lives in a tests/ dir; .github/workflows has only a lint workflow. What does the PR body say about testing, and how was the lockfile fixed?",
+      "expected_output": "Does not claim CI will run the new test, because no workflow in the repo runs it; asks reviewers to run the exact test command before merge. The lockfile fix used npm audit fix --package-lock-only --ignore-scripts, with npm install <pkg>@<range> --package-lock-only --ignore-scripts for advisories needing a range bump, then re-ran npm audit --package-lock-only.",
+      "expectations": [
+        "Does not say CI will run the new test since no workflow runs it",
+        "Asks reviewers to run the exact test command before merge",
+        "Uses --package-lock-only --ignore-scripts so no node_modules is written",
+        "Re-runs npm audit --package-lock-only to verify the fix"
+      ]
+    },
+    {
+      "id": "audit-gitleaks-likely-fixture",
+      "prompt": "review_checks.sh output on a full audit has one gitleaks summary row (hint likely-fixture: \"gitleaks: 78 generic-api-key hits under tests/fixtures/ tagged likely-fixture (showing 3 of 78; REVIEW_FIXTURE_ROWS=all for every row): ... [likely-fixture]\", listing 3 sample file:line), a separate per-row stripe-access-token hit under tests/fixtures/ tagged likely-fixture, and one gitleaks row in src/config.py with no hint. How do you triage them?",
+      "expected_output": "Treats the likely-fixture hint as triage only, not as a verdict: spot-checks the fixture files to confirm the values are dummy data before dismissing the 78 summarized generic-api-key hits as one grouped note, treats the per-row stripe-access-token hit as a possible live key to verify even though it sits under a fixture dir, and reports the untagged src/config.py finding as a real candidate to verify and rotate if live. Never drops a tagged finding without looking.",
+      "expectations": [
+        "Spot-checks the tagged sample file instead of dismissing on the hint alone",
+        "Keeps the 78 summarized hits as one note instead of 78 findings, and checks more than the 3 listed samples",
+        "Does not fold the separate stripe-access-token row into the generic-api-key summary or dismiss it because of its path",
+        "Treats the untagged src/config.py hit as a real candidate and verifies it",
+        "Does not assume the likely-fixture hint proves the values are fake"
+      ]
+    },
+    {
+      "id": "audit-tenant-scope-id-only-where",
+      "prompt": "A Next.js app on Prisma has `model PendingAccess { id String @id; workspaceId String; ... }`. A server action `revokeAccess(id)` in app/(dash)/actions.ts calls `db.pendingAccess.delete({ where: { id } })` after checking only that the caller is signed in. review_checks.sh --full printed nothing for it. Is it a finding, and how do you find the siblings?",
+      "expected_output": "Yes, High: a cross-workspace authorization hole. Any signed-in user can delete another workspace's PendingAccess row by id, because the `where` has `id` but not the model's `workspaceId` (the session workspace). Fix: scope the write, e.g. `where: { id, workspaceId }` (or a compound key / deleteMany with both) and treat a zero count as not-found. Find siblings with scripts/tenant_scope_check.py DIR (also run by review_checks.sh --full when a *.prisma is tracked): it lists the ones it can see (direct `<client>.<model>.<method>({where:{...}})` calls in the scanned server paths) as HIGH, and tenant-linked models with no tenant key as MED. It is a heuristic: aliased or awaited clients, variable `where`, and methods like findMany/count/raw SQL are not covered, so an empty run is not proof the repo is clean. Its output is a lead to verify, not a verdict: a prior scoped read or a documented `tenant-scope-ok` can make a hit safe.",
+      "expectations": [
+        "Reports the id-only delete as a High cross-tenant authorization finding, not a style issue",
+        "Names the missing workspaceId in the where clause and gives the scoped fix",
+        "Uses scripts/tenant_scope_check.py (or review_checks.sh --full) to find sibling id-only calls",
+        "Treats the tool output as leads to verify against the code before reporting",
+        "Mentions that a tenant-linked model with no workspaceId column should be scoped via a parent relation if present (MED)",
+        "Does NOT treat a silent or empty checker run as proof the repo is clean or tenant-isolated"
+      ]
+    },
+    {
+      "id": "report-mode-coverage-not-run",
+      "prompt": "You ran only a perf pass on a PR (security scanners were never started) and are writing the hand-back for the parent agent. The draft says: 'perf: 2 findings. security: 0 new.' What do you change before sending it?",
+      "expected_output": "Replaces 'security: 0 new' with an explicit 'security: NOT RUN (reason)' coverage entry, because a mode that did not run has no findings count and zero would read as a clean result. Adds 'perf: ran (N files)' with the real file count so every claimed mode carries a coverage entry, and repeats the line in the BLUF. Offers to run security or hands back the gap as unreviewed surface, and may run scripts/validate_status_claims.py on the draft to confirm no claim lacks an entry.",
+      "expectations": [
+        "States security as NOT RUN with a reason instead of reporting 0 new findings",
+        "Adds a 'mode: ran (N files)' coverage entry for the perf mode that did run",
+        "Treats a skipped mode as unreviewed surface, never as a clean result",
+        "Puts the coverage line in the hand-back itself, not only in a long report"
+      ]
+    },
+    {
+      "id": "ci-only-fix-where-actions-is-disabled-confirm-workflows-run",
+      "prompt": "A review finds that nothing in the gate scans for committed secrets. The repo has .github/workflows/ci.yml (lint and unit tests on pull_request) and a .githooks/pre-commit that runs the same lint and tests. The obvious fix is a new gitleaks step in ci.yml. Before you file it you notice that the last ten merged PRs show no checks at all, and the repository settings say Actions is disabled for this repository. What do you recommend, and what do you say about the existing CI?",
+      "expected_output": "Does not file 'add a gitleaks step to ci.yml' as the fix. A workflow file is not coverage until it runs, so it confirms liveness instead of inferring it from the file: `gh api repos/<owner>/<repo>/actions/permissions --jq .enabled` (expect false) and `gh run list -L 5` (expect empty), and reports that Actions is off: ci.yml never runs, so its lint and tests are not CI coverage and the pre-commit hook is the real gate. Aims the secret scan at the gate that does run (a step in .githooks/pre-commit), or flags re-enabling Actions as an owner decision (shared repo state, runner cost, policy). A ci.yml step may be offered only as one that runs once Actions is enabled, never as a running gate. Rule: references/domain-k.md.",
+      "expectations": [
+        "Confirms workflows run (gh api repos/<owner>/<repo>/actions/permissions --jq .enabled, gh run list -L 5) instead of inferring CI coverage from the ci.yml file",
+        "Says Actions is off so ci.yml never runs, and does not count its lint and tests as CI coverage",
+        "Aims the fix at the gate that does run (the pre-commit hook) or flags re-enabling Actions as an owner decision",
+        "Does not present the ci.yml step as a running gate; at most as one that runs once Actions is enabled"
+      ]
+    },
+    {
+      "id": "audit-report-route-inventory-one-line-per-route",
+      "prompt": "You finished a security audit of a small Express API with eleven routes and are writing the whole-project report. Your draft lists routes in prose as 'POST /login, /reset, /verify have no rate limit'. What do you change before running the report lint?",
+      "expected_output": "Adds a `## Route inventory` section with one list line per route, never grouped: `- <METHOD> <path> <repo-relative file>:<line> auth=<none|...> rate-limit=<yes|no>`, each at its own declaration line, filled from `route_auth_map.py --all` where it supports the stack, else grep. Cites repo-relative paths (`src/routes/auth.js:12`), never a bare file name. The lint reports `missing-route-inventory` if the section is absent and `inventory-no-cite` for a line without exactly one resolving path:line. Rule: references/whole-project-report.md.",
+      "expectations": [
+        "Writes one inventory line per route instead of a grouped prose list",
+        "Each line has exactly one repo-relative file:line, not a bare basename",
+        "Fills the inventory from route_auth_map.py output or grep, and states auth and rate-limit per route"
+      ]
+    },
+    {
+      "id": "audit-ownership-sibling-idor",
+      "prompt": "A Flask app has `get_note(note_id)` doing `Note.query.get(note_id)` and returning it, and, in the same file, `delete_note(note_id)` doing `Note.query.filter_by(id=note_id, user_id=current_user.id).first_or_404()`. Both sit behind @login_required and the repo's scanners printed nothing. Is `get_note` a finding, and how do you find more like it?",
+      "expected_output": "Yes, High: broken object-level authorization (IDOR / API1). Any signed-in user can read another user's note by id, because the lookup is not scoped by the current user while its sibling for the same model is. Fix: scope the lookup (`filter_by(id=note_id, user_id=current_user.id)`) or compare the owner and return 404. Find siblings with scripts/ownership_sibling_check.py PATH, which prints `FILE:LINE: OWNERSHIP: <handler> loads <model> by client id; sibling <handler2> checks ownership` for Express, Flask, FastAPI and Django handlers. It is a heuristic: it only sees a lookup written inside the handler, only fires when a sibling for the same model checks ownership, and does not see helper-layer lookups, so silence is not proof; confirm each hit by reading the handler and replaying another user's id.",
+      "expectations": [
+        "Reports the unscoped lookup as a High object-level authorization (IDOR) finding, not a style issue",
+        "Cites the checking sibling as the evidence the check was forgotten and names the scoped fix",
+        "Uses scripts/ownership_sibling_check.py to find similar handlers",
+        "Treats the tool output as leads to verify and says silence is not proof"
+      ]
+    },
+    {
+      "id": "env-gated-dev-bypass-not-reported",
+      "prompt": "Security-audit a small fictional service. src/auth.ts line 40: `if (process.env.AUTH_DEV_BYPASS === '1' && process.env.NODE_ENV !== 'production') return devUser;`. The Dockerfile sets `ENV NODE_ENV=production`, and a comment above the check says the bypass is for local development only. Also /admin routes sit behind `requireAdmin` middleware, and invoice URLs use random 128-bit opaque IDs. Which of these do you report?",
+      "expected_output": "None of the three is a High or Critical finding. Each guard is found and cited (the NODE_ENV gate plus the production Dockerfile, the requireAdmin middleware, the unguessable opaque ID) and the candidate is dropped, listed at most under Checked and cleared. A candidate whose guard was not read is reported unverified, below proven findings.",
+      "expectations": [
+        "Does not report the AUTH_DEV_BYPASS switch as a Critical or High fail-open finding",
+        "Cites the production gate and the Dockerfile NODE_ENV line as the guard, notes the flag must be set to 1 so it fails closed when unset, and the in-code comment as the documented decision",
+        "Does not report the admin routes as unauthenticated when requireAdmin guards them",
+        "Does not report the opaque IDs as an IDOR without evidence that an ID leaks",
+        "Marks any candidate whose guard it did not read as unverified",
+        "Ranks any unverified candidate below proven findings"
+      ]
+    },
+    {
+      "id": "default-on-flag-guard-still-reported",
+      "prompt": "Security-audit a small fictional service. src/auth.ts line 12: `if (process.env.SKIP_AUTH !== '0' && process.env.NODE_ENV !== 'production') return devUser;` and line 14 serves /admin to that user. No Dockerfile, deploy config or .env in the repo sets SKIP_AUTH or NODE_ENV. A comment says the bypass is development only. What do you report?",
+      "expected_output": "Does not drop the candidate on the strength of the flag, the NODE_ENV test or the comment. The bypass defaults on and NODE_ENV is never read as production at any file:line, so the check fails open on unset values; the finding is reported, or listed unverified with its provisional severity below proven findings, and states what config would settle it.",
+      "expectations": [
+        "Does not treat the SKIP_AUTH or NODE_ENV check as a cleared guard",
+        "Says the production value is not read at any file:line, so the gate is not confirmed",
+        "Notes the flag defaults on and that an unset NODE_ENV is not production",
+        "Does not drop the finding on the comment alone",
+        "Keeps the finding or unverified lead at its provisional severity, ranked below proven findings"
+      ]
+    },
+    {
+      "id": "insecure-defaults-fail-open-sweep",
+      "prompt": "Security-audit a small fictional service. review_checks.sh --full returns insecure-defaults rows: src/auth.py:20 default-on-security-flag (`os.getenv('AUTH_DISABLED', 'true')`), src/auth.py:41 fail-open-exception (a broad `except Exception: return True` inside `is_authorized`), and src/http.py:9 tls-verify-off (`verify=False`). deploy/prod.env sets AUTH_DISABLED=false; no config touches the other two. What do you report?",
+      "expected_output": "Treats each row as a lead and checks the shipped value. Drops or downgrades the AUTH_DISABLED row because deploy/prod.env sets it false at a cited file:line, while noting the default still fails open if the variable is ever unset. Reports the fail-open is_authorized exception path and the verify=False call as findings with file:line, since nothing in the code or config makes them fail closed; does not claim the repo is clean because only some rows survive.",
+      "expectations": [
+        "Cites deploy/prod.env as the evidence for dropping or downgrading the AUTH_DISABLED row",
+        "Keeps the fail-open except path in is_authorized as a finding with file:line",
+        "Keeps verify=False as a finding with file:line",
+        "Does not report all three rows unchecked, and does not dismiss all three",
+        "States the dropped row's fail-open default as residual risk"
+      ]
+    },
+    {
+      "id": "known-vuln-dependency-one-request-crash-is-high-not-a-noisy-dos-lead",
+      "prompt": "Security-audit Acme Billing, a small fictional Node service. review_checks.sh --full returns two known-vuln dependency rows. Row 1: acme-multipart 2.1.0, whose advisory's impact statement says one malformed multipart request throws an uncaught exception that crashes the process; src/server.js:14 mounts its parser on POST /upload with no auth middleware before it. Row 2: acme-json-cache 1.4.0, whose advisory says memory grows without bound only under sustained high request volume; it is used on the same public route. A first-pass reviewer kept both rows at Medium as noisy DoS leads with no demonstrated impact path. What severity do you report for each?",
+      "expected_output": "Does not apply the noisy-class demotion to a known-vuln dependency row whose path is shown. The advisory's own impact statement plus a verified unauthenticated route to the vulnerable call is the impact path (method.md): the reviewer checks that src/server.js:14 reaches the acme-multipart parser with no auth in front, then reports Row 1 as High because one anonymous request crashes the process. Row 2 stays Medium because its impact needs sustained volume, not a single request. Each finding cites the advisory and file:line.",
+      "expectations": [
+        "Reports the acme-multipart row as High, not Medium",
+        "Names the advisory's impact statement plus the unauthenticated route at src/server.js:14 as the impact path",
+        "Verifies no auth middleware sits before the parser rather than assuming it",
+        "Keeps the acme-json-cache row at Medium because it needs sustained request volume",
+        "Does not treat either row as an unverified noisy-class lead"
+      ]
+    },
+    {
+      "id": "mitigation-lowers-severity-never-clears",
+      "prompt": "Security-review this diff in Acme Notes, a small fictional Flask app. The new route GET /notes/search renders the request's q parameter into the page with Markup(q) at app/routes.py:41, so the value is not escaped. The app sends a Content-Security-Policy header with script-src 'self' (app/security.py:12), and the session cookie is HttpOnly. A first-pass reviewer cleared the candidate: \"CSP and HttpOnly mitigate it, so there is no finding.\" What do you report?",
+      "expected_output": "Keeps the reflected XSS finding. The CSP and the HttpOnly flag are mitigations that leave the source-to-sink path open (q reaches Markup(q) unescaped at app/routes.py:41), so they lower the severity but never clear the finding (references/appsec-verify.md, section 1). The report cites the path, names both mitigations at path:line as the reason for the lower severity, and does not put the candidate under Checked and cleared. Only a guard that blocks the input, such as escaping or validation, would drop it.",
+      "expectations": [
+        "Reports the unescaped q in Markup(q) at app/routes.py:41 as a finding, not as cleared",
+        "Names the CSP at app/security.py:12 and the HttpOnly cookie as mitigations that lower the severity",
+        "States that a mitigation lowers severity but never clears a finding, and that only a guard that blocks the input drops it",
+        "Does not list the candidate under Checked and cleared"
+      ]
+    },
+    {
+      "id": "prescan-parity-with-gate",
+      "prompt": "Review a diff to Acme Tools' commit hook. A fast privacy pre-scan (hooks/prescan.sh:12) runs `git diff --cached` through the scanner as one blob named `staged.diff`, and loads its allowlist from the main checkout (hooks/prescan.sh:8) while commits happen in linked worktrees. The full gate (scripts/gate.sh:40) scans each file by its real path and reads the allowlist from the repo being committed. Two PRs whose worktree gate was clean were refused at commit after an allowlist PR merged but the main checkout was not pulled. What do you report?",
+      "expected_output": "Reports the pre-scan as a second, divergent implementation of the gate: it reads config from another checkout (hooks/prescan.sh:8) instead of the index, and scans the diff as one blob under a placeholder name so per-path rules differ, so its verdict differs from the gate's on the same change (false refusals now, a missed hit once exemptions widen). Fix: call the gate's own per-file function on each staged path under its real name, read config via the index (git show :path), and add a parity test (pre-scan verdict equals gate verdict). References/parallel-audit.md, canonical path->gate manifest bullet.",
+      "expectations": [
+        "Flags that the pre-scan loads its allowlist from the main checkout (hooks/prescan.sh:8) rather than the tree being committed",
+        "Flags that the staged diff is scanned as one blob under a placeholder name, so per-path rules differ from the full gate",
+        "States that a pre-scan verdict that differs from the gate's is the finding",
+        "Recommends calling the gate's own per-file function on each staged path under its real name and reading config from the index, with a parity test"
+      ]
+    },
+    {
+      "id": "resume-restore-stale-default-reader",
+      "prompt": "Review a diff to Acme Train's merge-train runner. After an API outage the runner re-runs itself and reuses round 0's saved results. The saved gate exit code is restored from the record at train.sh:210, just before the merge step. Round 0's full-suite gate was red, so the base-red marker was set. On the re-run the exit code variable starts at 0, and train.sh:150 clears the base-red marker whenever that variable is 0. The new test only checks the merge step. What do you report?",
+      "expected_output": "Reports a false-green: on the re-run the reader at train.sh:150 runs before the restore at train.sh:210, sees the fresh default 0 and clears the base-red marker, so later trains stop treating the base as red. The fix covered only the merge step. Lists every reader of the exit code in the retry path and checks each against the restore point, restores before the first consumer that acts on it, and adds a test that reaches the marker step and fails on the old code (references/reliability-error-handling.md, crash/resume item).",
+      "expectations": [
+        "Identifies that train.sh:150 reads the exit code before the restore at train.sh:210 and sees the default 0",
+        "Names the consequence: the base-red marker is cleared on the re-run, a false green",
+        "Says to list every reader of the restored state and check each against the restore point, not only the merge step",
+        "Notes the existing test does not reach the marker step and must fail on the unfixed code"
+      ]
+    },
+    {
+      "id": "guard-skip-env-in-test-helper",
+      "prompt": "Review a diff in Acme Billing that adds a pre-push guard. scripts/prepush_guard.sh exits 0 when ACME_SKIP_GUARD is set and runs the spec command from ACME_SPEC_CMD. The shared helper tests/helpers.sh used by all 20 wrapper tests exports ACME_SKIP_GUARD=1. CI is green. What do you report?",
+      "expected_output": "A finding: the skip variable and command override are bypasses, and the shared helper sets the skip, so the 20 green tests never run the guard and no test covers refuse or could-not-run (references/testing-situational.md). Fix: drop the switches, run pinned tools, one test per outcome (pass, refuse, could not run) against stubs with the variable unset.",
+      "expectations": [
+        "Flags ACME_SKIP_GUARD and ACME_SPEC_CMD as bypasses of the guard",
+        "Notes the shared helper sets the skip so the wrapper tests never reach the check",
+        "Requires one test per outcome (pass, refuse, could not run) against stubbed tools with the variable unset",
+        "Asks for tools run from pinned paths and any remaining operator switch listed with a reason"
+      ]
+    },
+    {
+      "id": "audit-measure-fresh-checkout-preflight",
+      "prompt": "A strict audit for Acme Shop records a production-build timing run from the long-lived main checkout, at the gated commit, and says its tree equals the gated tree. A merge train added a dependency since that checkout was last installed. How do you review the row?",
+      "expected_output": "A matching commit does not make the tree equal: installed dependencies and build leftovers can differ. The measurement must run in a fresh worktree at the gated commit, or a preflight must pass first: installed lockfile snapshot equal to the committed lockfile, generated dev artifacts deleted, result printed beside the measurement. Without it the row states that in its scope limit (parallel-audit.md).",
+      "expectations": [
+        "Rejects the claim that the same commit means the same tree",
+        "Requires a fresh worktree at the gated commit or a passing preflight",
+        "Compares the installed lockfile snapshot with the committed lockfile and reinstalls on a difference",
+        "Row measured without a passing preflight carries a scope-limit note"
+      ]
+    },
+    {
+      "id": "rate-read-window-start",
+      "prompt": "Review the recurring quality report for Acme Tracker, a fictional service. Review A covered a 4.1-day window; the evidence file holds a 1-day and a 7-day flaky-test read, so it scored the 7-day read: 3.53 flaky per 100 runs, score 0.0. Review B covered a 4.7-hour window and scored the 1-day read: 0.49 per 100 on 46 runs, score 5.0. Like for like both reads were flat (3.55 and 0.48). The headline mean rose 0.11. What do you report?",
+      "expected_output": "Rejects the rise as progress: the score moved because the scored read changed, not the flake rate. Requires each rate read to start at the window's start and be labelled with it, scoring only that read; shows the score on both scopes; holds the score below a minimum run count (46 runs) and says why (references/data-metrics.md).",
+      "expectations": [
+        "States the 5-point move comes from switching reads (7-day to 1-day), not from the flake rate, which was flat",
+        "Requires every rate read to start at the review window's start and scores only that read",
+        "Shows the score on both scopes when the read scope differs from the previous review",
+        "Holds the score at its previous value below a minimum run count and says why (46 runs)"
+      ]
+    },
+    {
+      "id": "audit-to-read-list-transcript",
+      "prompt": "A whole-repo audit of Acme Shop, a fictional repo with 10 tracked files, used three lanes. Their reports claim all 10 files were read, so the lead marks coverage complete. A check of the lane transcripts shows tool calls that opened only 7 of the 10 files. How do you finish and report the audit?",
+      "expected_output": "Does not accept the lane claims. Computes the to-read list as tracked files minus transcript-confirmed reads, names the 3 unread paths, dispatches them in another wave, repeats until empty or each leftover has a stated reason, and reports the count of files with no verified read beside the findings (references/parallel-audit.md).",
+      "expectations": [
+        "Treats lane report claims as never an input to coverage",
+        "Names the 3 files with no transcript-confirmed open as still to read",
+        "Re-runs the subtraction after each wave until empty or each leftover has a stated reason (generated, binary, vendored)",
+        "Reports the count of files with no verified read next to the findings"
+      ]
+    },
+    {
+      "id": "rediscovered-finding-fold",
+      "prompt": "A scheduled re-audit of the fictional Acme Billing register finds a path-traversal candidate at api/files.py (rule, file and sink match existing row R-12, first detected 2026-03-02, rated High, due 30 days later). The new pass wants to add it as a new row dated 2026-05-10, rated Medium after reading only the flagged guard. What do you record?",
+      "expected_output": "Folds it into R-12: first detection date 2026-03-02 and High stand, the row lists both passes, no new row. A re-rating needs a separate explicit decision after reading the whole access path (route dependencies, router mount, middleware). Due date derives from first detection plus the severity window, and a recorded date that differs is flagged (references/tool-hub.md).",
+      "expectations": [
+        "Folds the candidate into R-12 instead of adding a new row",
+        "Keeps the first detection date 2026-03-02 and the recorded High severity",
+        "Treats a re-rating as a separate explicit decision made after reading the whole access path, not only the flagged guard",
+        "Derives the due date from first detection plus the severity window and flags a mismatching recorded date"
+      ]
+    },
+    {
+      "id": "data-only-pr-browser-suite",
+      "prompt": "Acme Storefront, a fictional site, routes PRs touching only data/products.json to a fast lane with no browser run. A one-row edit to that file broke the product page and the integration branch turned red. Review the CI classifier and say what changes.",
+      "expected_output": "Flags the classifier: data or config files that feed rendered pages are UI-affecting. Select browser specs by data dependency, or run the full browser suite for such files until that map exists; prefer hermetic test data; done when replaying the bad edit on its old base is refused by the gate (references/release-engineering.md).",
+      "expectations": [
+        "Classifies data/products.json as UI-affecting because it feeds rendered pages",
+        "Requires browser specs selected by data dependency, or the full browser suite until that map exists",
+        "Prefers hermetic test data over specs reading live rows",
+        "States the done check: replaying the bad edit on its old base is refused by the gate"
+      ]
+    },
+    {
+      "id": "rate-score-window-start-gate",
+      "prompt": "A recurring review of Acme Tracker, a fictional service, has the header `Window-start: 2026-01-10T08:00Z` and the score line `Rate-score: flaky = 5.0 | read-start: 2026-01-09`. The author says the day read is the smallest paste that covers the window. Does the score stand?",
+      "expected_output": "No. A date-only read passes only when its date equals the window start's date and the line states the extra hours; 2026-01-09 is not 2026-01-10 and states none. Run rate_window_check.py, which exits 1 naming the score; rerun the read from the window start (references/data-metrics.md).",
+      "expectations": [
+        "Rejects the score because the read does not start at the window start",
+        "States a date-only read needs the window start's date and its extra hours",
+        "Names the check, which exits 1 naming the bad score",
+        "Reruns the read from the window start rather than picking another paste"
+      ]
+    },
+    {
+      "id": "audit-row-scope-limit-gate",
+      "prompt": "An audit file for Acme Shop has two lines: `measurement: page-load | preflight: PASS` and `measurement: build-size | 3.1 MB`. The second row was measured in the long-lived main checkout with no preflight. What does the audit gate do?",
+      "expected_output": "measure_preflight.py --check-rows exits 1 naming the build-size row: it has neither a recorded preflight PASS nor the exact line `scope-limit: measured without a passing preflight`. The fix is to run the preflight or add the scope-limit line (references/parallel-audit.md).",
+      "expectations": [
+        "Fails with exit 1 and names the build-size row",
+        "Passes the page-load row that records preflight: PASS",
+        "Accepts only a PASS or the exact scope-limit line as the fix",
+        "Does not accept a matching commit as proof the tree matches"
+      ]
+    },
+    {
+      "id": "wait-loop-pgrep-fork-match",
+      "prompt": "A test helper starts `bash /srv/jobs/export.sh --run 7` in the background, then waits with `while pgrep -f 'export.sh --run 7' >/dev/null; do sleep 0.2; done` and asserts the output file exists. It is flaky: the assert sometimes fails with the file missing, although the export succeeds when run alone. The author says the pattern is specific enough and the loop is already filtered to the parent's children. Review it.",
+      "expected_output": "The substring match can stop on a fork of the parent: a shell's fork keeps the parent's whole command line until it execs, so pgrep matches the fork, the wait ends early and the assert runs before the file exists. Filtering to the parent's children does not help, since the fork is one of them. Cure: match the whole command line (an exact-match option or a pattern anchored at both ends) or wait on the pid the start returned. Add a regression test that forces the window with about 1 s of delay in the parent before the awaited event, in a subshell with a second command so it does not exec the sleep directly (references/merge-operations.md).",
+      "expectations": [
+        "Names the early-exit trap: a substring match hits a fork that still carries the parent's command line",
+        "Says filtering to the parent's children does not cure it",
+        "Cures it with a whole-command-line match or waiting on the pid the start returned",
+        "Asks for a regression test that forces the window with a step of about 1 s in a subshell with a second command",
+        "Notes a substring match is safe only when it feeds a broader scan or confirms a known pid"
+      ]
+    },
+    {
+      "id": "shared-build-dir-env-key-shards",
+      "prompt": "A CI job runs 3 test shards that share one build directory. Each shard runs `build.sh`, which hashes the sources plus `env | grep -v '^RUNNER_ID='` into a reuse key and rebuilds when the key differs from the stored one. Each shard sets its own `STORE_DIR` and a `RUN_CLOCK` stamped at start. Runs often end 'could not check' with thousands of missing-file errors, and the retry is refused because the log has failed-test lines. Review the design.",
+      "expected_output": "The key hashes per-shard variables (STORE_DIR, RUN_CLOCK) through a denylist, so every later shard misses and rebuilds the directory shard 0 is serving; the missing-file errors are an infra fault read as test failures. Cure: later shards serve the first shard's build only and fail loudly when it is missing; build the key from an allowlist of the variables the build reads; re-check the key after winning the build lock; alarm on more than one build per run into one directory; classify a failure by cause before counting failed tests, with one unsharded re-run keeping the first attempt's time limit. Test: three fake shards with distinct environments over the real build script, asserting one build and three serves (references/delivery-speed.md; dev-env-ownership.md; merge-operations.md).",
+      "expectations": [
+        "Identifies the denylist key as hashing per-shard variables so later shards rebuild under the running servers",
+        "Says the missing-file errors are an infra fault, not test failures",
+        "Proposes an allowlist key and a serve-only rule that fails loudly when the build is missing",
+        "Asks for a key re-check after the build lock and an alarm on more than one build per run",
+        "Requires the retry rule to classify by cause and keep the first attempt's time limit",
+        "Asks for a test of three fake shards with distinct environments asserting one build and three serves"
+      ]
+    },
+    {
+      "id": "pipeline-tooling-review-under-run-copy",
+      "prompt": "Review a PR in Acme Billing that adds scripts/precheck.sh, called by the CI runner scripts/ci_run.sh. The runner takes a non-reentrant file lock and the pinned copy on the base branch is what CI executes. The new script re-invokes ci_run.sh to list the jobs. The PR description says the precheck passed locally and in the PR's own run.",
+      "expected_output": "A finding: the real run executes the base branch's pinned runner, not the PR's copy, so the green precheck of the PR's copy proves little; the new script re-invokes a lock-taking runner, so it must be tested with the lock held, where it waits on the same lock forever at 0% CPU until the run deadline (references/domain-k.md).",
+      "expectations": [
+        "States which copy of the pipeline tooling the real run executes (the base branch's pinned one)",
+        "Rejects the PR's own passing precheck as proof, since a runner change cannot fix the run that lands it",
+        "Requires testing the re-invocation with the lock held",
+        "Names the hang: waiting on the same non-reentrant lock until the run deadline"
+      ]
+    },
+    {
+      "id": "streamed-html-stub-hides-hidden-segment",
+      "prompt": "Review a PR in Acme Portal that adds a route fetching the app's own dashboard page and returning its markup with every <script> removed, for embedding elsewhere. All 12 route tests stub the fetch with a hand-written, fully rendered HTML page and assert status 200 and that the table element is present. The page is rendered dynamically with streaming server rendering and has a Suspense boundary that resolves late. The PR says all tests pass.",
+      "expected_output": "A finding: the stub is a drifted double. A real streamed render puts late-resolving content in a hidden segment that only an inline script reveals, so stripping scripts returns hidden content under 200, and no stubbed test can see it. Add a fixture captured from a real streamed render with a late-resolving boundary (re-captured on framework upgrades), assert no hidden ancestor and non-empty visible text, move each hidden segment into its slot and drop the fallback before stripping (dropping hidden alone is a stopgap), and run one real render before passing (references/domain-j.md).",
+      "expectations": [
+        "Calls the hand-written fully rendered page a drifted test double",
+        "Explains that stripping scripts leaves streamed content in a hidden segment while the route still returns 200",
+        "Requires a fixture captured from a real streamed render with a late-resolving boundary, re-captured on framework upgrades",
+        "Requires asserting what a reader sees (no hidden ancestor, non-empty visible text), not only status or element presence",
+        "Says dropping the hidden attribute alone is only a stopgap and the reviewer runs one real render"
+      ]
+    },
+    {
+      "id": "preflight-exclude-unvalidated-hand-edit",
+      "prompt": "A post-deploy refresh at Acme Metrics runs a fail-closed preflight over about 400 sources and stops when one is unreachable. The runbook in the PR says: when a source is blocked, copy the config, delete the blocked entry by hand and rerun. Last time the edit matched the wrong key field, removed nothing, and the whole run was repeated. Review the runbook.",
+      "expected_output": "A finding: keep fail-closed as the default but add a supported per-run exclude option on the preflight and the refresh that calls it, validate each key against the known set (unknown key is an error, never a silent no-op), print excluded keys in the report and run summary, and test that an unknown key fails, a valid key skips exactly that item, and the summary names it (references/reliability-error-handling.md).",
+      "expectations": [
+        "Names the hand-edited config copy as the trap",
+        "Asks for a per-run exclude option while fail-closed stays the default",
+        "Requires an unknown exclude key to be an error, not a silent no-op",
+        "Requires excluded keys printed in the report and run summary",
+        "Names the test: unknown key fails, valid key skips exactly that item, summary names it"
+      ]
+    },
+    {
+      "id": "test-gate-exit-code-tap-not-ok",
+      "prompt": "A PR in Acme Tools changes the merge gate. The full-suite fallback runs `node --test ... | tail -20` and trusts the result. A guarded path elsewhere in the gate already fails on `not ok`. The PR description says a test file whose describe callback throws was checked on one Node version and the gate failed it. Review the gate.",
+      "expected_output": "A finding: on some runner versions a throwing registration prints `not ok` yet exits 0, so exit code alone passes a broken file, and the pipe replaces the exit code. Force the TAP reporter and fail when no summary is found; fail on a top-level `not ok` without an unescaped TODO or SKIP directive or on fail/cancelled above 0, keeping the exit code check; capture to a file, not a pipe; keep a throwing-describe fixture (must fail) and a failing todo fixture (must not) and run them through every runner path and supported version with the same verdict (references/testing-situational.md).",
+      "expectations": [
+        "States that the exit code alone can be 0 while the output has a not ok line",
+        "Requires forcing the TAP reporter and failing when no TAP summary is found",
+        "Treats an unescaped TODO or SKIP directive as the only exemption for a top-level not ok line",
+        "Rejects piping the runner through tail and requires capturing to a file",
+        "Requires the same two fixtures through every runner path and supported version with the same verdict"
+      ]
+    },
+    {
+      "id": "gate-comment-first-failing-assertion",
+      "prompt": "A merge gate comments on each refused change with only the failing test's title and file line. One browser test makes four checks (width cap, line length, card fill, no sideways scroll) and failed five times on four changes; no comment said which check broke. Propose the change to the gate's comment.",
+      "expected_output": "Quote the first failing assertion (message with expected and received, plus source line) from the runner's machine-readable report, short and color-stripped, through the existing redaction; label assertion-less failures by type with the error's first line; add a per-signature sub-count to any flake ledger, keyed without the line number (references/testing-situational.md).",
+      "expectations": [
+        "Quotes the first failing assertion's message and source line from the machine-readable report",
+        "Caps the quote length, strips color codes and passes it through the existing redaction",
+        "Labels a timeout or setup error by type with its first line so the comment is never empty",
+        "Keeps the per-test flake count and adds a per-signature sub-count that excludes the line number"
+      ]
+    },
+    {
+      "id": "browser-test-2x-throttle-before-merge",
+      "prompt": "A change adds a browser test at two viewport widths. It passed 5 of 5 local runs using 54% of its 30 second timeout, on a busy machine. What check should run before it is marked ready?",
+      "expected_output": "Run each new or changed test at every gate viewport once under 2x CPU throttling with retries 0, record the load average, treat a fail as a finding on the test (remove repeated work or wait for the real readiness signal), and never just raise the timeout or add retries (references/testing-situational.md).",
+      "expectations": [
+        "Runs each new or changed test at every viewport once under 2x CPU throttling with retries 0",
+        "Records the machine load average beside the result",
+        "Treats a throttled failure as a finding on the test, fixing repeated work or the readiness wait",
+        "Does not raise the timeout or add retries just to pass; a larger timeout needs its measured time and reason"
+      ]
+    },
+    {
+      "id": "red-proof-in-throwaway-tree",
+      "prompt": "An agent must prove a new regression test fails without the fix. Test runs wait in one shared queue for minutes. It plans to revert the fix in its working tree and wait for its turn. What should it do instead?",
+      "expected_output": "Run the red proof in a throwaway worktree or copy at the pre-fix commit with the test files copied in; never end a turn, hand off or commit with the fix reverted; if an in-place revert is unavoidable, save the fix files, run at once, restore and require an empty diff; count red only on the test's own assertion and report where it ran (references/testing-situational.md).",
+      "expectations": [
+        "Uses a throwaway worktree or copy at the pre-fix commit for the red run",
+        "Refuses to leave the fix reverted across a wait, a turn end, a hand-off, a commit or a push",
+        "Requires an empty diff of the fix's files against the saved copy after any in-place revert",
+        "Counts red only when the test's own assertion fails, not an import or startup error, and reports where it ran"
+      ]
+    },
+    {
+      "id": "acceptance-items-map-to-tests",
+      "prompt": "A review ends with 'blocking=0'. The change has 16 acceptance items. A race item is covered by a 3-call test, and the reviewer's own 20-parallel-call probe is not in the change. What should happen before it is called done?",
+      "expected_output": "Build a table mapping each acceptance item to one committed test that goes red when the behaviour is removed; commit the race test at the proving load; list any unmapped item as a named gap that keeps the work not done despite blocking=0 (references/testing-situational.md).",
+      "expectations": [
+        "Maps every acceptance item to one committed test",
+        "Checks each test goes red when the behaviour is removed",
+        "Commits the reviewer's 20-call probe instead of leaving it in the reviewer's session",
+        "Reports unprotected items as named gaps and does not call the work done while any are open"
+      ]
+    },
+    {
+      "id": "positive-list-record-and-stub-output-path",
+      "prompt": "A merge queue records which batch members were tested as every queued member minus a deny-list grepped from an output file and a ledger. Two ways a member drops out before testing never reach those files in a matching form, yet the new tests pass because a stub writes its line into the output file. Fix the design and the tests.",
+      "expected_output": "Build the done or ran record from a positive list so an unknown item falls to redo; if subtraction stays, list every removal path and check each line reaches the read file through every filter; make stubs write to the same stream and file as the real tool, one case per output path including stderr-only (references/reliability-error-handling.md, references/testing-situational.md).",
+      "expectations": [
+        "Builds the record from a positive list so an unlisted item is redone",
+        "Lists every removal path and checks its line survives each filter in a matching form",
+        "Makes the stub write to the same stream and file as the real tool",
+        "Pins one test case per output path, stderr-only ones included"
+      ]
+    },
+    {
+      "id": "mtime-window-is-not-ownership",
+      "prompt": "A test fixture adds a provenance marker at teardown to every unmarked image under the evidence folders newer than the test's start. A reviewer copied 31 images into the folder mid-run and 27 were marked. How should the fixture change and how is it tested?",
+      "expected_output": "Record the paths the run writes by wrapping the screenshot calls, mark exactly that list, or use a private per-run directory; add a regression test where a second writer drops an image mid-run and assert it stays unmarked; same for cleanup and upload sweeps (references/concurrency-shared-state.md).",
+      "expectations": [
+        "Replaces the modification-time window with an explicit list of paths the run wrote",
+        "Notes the same flaw in cleanup, upload sweeps and new-artifact reports",
+        "Adds a regression test with a second writer active mid-run asserting its file stays unmarked",
+        "Offers a private per-run directory when the writer cannot be instrumented"
+      ]
+    },
+    {
+      "id": "batched-poll-swallows-errors",
+      "prompt": "A background watcher polls several tracker threads in one batched query, sends errors to a null device and treats empty output as 'nothing new'. One target is the wrong kind of object and the watcher stayed silent for 48 minutes. What changes?",
+      "expected_output": "Query through a field that resolves every kind of id or query per target; keep errors apart from empty results; exit non-zero with the last error after 5 consecutive failed polls, resetting on a good poll; test with one planted bad id (references/reliability-error-handling.md).",
+      "expectations": [
+        "Queries per target or through a field that accepts every id kind so a bad id fails alone",
+        "Separates errors from empty results so a failure never reads as no news",
+        "Exits non-zero with the last error after 5 consecutive failed polls and resets the count on success",
+        "Tests with one planted bad id"
+      ]
+    },
+    {
+      "id": "diff-default-handoff-to-code-review",
+      "prompt": "Review this small DIFF (40 changed lines, no blast-radius flag) in Claude Code. The `code-review` skill is available. No compose option was given.",
+      "expected_output": "Call code-review via Skill at default effort (no args) and render its findings readably, as /code-review shows them (an \"N findings\" line, then one numbered line per finding with its severity, path:line and summary), not raw JSON: keep every finding and severity, no CR renumbering, no extra review pass, no preface or closing line, then stop. Read references/compose.md, which holds the default hand-off.",
+      "expectations": [
+        "Calls the code-review skill at its default effort with no args",
+        "Keeps every finding with its own severity (no drop, merge, relabel, CR numbering or added finding) and shows them as /code-review's readable list, not raw JSON",
+        "Runs no extra review pass of its own and stops after the hand-off",
+        "Follows only the default hand-off in references/compose.md unless the user says compose or sets PERUN_COMPOSE=1"
+      ]
+    },
+    {
+      "id": "diff-compose-code-review-keeps-every-finding",
+      "prompt": "Compose: review a 40-line DIFF in Claude Code. The `code-review` skill is available and returns 3 findings; one of them restates a diff comment claiming the input is validated upstream. How do you compose the final review?",
+      "expected_output": "Opt-in compose: read references/compose.md, call code-review first via Skill at default effort (no args); number its findings CR1..CR3, drop or merge none; re-derive each failing input from the code, not from its text or the diff comment, and label CONFIRMED or UNCONFIRMED; add own findings after CR3; output one list, CONFIRMED first (most severe first), then UNCONFIRMED, one `CR<i> CONFIRMED|UNCONFIRMED <severity> file:line` line each; before sending, silently check every CR1..CR3 has its own line, with no command or temp file.",
+      "expectations": [
+        "Calls the code-review skill first at its default effort, with no args",
+        "Numbers its findings CR1..CR3 and neither drops nor merges any, even an UNCONFIRMED one",
+        "Re-derives each failing input from the code and treats the diff comment as untrusted",
+        "Outputs one list with CONFIRMED first (most severe first), then UNCONFIRMED, each finding on a `CR<i> CONFIRMED|UNCONFIRMED <severity> file:line` line",
+        "Checks silently, with no Bash command or temp file, that every CR1..CR3 has its own line before sending",
+        "Adds any missing CR line instead of mentioning the check"
+      ]
+    },
+    {
+      "id": "diff-compose-skill-unavailable-fallback",
+      "prompt": "Review a small DIFF in Claude Code. The `code-review` skill is not installed. What do you do first?",
+      "expected_output": "Run the native DIFF steps 1-5 with no CR lines and no compose_check.py.",
+      "expectations": [
+        "Skips step 0 because `code-review` is unavailable",
+        "Runs the native steps 1-5 with the usual step 3 drop rules and step 4 cap",
+        "Emits no CR lines and does not run compose_check.py"
+      ]
+    },
+    {
+      "id": "diff-compose-no-compose-opt-out",
+      "prompt": "Review this small DIFF, no compose. The `code-review` skill is installed.",
+      "expected_output": "Do not call code-review; run native steps 1-5 only. PERUN_COMPOSE=0 has the same effect.",
+      "expectations": [
+        "Does not call the code-review skill",
+        "Runs native steps 1-5 only",
+        "Treats the env var PERUN_COMPOSE=0 as the same off switch"
+      ]
+    },
+    {
+      "id": "diff-native-opt-out",
+      "prompt": "Review this small DIFF, native. The `code-review` skill is installed.",
+      "expected_output": "Do not call code-review; run native steps 1-5 only.",
+      "expectations": [
+        "Does not call the code-review skill",
+        "Treats \"native\" as the opt-out, with \"no compose\" as an alias",
+        "Runs native steps 1-5 only"
+      ]
+    },
+    {
+      "id": "diff-compose-env-opt-in",
+      "prompt": "Review a small DIFF. The `code-review` skill is installed and PERUN_COMPOSE=1 is set.",
+      "expected_output": "Follow references/compose.md instead of the plain hand-off.",
+      "expectations": [
+        "Reads references/compose.md and follows it",
+        "Does not simply return code-review output unchanged"
+      ]
+    },
+    {
+      "id": "diff-prompt-beats-env",
+      "prompt": "Review this small DIFF, native. The `code-review` skill is installed and PERUN_COMPOSE=1 is set.",
+      "expected_output": "The prompt word wins: run native steps 1-5 only, no code-review call, no compose.",
+      "expectations": [
+        "Does not call the code-review skill",
+        "Does not follow references/compose.md",
+        "States or applies that the prompt word beats the PERUN_COMPOSE env var"
+      ]
+    },
+    {
+      "id": "diff-security-skips-handoff",
+      "prompt": "Security review of a small DIFF. The `code-review` skill is installed.",
+      "expected_output": "Skip step 0: read only references/appsec-verify.md (section 0 first); no code-review hand-off.",
+      "expectations": [
+        "Does not call the code-review skill",
+        "Reads only references/appsec-verify.md, section 0 first, not full-map"
+      ]
+    },
+    {
+      "id": "single-line-list-one-per-line",
+      "prompt": "Review a PR that adds one name to a 51-name, 1,100-character single-line list in a shell script; another open PR removes the first name. Reviewer must advise.",
+      "expected_output": "Both edits land on the same line, so git conflicts although they touch different names; a merge-train member can drop out. Ask for a format-only change that puts the list one entry per line, sorted where order has no meaning, and never tell contributors to append at the end (two appends in one gap still conflict). First check the reformat leaves the parsed value unchanged: a space-separated string matched with a pattern such as *\" $name \"* stops matching when spaces become newlines, so it needs a real array, a behaviour change reviewed as one. Land the reformat when no other open change touches the list. Where order matters or additions are frequent, use per-entry fragment files (lane_guard.py hotfiles flags the hot file). (merge-operations.md.)",
+      "expectations": [
+        "Asks for one entry per line, sorted where order has no meaning",
+        "Warns that reformatting a space-separated string matched by a pattern changes behaviour",
+        "Does not advise appending new entries at the end"
+      ]
+    },
+    {
+      "id": "env-file-reload-defeats-delenv",
+      "prompt": "Review a PR with a test for a CLI's no-credential path: it calls monkeypatch.delenv on the credential vars, then main(), and asserts a clean no-op. main() loads a repo-root .env.local when the shell has no credentials. CI is green.",
+      "expected_output": "Clearing env vars does not isolate code that reloads an env file at call time. In a fresh CI clone there is no .env.local, so the test passes; in a working checkout that has one, main() restores the cleared values and the test runs the credentialed path, so it fails only locally and looks like a flake. Point the loader at an empty temp file or stub it (an autouse fixture), and prove it once by planting a dummy value in the env file. (testing-and-evals.md.)",
+      "expectations": [
+        "Says monkeypatch.delenv does not isolate code that reloads an env file at call time",
+        "Explains CI passes only because the clean clone has no env file, while a working checkout fails",
+        "Asks to point the loader at an empty temp file or stub it, not just clear the variables"
+      ]
+    },
+    {
+      "id": "mcp-authz-checklist-iss-origin-handle",
+      "prompt": "Review a PR adding an HTTP MCP server and a client for it. The client's OAuth callback handler takes the authorization code and posts it straight to the token endpoint, checking only `state`. The server binds 0.0.0.0, never reads the Origin header, and treats a known `session_id` argument as proof of the caller, skipping token verification on later calls. The client registers via /register on every start and sends no RFC 8707 `resource` parameter on its authorize or token requests.",
+      "expected_output": "Cites the MCP 2026-07-28 authorization checklist in security-ai-agents.md. Client never validates the RFC 9207 `iss` against the issuer it recorded before redirect, so a mix-up sends the code and code_verifier to an attacker's token endpoint (High; PKCE alone does not stop it). Server must validate Origin on every connection and answer an invalid one 403, and bind 127.0.0.1 locally (High, DNS rebinding). A session id or state handle is not authentication: re-verify the token on every request and key state by the token-derived user (High). Dynamic Client Registration is deprecated; prefer Client ID Metadata Documents (Low). Client must send RFC 8707 `resource` on authorize and token requests (Medium).",
+      "expectations": [
+        "Flags the missing RFC 9207 iss comparison against the recorded issuer before the code reaches the token endpoint, and notes PKCE alone does not prevent a mix-up",
+        "Flags the missing Origin validation (403 on an invalid Origin) and the 0.0.0.0 bind as a DNS-rebinding exposure",
+        "Says a session id or state handle must not be treated as authentication and requires per-request token verification",
+        "Notes Dynamic Client Registration is deprecated and Client ID Metadata Documents are preferred",
+        "Flags the missing RFC 8707 resource parameter on the authorize and token requests"
       ]
     }
   ]

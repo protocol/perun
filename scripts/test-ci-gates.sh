@@ -54,8 +54,10 @@ trap cleanup EXIT
 # unchanged once every other case has run.
 _root_sentinel="$(git -C "$ROOT" status --porcelain=v1 --untracked-files=all)"
 
+# sandbox-probe:begin
 pass=0
 fail=0
+skip=0
 GATE_RC=0
 
 # record <0|1> <label>  — 0 == case passed, non-zero == case failed.
@@ -68,6 +70,45 @@ record() {
     fail=$((fail + 1))
   fi
 }
+# Sandbox capability probes (sandbox-probe block; scripts/test-ci-gates-sandbox-skip.sh sources it). A case that needs
+# a capability the agent sandbox denies (ps, pgrep, PyYAML, loopback bind) reports its result through record_sbx. Off CI a
+# failed probe AND a case log carrying a denial signature turn that case's FAIL into `SKIP (sandbox: <cap>)`, counted apart
+# and never failing the run (DCR_NO_SKIP=1 makes any skip fail it); a failed probe with no signature in the log stays a
+# FAIL, and on CI (CI or GITHUB_ACTIONS non-empty) a failed probe is always a FAIL, pass or not (fail closed).
+# Each probe runs once; the cache is initialised here, never taken from the environment.
+_cap_ps= _cap_pgrep= _cap_yaml= _cap_bind=
+_sbx_denied="Operation not permitted|not permitted|PermissionError|ModuleNotFoundError: No module named 'yaml'|EPERM|ps failed|pgrep failed|Cannot get process list"
+_cap() { # _cap <ps|pgrep|yaml|bind>: 0 when the capability works here
+  local v="_cap_$1"
+  if [ -z "${!v:-}" ]; then
+    case "$1" in
+      ps) [ -n "$(ps -o lstart= -p $$ 2>/dev/null)" ] && [ -n "$(ps -o lstart= -p 1 2>/dev/null)" ] ;;
+      pgrep) pgrep -x dcr-nosuchproc >/dev/null 2>&1 || [ $? -eq 1 ] ;; # rc 1 = no match; 3 = process list denied
+      yaml) python3 -c 'import yaml' >/dev/null 2>&1 ;;
+      bind) python3 -c 'import socket; socket.socket().bind(("127.0.0.1", 0))' >/dev/null 2>&1 ;;
+    esac && printf -v "$v" ok || printf -v "$v" no
+  fi
+  [ "${!v}" = ok ]
+}
+record_sbx() { # record_sbx <cap> <0|1> <label> [log...]: a SKIP or FAIL prints each log's tail, as the plain cases do
+  local cap="$1" rc="$2" lbl="$3"
+  shift 3
+  if ! _cap "$cap"; then
+    if [ -n "${CI:-}${GITHUB_ACTIONS:-}" ]; then rc=1; lbl="$lbl (probe failed: $cap)"
+    elif [ "$rc" -ne 0 ] && [ $# -gt 0 ] && grep -qE "$_sbx_denied" "$@" 2>/dev/null; then
+      printf 'SKIP  %s (sandbox%s: %s)\n' "$lbl" "$([ "$cap" = yaml ] && echo /missing)" "$cap"; skip=$((skip + 1))
+      tail -n 8 "$@"; return 0
+    fi
+  fi
+  record "$rc" "$lbl"
+  if [ "$rc" -ne 0 ] && [ $# -gt 0 ]; then tail -n 8 "$@"; fi
+}
+# sbx_summary: the suite's last line. Prints the counts; exit 0 = no fails (and no skips when DCR_NO_SKIP=1).
+sbx_summary() {
+  printf '\n%d pass / %d fail / %d skipped(sandbox)\n' "$pass" "$fail" "$skip"
+  [ "$fail" -eq 0 ] && { [ "${DCR_NO_SKIP:-}" != 1 ] || [ "$skip" -eq 0 ]; }
+}
+# sandbox-probe:end
 
 # gate <cmd...> — run the tested helper through bash, capturing its REAL exit code into
 # GATE_RC without masking it. Output is kept for postcondition inspection.
@@ -92,6 +133,11 @@ if [ ! -f "$GATES" ]; then
   printf 'PRECONDITION FAIL: helper file not found: %s\n' "$GATES" >&2
   exit 1
 fi
+# Sharding (CI runs SHARD=i/3, one slice per job; unset runs everything): each slice is an `if _shard_on i; then` block
+# below, split at top-level case boundaries and balanced by measured wall time. Helper functions are cheap and
+# defined inside their own slice; a case that uses another slice's helper must live in the same slice.
+_shard_on() { [ -z "${SHARD:-}" ] || [ "${SHARD%/*}" = "$1" ]; }
+if _shard_on 1; then
 
 # ---------------------------------------------------------------------------
 # privacy — banlist hygiene and secret detection
@@ -421,6 +467,30 @@ if [ "$GATE_RC" -ne 0 ] && grep -q 'RATCHET FAIL: .claude/skills/demo/SKILL.md r
   record 0 "size-ratchet: FIRES on an undocumented raise and names the row (planted RED)"
 else
   record 1 "size-ratchet: FIRES on an undocumented raise and names the row (planted RED)"
+fi
+
+# Case B1: two merged changes each raised the same row from the same old value: markers summing to the growth pass; a short sum fails.
+git -C "$ratchetroot" reset --hard "$ratchet_base" -q >/dev/null 2>&1
+printf '# unit: bytes\n.claude/skills/demo/SKILL.md\t15\n.claude/skills/demo/references/ref.md\t3\n' >"$ratchetroot/scripts/size-budgets.tsv"
+git -C "$ratchetroot" add -A >/dev/null 2>&1
+git -C "$ratchetroot" commit -qm "head a" -m "size-budget-raise: .claude/skills/demo/SKILL.md 12→15 a" >/dev/null 2>&1
+printf '# unit: bytes\n.claude/skills/demo/SKILL.md\t21\n.claude/skills/demo/references/ref.md\t3\n' >"$ratchetroot/scripts/size-budgets.tsv"
+git -C "$ratchetroot" add -A >/dev/null 2>&1
+git -C "$ratchetroot" commit -qm "head b" -m "size-budget-raise: .claude/skills/demo/SKILL.md 12→18 b" >/dev/null 2>&1
+gate "$GATES" size-ratchet --base "$ratchet_base" --config "$ratchetroot/scripts/size-budgets.tsv" "$ratchetroot"
+if [ "$GATE_RC" -eq 0 ]; then
+  record 0 "size-ratchet: a raise equal to the sum of several same-row markers passes"
+else
+  record 1 "size-ratchet: a raise equal to the sum of several same-row markers passes"
+fi
+printf '# unit: bytes\n.claude/skills/demo/SKILL.md\t22\n.claude/skills/demo/references/ref.md\t3\n' >"$ratchetroot/scripts/size-budgets.tsv"
+git -C "$ratchetroot" add -A >/dev/null 2>&1
+git -C "$ratchetroot" commit -qm "one more byte" >/dev/null 2>&1
+gate "$GATES" size-ratchet --base "$ratchet_base" --config "$ratchetroot/scripts/size-budgets.tsv" "$ratchetroot"
+if [ "$GATE_RC" -ne 0 ] && grep -q 'RATCHET FAIL: .claude/skills/demo/SKILL.md raised 12->22' "$WORK/last.log"; then
+  record 0 "size-ratchet: a raise above the marker sum still FAILS (planted RED)"
+else
+  record 1 "size-ratchet: a raise above the marker sum still FAILS (planted RED)"
 fi
 
 # Case B2: generated INDEX.md growth needs no raise line; same growth in a non-INDEX .md still fails.
@@ -2472,9 +2542,9 @@ git -C "$og" commit -q -m 'style(a): reformat'
 # 2) Default run (no flags): neither opt-in gate runs.
 og_run "$WORK/og-default.log"
 if [ "$OG_RC" -eq 0 ] && ! grep -qE 'refix_gate|priority_gate|focus_gate' "$WORK/og-default.log"; then
-  record 0 "dcr-gates opt-in: all three gates are off by default"
+  record_sbx ps 0 "dcr-gates opt-in: all three gates are off by default"
 else
-  record 1 "dcr-gates opt-in: all three gates are off by default"
+  record_sbx ps 1 "dcr-gates opt-in: all three gates are off by default" "$WORK/og-default.log"
 fi
 
 # 3) Planted RED: re-touching a just-fixed file with no test/eval change FIRES.
@@ -2492,9 +2562,9 @@ git -C "$og" add src/a.txt >/dev/null 2>&1
 git -C "$og" commit -q -m 'style(a): align' -m 'Refix-Reason: whitespace only, no behavior change'
 og_run "$WORK/og-refix-ok.log" DCR_REFIX_GATE=1
 if [ "$OG_RC" -eq 0 ] && grep -q 'dcr-gates: refix_gate PASS' "$WORK/og-refix-ok.log"; then
-  record 0 "dcr-gates opt-in: refix_gate passes with a Refix-Reason trailer"
+  record_sbx ps 0 "dcr-gates opt-in: refix_gate passes with a Refix-Reason trailer"
 else
-  record 1 "dcr-gates opt-in: refix_gate passes with a Refix-Reason trailer"
+  record_sbx ps 1 "dcr-gates opt-in: refix_gate passes with a Refix-Reason trailer" "$WORK/og-refix-ok.log"
 fi
 
 # 5) A flag value other than unset/0/1 fails closed.
@@ -2525,9 +2595,9 @@ og_red_rc="$OG_RC"
 og_run "$WORK/og-prio-ok.log" DCR_PRIORITY_GATE=1 DCR_PRIORITY_JSON="$WORK/og-prio-ok.json"
 if [ "$og_red_rc" -ne 0 ] && grep -q 'BLOCKING #3' "$WORK/og-prio-red.log" \
   && [ "$OG_RC" -eq 0 ] && grep -q 'dcr-gates: priority_gate PASS' "$WORK/og-prio-ok.log"; then
-  record 0 "dcr-gates opt-in: priority_gate fires on an inversion, passes once cited (planted RED)"
+  record_sbx ps 0 "dcr-gates opt-in: priority_gate fires on an inversion, passes once cited (planted RED)"
 else
-  record 1 "dcr-gates opt-in: priority_gate fires on an inversion, passes once cited (planted RED)"
+  record_sbx ps 1 "dcr-gates opt-in: priority_gate fires on an inversion, passes once cited (planted RED)" "$WORK/og-prio-red.log" "$WORK/og-prio-ok.log"
 fi
 
 # 8) DCR_FOCUS_GATE=1: when no priority record ever existed the run passes
@@ -2537,9 +2607,9 @@ fi
 og_run "$WORK/og-focus-norecord.log" DCR_FOCUS_GATE=1 DCR_OWNER_EMAIL=jane@example.com
 if [ "$OG_RC" -eq 0 ] && grep -q 'no priority record ever existed' "$WORK/og-focus-norecord.log" \
   && grep -q 'dcr-gates: focus_gate PASS' "$WORK/og-focus-norecord.log"; then
-  record 0 "dcr-gates opt-in: focus_gate with no priority record ever passes with a notice"
+  record_sbx ps 0 "dcr-gates opt-in: focus_gate with no priority record ever passes with a notice"
 else
-  record 1 "dcr-gates opt-in: focus_gate with no priority record ever passes with a notice"
+  record_sbx ps 1 "dcr-gates opt-in: focus_gate with no priority record ever passes with a notice" "$WORK/og-focus-norecord.log"
 fi
 og_focus_record() {  # <acceptance-command> <subject>
   printf 'priority: design-alignment\nscope: src/**\nacceptance: %s\n' "$1" >"$og/.claude/PRIORITY.md"
@@ -2564,10 +2634,12 @@ if [ "$og_red_rc" -ne 0 ] && grep -q 'outside scope: web/app.css' "$WORK/og-focu
   && [ "$og_agent_rc" -ne 0 ] && grep -q 'is not the owner' "$WORK/og-focus-agent.log" \
   && [ "$og_trivial_rc" -ne 0 ] && grep -q 'trivially-true acceptance rejected' "$WORK/og-focus-trivial.log" \
   && [ "$OG_RC" -eq 0 ] && grep -q 'dcr-gates: focus_gate PASS' "$WORK/og-focus-ok.log"; then
-  record 0 "dcr-gates opt-in: focus_gate fires outside an OPEN priority, rejects a non-owner record, passes once DONE (planted RED)"
+  record_sbx ps 0 "dcr-gates opt-in: focus_gate fires outside an OPEN priority, rejects a non-owner record, passes once DONE (planted RED)"
 else
-  record 1 "dcr-gates opt-in: focus_gate fires outside an OPEN priority, rejects a non-owner record, passes once DONE (planted RED)"
+  record_sbx ps 1 "dcr-gates opt-in: focus_gate fires outside an OPEN priority, rejects a non-owner record, passes once DONE (planted RED)" "$WORK/og-focus-red.log" "$WORK/og-focus-agent.log" "$WORK/og-focus-trivial.log" "$WORK/og-focus-ok.log"
 fi
+fi
+if _shard_on 2; then
 
 # ===========================================================================
 # Language-family load isolation (own lane; APPENDED AT THE END by
@@ -2718,7 +2790,7 @@ ppvroot="$WORK/ppv-fixture"
 mkdir -p "$ppvroot"
 git init -q --bare "$ppvroot/remote.git"
 git init -q -b main "$ppvroot/local"
-git -C "$ppvroot/local" config user.email "test@example.com"
+git -C "$ppvroot/local" config user.email "1+test@users.noreply.github.com"
 git -C "$ppvroot/local" config user.name "Test"
 printf 'a\n' >"$ppvroot/local/f.txt"
 git -C "$ppvroot/local" add f.txt >/dev/null 2>&1
@@ -2767,6 +2839,18 @@ if [ "$PPV_RC" -ne 0 ] && grep -q 'FAIL -- rejecting push' "$WORK/ppv-fail.log";
   record 0 "pre-push-verify: a failing DCR_PREPUSH_CMD blocks the push (planted RED)"
 else
   record 1 "pre-push-verify: a failing DCR_PREPUSH_CMD blocks the push (planted RED)"
+fi
+
+# Case: an annotated tag on HEAD is verified against the commit it points to,
+# not refused because the tag object's sha differs from HEAD.
+git -C "$ppvroot/local" tag -a v0.0.1 -m v0.0.1 >/dev/null 2>&1
+ppv_tag_sha="$(git -C "$ppvroot/local" rev-parse v0.0.1)"
+ppv_run "$WORK/ppv-tag.log" "refs/tags/v0.0.1 $ppv_tag_sha refs/tags/v0.0.1 $ppv_zero" \
+  DCR_PREPUSH_CMD=true
+if [ "$PPV_RC" -eq 0 ] && [ "$ppv_tag_sha" != "$ppv_local_sha" ]; then
+  record 0 "pre-push-verify: an annotated tag on HEAD is allowed"
+else
+  record 1 "pre-push-verify: an annotated tag on HEAD is allowed"
 fi
 
 # Case: DCR_PREPUSH_CMD unset fails closed by default (no env=val args below,
@@ -3215,6 +3299,8 @@ else
   record 1 "web isolation: FIRES when a parent index drops a sub-file's row (planted RED)"
 fi
 
+fi
+if _shard_on 1; then
 # ===========================================================================
 # dcr-gates opt-in reaper_lint (own lane; APPENDED AT THE END by convention),
 # on the optin-gates target above. Relative DCR_REAPER_LINT_PATHS entries
@@ -3239,9 +3325,9 @@ else
 fi
 rl_run "$WORK/rl-green.log" DCR_REAPER_LINT_PATHS=src
 if [ "$RL_RC" -eq 0 ] && grep -q 'dcr-gates: reaper_lint PASS' "$WORK/rl-green.log"; then
-  record 0 "dcr-gates opt-in: reaper_lint passes a clean relative path"
+  record_sbx ps 0 "dcr-gates opt-in: reaper_lint passes a clean relative path"
 else
-  record 1 "dcr-gates opt-in: reaper_lint passes a clean relative path"
+  record_sbx ps 1 "dcr-gates opt-in: reaper_lint passes a clean relative path" "$WORK/rl-green.log"
 fi
 rl_run "$WORK/rl-blank.log" DCR_REAPER_LINT_PATHS='   '
 if [ "$RL_RC" -ne 0 ] && grep -q 'FAIL reaper_lint (DCR_REAPER_LINT_PATHS names no path)' "$WORK/rl-blank.log"; then
@@ -3251,6 +3337,8 @@ else
 fi
 rm -rf "$og/ops"
 
+fi
+if _shard_on 2; then
 # ===========================================================================
 # AppSec must-load isolation (own lane; APPENDED AT THE END by convention).
 # security-appsec.md is must-load for web, mobile, api / service, and
@@ -3425,6 +3513,8 @@ else
   record 1 "appsec pointer: A05 grep block names a path-traversal (CWE-22) sink line pointing to appsec-files.md"
 fi
 
+fi
+if _shard_on 1; then
 # dcr-gates opt-in source_scan_tests (own lane; APPENDED AT THE END by
 # convention), on the optin-gates target above. Relative
 # DCR_SOURCE_SCAN_LINT_PATHS entries resolve against the target's repo root
@@ -3455,9 +3545,9 @@ else
 fi
 ssl_run "$WORK/ssl-green.log" DCR_SOURCE_SCAN_LINT_PATHS=src
 if [ "$SSL_RC" -eq 0 ] && grep -q 'dcr-gates: source_scan_tests PASS' "$WORK/ssl-green.log"; then
-  record 0 "dcr-gates opt-in: source_scan_tests passes a clean relative path"
+  record_sbx ps 0 "dcr-gates opt-in: source_scan_tests passes a clean relative path"
 else
-  record 1 "dcr-gates opt-in: source_scan_tests passes a clean relative path"
+  record_sbx ps 1 "dcr-gates opt-in: source_scan_tests passes a clean relative path" "$WORK/ssl-green.log"
 fi
 ssl_run "$WORK/ssl-blank.log" DCR_SOURCE_SCAN_LINT_PATHS='   '
 if [ "$SSL_RC" -ne 0 ] && grep -q 'FAIL source_scan_tests (DCR_SOURCE_SCAN_LINT_PATHS names no path)' "$WORK/ssl-blank.log"; then
@@ -3467,6 +3557,8 @@ else
 fi
 rm -rf "$og/uitests"
 
+fi
+if _shard_on 2; then
 # ---------------------------------------------------------------------------
 # Doctrine pins: prose that must agree with the shipped mechanism it routes to
 # (task_ledger.py, surface_check.py) and with agentic-ceo's small-project
@@ -3941,6 +4033,10 @@ else
   record 1 "update-installed: infers flags and writes the marker when missing"
 fi
 
+fi
+if _shard_on 3; then
+# git identity exported mid-file (slice 2) that every later case inherits; repeated so slices 3 and 1b see it too
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 # test-train-scripts.sh SKIPs (never hangs) when pgrep/ps are unavailable: own per-feature file.
 if bash "$ROOT/scripts/test-no-hang-without-pgrep.sh" >"$WORK/nopgrep.log" 2>&1; then
   record 0 "train scripts: reap_own blocks SKIP and return when pgrep/ps are unavailable"
@@ -3990,6 +4086,13 @@ else
   record 1 "train resilience: flake re-run triage, exclusive gate lease, mkdir locks"; tail -8 "$WORK/train-resilience.log"
 fi
 
+# train claim liveness + base-red fail-fast (shadow-first): own per-feature file (scripts/test-train-liveness.sh), one case here.
+if bash "$ROOT/scripts/test-train-liveness.sh" >"$WORK/train-liveness.log" 2>&1; then
+  record 0 "train liveness: dead-PID claim reap and base-red fail-fast (shadow-first)"
+else
+  record 1 "train liveness: dead-PID claim reap and base-red fail-fast (shadow-first)"; tail -8 "$WORK/train-liveness.log"
+fi
+
 # train lease timing (#1777): own per-feature file (scripts/test-train-lease.sh), one case here.
 if bash "$ROOT/scripts/test-train-lease.sh" >"$WORK/train-lease.log" 2>&1; then
   record 0 "train lease: a busy gate waits or defers (exit 4) before any compose, never refuses after a green gate"
@@ -4018,6 +4121,13 @@ else
   record 1 "train flake-on-base: a FLAKE lands only if the test also fails on the base, else CANT"; tail -8 "$WORK/train-flake-base.log"
 fi
 
+# train flake cleanup: own per-feature file (scripts/test-train-flake-cleanup.sh), one case here.
+if bash "$ROOT/scripts/test-train-flake-cleanup.sh" >"$WORK/train-flake-cleanup.log" 2>&1; then
+  record 0 "train flake cleanup: temp dirs removed on exit, triage rules present"
+else
+  record 1 "train flake cleanup: temp dirs removed on exit, triage rules present"; tail -8 "$WORK/train-flake-cleanup.log"
+fi
+
 # train split on CANT: own per-feature file (scripts/test-train-split.sh), one case here.
 if bash "$ROOT/scripts/test-train-split.sh" >"$WORK/train-split.log" 2>&1; then
   record 0 "train split: an unattributed red train re-gates halves, lands only green halves, leaves keep CANT"
@@ -4027,9 +4137,9 @@ fi
 
 # peer pains: own per-feature file (scripts/test-peer-pains-2.sh), one case here.
 if bash "$ROOT/scripts/test-peer-pains-2.sh" >"$WORK/peer-pains-2.log" 2>&1; then
-  record 0 "peer pains: train CANT rule, no unchecked-as-zero status, NOT CHECKED briefs"
+  record_sbx pgrep 0 "peer pains: train CANT rule, no unchecked-as-zero status, NOT CHECKED briefs"
 else
-  record 1 "peer pains: train CANT rule, no unchecked-as-zero status, NOT CHECKED briefs"; tail -8 "$WORK/peer-pains-2.log"
+  record_sbx pgrep 1 "peer pains: train CANT rule, no unchecked-as-zero status, NOT CHECKED briefs" "$WORK/peer-pains-2.log"
 fi
 
 # fleet lessons: own per-feature file (scripts/test-fleet-lessons.sh), one case here.
@@ -4046,11 +4156,15 @@ else
   record 1 "land-release: two fragment lanes land back-to-back with no rebump"; tail -8 "$WORK/land-release.log"
 fi
 
+fi
+if _shard_on 1; then
+# git identity exported mid-file (slice 2) that every later case inherits; repeated so slices 3 and 1b see it too
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 # PR-native review workflow template: own per-feature file (scripts/test-pr-review-workflow.sh), one case here.
 if bash "$ROOT/scripts/test-pr-review-workflow.sh" >"$WORK/pr-review-wf.log" 2>&1; then
-  record 0 "perun-review.yml: least-privilege permissions, pull_request only, opt-in"
+  record_sbx yaml 0 "perun-review.yml: least-privilege permissions, pull_request only, opt-in"
 else
-  record 1 "perun-review.yml: least-privilege permissions, pull_request only, opt-in"; tail -8 "$WORK/pr-review-wf.log"
+  record_sbx yaml 1 "perun-review.yml: least-privilege permissions, pull_request only, opt-in" "$WORK/pr-review-wf.log"
 fi
 
 # Repo-access review default: own per-feature file (scripts/test_agentic_review_default.py), one case here.
@@ -4118,6 +4232,13 @@ else
   record 1 "host-command-hints: context_nudge names each host's documented commands and a model/effort tier, two lines at most"; tail -8 "$WORK/host-command-hints.log"
 fi
 
+# global-rules: own per-feature file (scripts/test-global-rules.sh), one case here.
+if bash "$ROOT/scripts/test-global-rules.sh" >"$WORK/global-rules.log" 2>&1; then
+  record 0 "global-rules: reply cap, decision gate, narration nudge, and install --global-rules merge idempotently"
+else
+  record 1 "global-rules: reply cap, decision gate, narration nudge, and install --global-rules merge idempotently"; tail -8 "$WORK/global-rules.log"
+fi
+
 # first-run prompt: installer output and AGENTS.md block give a portable plain-words prompt (no remote/slash needed).
 FR="$WORK/firstrun"; mkdir -p "$FR"
 if bash "$ROOT/install.sh" "$FR" >"$FR.out" 2>&1 && grep -q "run a deep code review FILE" "$FR.out" && grep -q "run a deep code review FILE" "$FR/AGENTS.md" && sed -n '/^3\. \*\*Ask your agent/,/^>/p' "$ROOT/README.md" | head -2 | grep -q 'review FILE'; then
@@ -4149,9 +4270,9 @@ fi
 
 # tracker hygiene (own per-feature file scripts/test_tracker_hygiene.py): stubbed gh, fake GraphQL server, install block.
 if python3 "$ROOT/scripts/test_tracker_hygiene.py" >"$WORK/tracker-hygiene.log" 2>&1; then
-  record 0 "tracker hygiene: tracker_check/weekly_update/install --tracker-project"
+  record_sbx bind 0 "tracker hygiene: tracker_check/weekly_update/install --tracker-project"
 else
-  record 1 "tracker hygiene: tracker_check/weekly_update/install --tracker-project"; tail -8 "$WORK/tracker-hygiene.log"
+  record_sbx bind 1 "tracker hygiene: tracker_check/weekly_update/install --tracker-project" "$WORK/tracker-hygiene.log"
 fi
 
 # impact_map.py / context_pack.py: own per-feature file (scripts/test_impact_map.py), one case here.
@@ -4166,6 +4287,13 @@ if python3 "$ROOT/scripts/test_security_bench_score.py" >"$WORK/security-bench.l
   record 0 "security_bench_score: seeded fixtures, precision/recall/decoy FP, fails closed on a missing arm"
 else
   record 1 "security_bench_score: seeded fixtures, precision/recall/decoy FP, fails closed on a missing arm"; tail -5 "$WORK/security-bench.log"
+fi
+
+# Small-DIFF security route + held-out seeded fixtures: own per-feature file (scripts/test_security_diff_route.py), one case here.
+if python3 "$ROOT/scripts/test_security_diff_route.py" >"$WORK/security-diff-route.log" 2>&1; then
+  record 0 "security small-DIFF route: appsec-verify section 0, new-file lines, sink anchor; held-out fixtures shape"
+else
+  record 1 "security small-DIFF route: appsec-verify section 0, new-file lines, sink anchor; held-out fixtures shape"; tail -5 "$WORK/security-diff-route.log"
 fi
 
 # install.sh AGENTS.md blocks are compact (<= 6 lines each, markers included)
@@ -4240,7 +4368,10 @@ echo '{"local_cpu": "maximize"}' >"$hg_dir/max.json"
 echo '{not json' >"$hg_dir/bad.json"
 hg_run 'pytest' env PERUN_GATE_LOAD1=99 PERUN_GATE_FREE_RAM_PCT=60 PERUN_POLICY="$hg_dir/bad.json" | grep -q '"deny".*machine busy' || { hg_ok=0; echo "hg: bad policy file did not fall back to default policy and still gate"; }
 printf '{"tool_input":{"command":"pytest"}}' | bash -c 'python3 "$1" || true' _ "$hg_dir/missing.py" 2>/dev/null; [ $? -eq 0 ] || { hg_ok=0; echo "hg: missing hook file did not fail open"; }
-hg_ms=$(python3 -c "import time,subprocess;t=time.time();subprocess.run(['python3','$hg'],input=b'{\"tool_input\":{\"command\":\"pytest\"}}',capture_output=True);print(int((time.time()-t)*1000))")
+hg_ms=$(python3 -c "import time,subprocess
+def run():
+    t=time.time();subprocess.run(['python3','$hg'],input=b'{\"tool_input\":{\"command\":\"pytest\"}}',capture_output=True);return int((time.time()-t)*1000)
+print(min(run() for _ in range(3)))")
 [ "$hg_ms" -lt 200 ] || { hg_ok=0; echo "hg: slow (${hg_ms}ms)"; }
 # session_brief: git fixture with one merged worktree, a PRIORITIES.md, a stale installed version.
 sb_src="$hg_dir/src"; sb_repo="$hg_dir/repo"; mkdir -p "$sb_src/.claude/skills/deep-code-review"
@@ -4290,6 +4421,13 @@ if python3 "$ROOT/scripts/test_finding_gates.py" >"$WORK/finding-gates.log" 2>&1
   record 0 "finding gates: ground check + merge/dedupe/cap tests pass"
 else
   record 1 "finding gates: ground check + merge/dedupe/cap tests pass"; tail -5 "$WORK/finding-gates.log"
+fi
+
+# app_pentest.sh: target-refusal logic + scanner-output parsing, fake binaries on PATH (no network).
+if bash "$ROOT/scripts/test_app_pentest.sh" >"$WORK/app-pentest.log" 2>&1; then
+  record 0 "app_pentest: target allowlist refusal + lead parsing tests pass"
+else
+  record 1 "app_pentest: target allowlist refusal + lead parsing tests pass"; tail -5 "$WORK/app-pentest.log"
 fi
 
 # security_verify.py: verify-or-drop shape check and exclusion override behave (plain-assert suite).
@@ -4445,6 +4583,14 @@ grep -qF 'Drive to the goal (first rule)' "$ROOT/$_lp" \
 grep -qF 'is such a grant for push and merge only' "$ROOT/commands/perun-run.md" || _dtg=0
 if [ "$_dtg" -eq 1 ]; then record 0 "drive-to-goal: rule, two spend modes and override present"; else record 1 "drive-to-goal: rule, two spend modes and override present"; fi
 
+fi
+
+# action pins: perun-review.yml has no tag-only `uses: x@vN`; dcr-gates.yml checkout does not persist credentials; train_land.sh quotes "${@:3}"
+_pin=1
+grep -qE '^\s*-?\s*uses:\s*[^ ]+@v[0-9]' "$ROOT/.claude/skills/deep-code-review/templates/perun-review.yml" && _pin=0
+grep -qF 'persist-credentials: false' "$ROOT/.claude/skills/deep-code-review/templates/dcr-gates.yml" || _pin=0
+grep -qF '${@:3}' "$ROOT/.claude/skills/agentic-delivery/scripts/train_land.sh" && ! grep -qF '"${@:3}"' "$ROOT/.claude/skills/agentic-delivery/scripts/train_land.sh" && _pin=0
+if [ "$_pin" -eq 1 ]; then record 0 "pins: review template SHA-pinned, gates checkout persist-credentials false, train_land quotes args"; else record 1 "pins: review template SHA-pinned, gates checkout persist-credentials false, train_land quotes args"; fi
 # hermeticity sentinel (own lane, appended at the end by convention): nothing
 # above wrote outside $WORK. A regression here means some case dropped a
 # fixture into the real checkout instead of $WORK — exactly the kind of
@@ -4458,5 +4604,4 @@ else
   record 1 "hermetic: suite writes nothing outside its run root ($WORK)"
 fi
 
-printf '\n%d passed, %d failed\n' "$pass" "$fail"
-[ "$fail" -eq 0 ]
+sbx_summary

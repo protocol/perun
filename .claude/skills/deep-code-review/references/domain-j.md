@@ -29,7 +29,21 @@ serves a model or commits notebooks.
   `references/testing-and-evals.md`, which is a missing field rather than a
   missing read). Cheap fix: make the fake stateful — an in-memory table keyed
   like the real schema — or run the scenario once against an ephemeral real
-  instance of that backend instead of the fake.
+  instance of that backend instead of the fake. The same drift hits code that
+  **post-processes streamed server HTML** (strips scripts, sanitizes, extracts
+  fragments): a hand-written, fully rendered page is a drifted double. In the case
+  seen (React streaming SSR), content in a late-resolving Suspense boundary arrived
+  in a hidden segment that only an inline script moved into view, so removing the
+  scripts left it hidden under HTTP 200 and no stubbed test could see it. Keep one
+  fixture captured from a real streamed render with a late-resolving boundary,
+  re-captured on framework upgrades (the markers are framework internals), and
+  assert what a reader sees: no hidden ancestor, non-empty visible text, never only
+  status 200 or element presence. If scripts must be removed, first do what they
+  would have done (move each hidden segment into its slot, drop that boundary's
+  fallback); dropping `hidden` alone is a stopgap that misplaces content and leaves
+  a non-empty fallback visible. When every test stubs the upstream page, the
+  reviewer runs one real render. Limits: seen once, on one framework and one route;
+  other streaming renderers use other markers and were not checked.
 - 🚩 tests that assert nothing, trivial mocks, no test for the reported bug,
   hidden `skip`/`xfail`, coverage gamed, an AI feature with only mocked tests,
   **a stateful-backend fake that returns a constant/empty read regardless of

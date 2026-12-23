@@ -97,5 +97,13 @@ ok $? "non-numeric PR is a usage error"
 bash "$PR" 7 "$WORK/f.json" --yes >/dev/null 2>&1; [ "$?" -eq 2 ]
 ok $? "unknown flag is a usage error"
 
+printf '# caf\351\nredirect(request.args["next"])\n' >"$WORK/repo/src/latin.py"
+git -C "$WORK/repo" add . && git -C "$WORK/repo" -c user.name=t -c user.email=t@example.com commit -qm latin
+printf '{"start_sha": "%s", "findings": [{"id": "F1", "severity": "High", "title": "Unchecked redirect", "evidence": ["src/latin.py:2"], "snippet": "redirect(request.args"}]}' \
+  "$(git -C "$WORK/repo" rev-parse HEAD)" >"$WORK/latin.json"
+printf 'acme-secret-name\n' >"$WORK/bl/.banlist.txt"
+bash "$PR" 7 "$WORK/latin.json" >/dev/null 2>&1
+ok $? "a cited file that is not UTF-8 is still grounded"
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

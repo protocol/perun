@@ -87,15 +87,17 @@ bash scripts/post_review.sh 123 findings.json --post   # creates ONE pending rev
 `findings.json` is `{"start_sha": "<head sha, optional>", "findings": [...]}` with rows shaped like the
 `machine-report.md` `findings` rows (`id`, `severity`, `title`, `polarity`, `observation`, `fix`,
 `evidence: ["path:line"]`, plus a quoted `snippet`; JSON, not YAML). Gap rows become inline comments at
-`evidence[0]`; strength rows are skipped. Every gap row must be grounded (see below) or the run refuses. The review is created pending
+`evidence[0]`; strength rows are skipped. The review is created pending
 (no `event`): only its author sees it until they submit it in the PR UI, and it can never approve or
 request changes. Refuses on a banlist hit, secret-shaped token, or absolute home path, and fails closed
 when `.banlist.txt` is missing. A line outside the PR diff makes GitHub reject the whole review: nothing
 is created, fix the line and re-run.
 
-**Grounding gate (noise control).** `post_review.sh` first runs `finding_ground_check.py <findings.json> [--root DIR] [--ref REF]`
+**Gates.** `post_review.sh` applies `finding_verdict.py` (also refusing unrated, `rejected` and `needs_validation` rows), then `finding_ground_check.py <findings.json> [--root DIR] [--ref REF]`
 (root: `$GROUND_ROOT` or the git root; `start_sha` is passed as `--ref`, so rows are checked against the PR head) and refuses
 on any ungrounded gap row. Before posting, run `merge_findings.py [--cap N] [--root DIR] pass1.json pass2.json`: it re-checks
 grounding, dedupes, ranks and caps. Rules and reasons live in the two script docstrings. Zero findings is valid: say NONE.
 
-Read this when you want PR-native review in CI: `templates/perun-review.yml` is an opt-in workflow (never installed by `install.sh`); its header lists the prerequisites and hardening.
+Read this when you want PR-native review in CI: the opt-in `templates/perun-review.yml` (never installed; see header). It shows findings before anyone reads them, never as a review.
+
+Read this when you want a free secret scan in CI: `templates/secret-scan.yml` is an opt-in workflow (never installed by `install.sh`) that runs a pinned, sha256-checked gitleaks binary with no license or secrets; a PR scans base..head, push and the weekly schedule scan full history, and false positives go in `.gitleaksignore`, never a path allowlist. `scripts/test-secret-scan-template.sh` pins those properties.

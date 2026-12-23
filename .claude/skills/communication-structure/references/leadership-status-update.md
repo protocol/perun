@@ -22,6 +22,7 @@ Label each section on its own line (`What moved:` and so on) so the linter can f
 - Never write "live" or "done" for anything not verified live; use the status vocabulary in `SKILL.md`.
 - Post per milestone, not on a schedule. No milestone moved, no post.
 - Everything technical goes behind the Detail link.
+- Each posted figure keeps a sidecar recipe next to the post: the query, the snapshot rule and timestamp it read (a source with several snapshots a day gives different deltas per row), the posting command, and the target's limits (such as a character cap). The next run reads the recipe, takes "was" from the stored figure, computes "now" with the same query and snapshot rule, and checks the limits before posting. A check fails when the "now" query differs from the recipe's.
 
 ## Check
 

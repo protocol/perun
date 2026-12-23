@@ -249,6 +249,10 @@ tilt, and escalate the absence rather than silently compensating. **🚩
 tell:** a one-sided board — every recent entry from the same peer — with no
 liveness check before the next post.
 
+## A bare cross-session send is fire-and-forget: verify pickup from the peer's durable trail, never from a receipt
+
+Scope: a send to a remote peer session over a channel with no read receipt and no board (a bare session-to-session message). A DECISION, HANDOFF, BLOCKER or QUESTION posted on the board is not this case: it keeps the token ACK and `peer_ack.py undelivered` rule ("A peer directive needs a read receipt, on the board"), which wins whenever a board exists. For a bare send, asking the peer for an ack adds chatter or a blind wait. After a bounded wait (stated up front, in cycles or minutes), check the peer's own durable trail for evidence it acted: its PR or train comments, its job log, a new commit or ledger row under its own id. Evidence found means picked up. No evidence is one silent window, not a dead peer: do not re-send on the same channel on silence alone, which duplicates the ask. Only the confirmed-silence threshold in the next section licenses backing off and escalating the absence.
+
 ## A one-way status channel with a confirmed-silent reader is not coordination — back off the fixed-timer post and escalate the absence, past a missed-cycle threshold
 
 The *no live peer, no coordination lift* rule above (#709) gates the **one**
@@ -973,3 +977,4 @@ durable; a message may never be read.
 - **A cap applies to the machine that measured it.** Do not broadcast one saturated machine's lane cap to peers (a peer that adopted it sat idle); each machine sizes itself from its own probe.
 - **A heavy-test cap inside a git hook does not cover tests a lane runs directly.** Wrap direct heavy runs in the same machine-wide semaphore (`serial_gate.py run --slots N`).
 - **Identify a peer by who answers, not by its display name.** A session's display name can differ from the name you message; an idle machine went unused because its name did not match. Probe the channel and treat the responder as the peer, then pull work to it.
+- **A peer directive needs a read receipt, on the board.** Post the directive (DECISION, HANDOFF, BLOCKER or QUESTION) with `board_post.py --token <tok>` (`peer_ack.py new` makes one); the recipient answers with `board_post.py --type ACK --token <tok>`, the one ACK that is not chatter. `peer_ack.py undelivered --repo OWNER/NAME --issue N --after <seconds>` exits 1 for a directive with no ack from its `to:` agent past the limit, and also when the board cannot be read: treat both as undelivered (resend on another channel or escalate), never as obeyed. An ack proves the token was seen, not that the directive was followed.

@@ -61,6 +61,17 @@ shared files — correct sizing narrows the fan-out to one lane per shared file 
 target it) instead of one lane per fix, and inserts a split-first lane ahead of the fan-out for the file with
 the most collisions.
 
+## Never size a stage's parallelism once from the load at its start — re-size between shards
+
+A busy instant at stage start (load 5 on 36 CPUs from a neighbour that exits a minute later) sized once pins the whole stage:
+a run held 2 workers for 30+ minutes on an idle host. Read the probe again between shards (or batches) and size each from that
+reading, or size from a reserved CPU slice (`local_cpu`) that other work does not use. A timeout may be scaled by start-time
+load (`stage_run.py` does, capped at 3x); a worker count may not be fixed by it.
+
+**🚩** a worker count computed once before the first shard and logged for the whole run.
+
+A fan-out's worker count has a floor that scales with the core count (`perun_policy.py` `slot_floor`: an eighth of the cores, never a fixed 2 or 8): when the host is too busy to give the floor, wait for it (`fanout_workers`, `PERUN_FANOUT_WAIT_SECS`) instead of shrinking; a 2-worker run froze for an hour at load 39 on an 88-vCPU host. `xargs -P` takes the core count, never a literal (`scripts/test_host_scaling.py`).
+
 ## Escalate a lane, don't just retry it
 
 **Escalate a lane, don't just retry it.** After two equivalent failures on the
@@ -173,6 +184,7 @@ contention the memory counters read straight through (the sharpening below, 84% 
 nothing landed for hours). It prints one line, `SPAWN`, `HOLD <reason,...>`, or
 `COULD_NOT_CHECK <what>`; a could-not-check never authorizes a spawn, same as a hold. `--selftest`
 exercises every branch with injected readings, no real sleeping or OS calls.
+Opt-in `--window-limit N` (the `token_report.py --limit` unit) adds the usage-window check: it prints `SPAWN window=<min to empty with one more lane>`, `HOLD window` when one more lane empties the 5-hour window before it resets, and `COULD_NOT_CHECK window` when usage is unreadable (#2227).
 
 The predicate with its probe commands, as `full-map.md` **Environment probe** routes it here:
 
@@ -307,6 +319,8 @@ wide fan-out bursts past it. The effective parallelism ceiling is the **minimum*
 shared-quota headroom; **size to the binding one.** When the quota binds, extra lanes add no throughput — they
 rate-limit-error and stall, wasting the tokens their partial work already spent (#830). This is the ceiling the
 *token budget* in the fan-out-ETA section below already assumes exists.
+
+- **A code host's API budget is a second shared ceiling of the same kind** (a pattern to try, outcome unmeasured). Every agent and script on one login draws on one hourly REST budget (5,000 requests for a signed-in GitHub login); in one report two consecutive windows ran dry, REST stayed at 0 for about 15 minutes each, and a coordinating session's status post waited. Read `GET /rate_limit` (it does not count against the primary budget) before a bulk job and between batches, and stop at a write reserve floor (for example 1,000 remaining). Pace bulk scans (for example at most 25 calls a minute), tell the other sessions on the login when one starts, and prefer conditional requests (a `304` does not count). Poll several threads with one aliased GraphQL query per tick, not one REST call per thread (GraphQL point cost of aliases unverified). On a rate-limit failure read `/rate_limit`: core remaining 0 is a primary limit with minutes left, so make no short retries, take the reset time from that read or the `x-ratelimit-reset` header, defer REST writes, use GraphQL where it serves, and send one probe after the reset (requests sent while limited can get an integration banned). A secondary limit is different: honour `retry-after`, else wait at least a minute and back off exponentially. A `gh` wrapper that retries reads on a rate-limit message should make one `gh api rate_limit` call and fail fast on a primary limit. `scripts/gh_rest.py --rate-floor [N]` is that read: it exits nonzero below the reserve (default 1000) and, at 0, prints the reset time.
 
 - **A lane's retry on a shared-resource exhaustion (disk, a shared gate) must back off exponentially with
   jitter and give up after a bounded count — an un-backed-off retry loop is a load generator, not a fix.** ~20
@@ -506,3 +520,42 @@ transcript-is-not-liveness rule below); and worktree-held branches escape the us
 - **Scratch is a probed resource** — free disk and worktree count are ceilings the spawn probe enforces (the
   swap-trend section above); this section keeps that term from going red, it does not re-specify how to read it.
   The per-lane disk arithmetic and the ENOSPC-is-a-sizing-bug reading live in that section, not here.
+
+---
+
+## Host-priority classes: train > pregate > lane — lanes yield cores while a train's test stage runs
+
+On one capacity-bound host three kinds of work compete for the same cores, and they are not equal. Rank them by how many
+other PRs a minute of their wall-clock holds up:
+
+1. **train** — the merge-train verify of one union (`merge_train.py verify`). One red or slow run blocks every member, so it
+   is the top class.
+2. **pregate** — a single PR's pre-push or pre-merge gate. It blocks one PR.
+3. **lane** — an agent lane's own builds and test runs. It blocks only itself, and it can be re-run.
+
+Rule: **while a train's test stage runs, lanes yield cores.** Do not start a new lane's heavy build or test run (pregate may
+continue, `nice`d), and `nice -n 19` the heavy children of lanes already running. A starved train test stage times out or
+flakes, and that red costs a bisect over the whole batch, which is far more than the seconds a lane waited. Lanes resume when
+the train's test stage ends. This is the CPU half of the cycle-time rule above; the RAM and swap gates above still apply to all
+three classes.
+
+A red train is first re-run **alone and at low load** (`merge_train.py verify --rerun-cmd`: only the failing checks or specs,
+`nice -n 19`, `PERUN_LOW_LOAD=1`). A pass there is a load flake: the batch lands and the flake is logged. Only a red that
+reproduces is bisected. Measure it with `landing_watchdog.py check`: a low yield (PRs per landed train) or merges per hour below
+target (policy `train_yield_floor`, `merges_per_hour_target`) says trains are being lost to reds or starved. It also tells a dead
+run from a slow one:
+
+- `Train run stuck: run 10617-70 posted landing on 3 PRs 140 min ago (expected <= 60 min), no outcome since. Check the train runner,
+  not the PRs.` The newest train activity is an in-flight marker past 1.5 times its expected time. Any later marker or landing
+  supersedes it, so a hand merge, or a landing stage that hangs after its first merge, silences this line; the stall line still
+  fires once nothing merges for the window.
+- `Landing stalled: 0 merged to main in 60 min, 2 green PRs waiting. Fix landing before starting new work. No train run in 200 min:
+  start the train or check its runner.` The clause rides the stall line when train markers exist and the last train activity
+  (marker or landing) was an old outcome.
+- After `landing_watchdog.py expect 'train_size>=12'` (quoted, or the shell reads `>=12` as a redirect): `Decision not in effect:
+  train_size>=12 set 2.0 h ago; the 2 trains since carried a median of 3 PRs. Check that the runner reads it.` A train counts by
+  when it began.
+
+## A merge host is not accepted until it can be recovered without anyone's help
+
+A host that runs the merge train is accepted only when three properties are each verified, not assumed: (a) an operator can reset it with a command that needs no IAM or permissions beyond what they already hold; (b) it resets itself after missed heartbeats, with nobody watching; (c) per-slice memory caps are set and memory is reserved for sshd and the agent session, so a runaway slice cannot lock out the way back in. `scripts/host_accept.py` reads the attestation (`.claude/host-accept.json`: `operator_reset`, `auto_reset`, `mem_caps` with `reserved_mb`, each `"verified": true` with a non-blank `evidence` ref and a past ISO `date`), prints one `NOT-ACCEPTED property` per gap (exit 1) or `ACCEPTED`, and exits 2 on a missing or malformed file. `train_land.sh` runs it whenever the base branch carries the file. It records evidence a human supplied; `scripts/host_probe.py` measures live load.

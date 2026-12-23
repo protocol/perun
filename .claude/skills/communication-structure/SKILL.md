@@ -30,6 +30,7 @@ shorthand. This is about shape and length, not vocabulary. Lookup table:
   with none given, leave them out; stand-ins ("owner unassigned") fail
   `comms_lint.py`. A message ends on the ask. A PR body asks in its own words;
   "Reply A or B" is for messages, never PRs.
+- **Plan with many asks for a busy decider:** sort the asks before sending (a pattern to try, outcome unmeasured); read "Plan for a busy decider" in `references/artifact-templates.md`.
 - **Name the options in the ask.** Line 1 names each option by what it is ("hire temp paralegals, outsource, or delay"), never by a bare letter, with the owner and the date the source gives.
 - **Key figure line.** When the source gives a deciding figure, one line `Key figure: <figure> <what it measures>` states it exactly as the source does, near the top.
 - **Add nothing the source lacks.** No number, date, owner, recommendation,
@@ -72,10 +73,11 @@ shorthand. This is about shape and length, not vocabulary. Lookup table:
 
 ## Deliverables, not just messages
 
-The message rules apply to a **deliverable** (report, plan, doc, table) except the
+The message rules apply to a **deliverable** (report, plan, doc, summary, table) except the
 30-second cap: it is **as long as its content requires and no longer**. BLUF still
 comes first, every section earns its place, and *Cut on sight* applies in full: no
 filler, no restated prompt, no marketing adjectives, no summary-of-the-summary.
+A deliverable with headings: save its lead (the text before its first heading) to a file and lint it with `--kind decision --file <lead>`; the body has no word budget. A short executive summary with no headings is linted whole as decision.
 This is the suite's no-slop output contract; other skills link to it.
 
 ## Cut on sight
@@ -92,7 +94,7 @@ gave one; if two are live, name both and who decides.
 1. Read line 1 alone. Does it stand as the whole message? If not, promote it.
 2. Count the asks. More than one → split, or pick the one that blocks the reader.
 3. Every paragraph after the first changes what the reader does, or it's cut.
-4. Every number, date and name is in the source. Run `comms_lint.py`.
+4. Every number, date and name is in the source. Run `comms_lint.py` (a deliverable: its lead only, see Deliverables). For a doc patch, run `scripts/doc_figures.py --base <base> --source <file>`.
 5. To test a draft as a reader, run `scripts/reader_check.py` with a question set from
    `evals/reader-checks.json` (decision, headline figure, costs and consequence answerable from the text alone).
 

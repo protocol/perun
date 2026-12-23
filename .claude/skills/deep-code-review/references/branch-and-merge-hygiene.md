@@ -114,7 +114,7 @@ Walk top-down; the first match wins. Every "merge/PR" resolves its **target** fr
    if git thinks it's unmerged — for a confirmed squash-merge use `-D` **only after** the forge confirms the
    merge. **Before any delete, check for a stacked PR first** (§6 → `merge-operations.md`) — a branch can be safely merged-away by
    every check above and still be the *base* of another open PR.
-2. **Never pushed and holds unique commits (only copy)** → **push first** (`git push -u origin <b>`) so it's
+2. **Never pushed and holds unique commits (only copy)** → **push first** (`git push origin <b>`) so it's
    recoverable, *then* apply the rest of the tree. Never delete an unpushed unique branch (§6).
 3. **Unmerged, coherent, ready, target is protected / needs review** → **open a PR** to the resolved target.
    If the branch is behind, rebase/refresh it first (step 6). Read O's protection posture to know whether a PR
@@ -293,7 +293,7 @@ gate:
 |--------|-------------|-------|----------------|---------|----------------|---------|
 | feature/x | 3 days ago | unmerged, ready | 4 | none | Open PR → develop | gh pr create -B develop -H feature/x |
 | bugfix/y | 6 months ago | squash-merged (PR #42) | 0* | merged | Delete | git push origin --delete bugfix/y |
-| spike/z  | 1 year ago  | stale WIP, only copy | 12 | none | Escalate to owner; push to preserve | git push -u origin spike/z |
+| spike/z  | 1 year ago  | stale WIP, only copy | 12 | none | Escalate to owner; push to preserve | git push origin spike/z |
 ```
 `0*` = cherry shows commits but the forge confirms the PR merged (multi-commit squash). Mark any PR column
 `unverified` when forge auth was absent (§1).

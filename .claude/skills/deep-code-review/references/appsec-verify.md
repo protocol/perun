@@ -1,4 +1,10 @@
-Read this when you are about to report a security finding, when a project asks to tune which low-signal security categories are reported, or when a finding is confirmed and you must look for siblings. Sibling of `security-appsec.md`; it adds the gate between "a scanner or hunch flagged this" and "the report says this". Taint, secret-validity and scanner-ingestion proof lives in `appsec-corroboration.md`; do not repeat it here.
+Read this when you are about to report a security finding, when a project asks to tune which low-signal security categories are reported, or when a finding is confirmed and you must look for siblings. Sibling of `security-appsec.md`; it adds the gate between "a scanner or hunch flagged this" and "the report says this". Taint, secret-validity and scanner-ingestion proof lives in `appsec-corroboration.md`; do not repeat it here. Also read it for a security review of a small DIFF (routed from `SKILL.md`): start at section 0.
+
+## 0. Small-DIFF security sweep
+
+Read the patch once. On every added line, ask whether an attacker-reachable value reaches: a query, shell, template, `eval` or other interpreter; HTML or script output; an outbound request URL; a file path or archive entry name; a deserializer or object loader; a redirect target; a privileged action or object lookup with no authentication, role or ownership check; a check-then-use on a file or record; an embedded credential; or weak or misused cryptography. Run section 1 on each candidate. When only the patch is in scope, skip the script, the override file and section 3; when the full security playbook would settle a doubtful guard, open only the matching `security-appsec.md` section. Anchor each finding at the line a fix would change: where the unsafe value takes effect, the privileged call a missing check should guard, or the line holding an embedded secret.
+
+Also grep every `redirect: "follow"` fetch call site and every TLS-verify-off flag (`rejectUnauthorized: false`, `NODE_TLS_REJECT_UNAUTHORIZED=0`, `verify=False`, `InsecureSkipVerify: true`, `curl -k`) as review targets: the first follows hops no guard revalidated (use `"manual"` plus a per-hop check), the second disables certificate checks for the call or process. Each hit is a finding unless test-only or pinned to a private CA.
 
 ## 1. Verify or drop: no exploit path, no finding
 
@@ -10,9 +16,11 @@ Run a refuter pass on every security candidate before it reaches the report. The
    - Path complete and no guard found: keep the finding at its severity, with the path as evidence.
    - A hop is unproven (dynamic dispatch, a config you could not read, a framework behavior you cannot confirm): downgrade to `❓` and say which hop is missing. A `❓` is a question for the owner, not a finding, and does not count toward severity totals.
    - Guard found, or the sink is not attacker-reachable: drop it. Do not list dropped candidates as findings; one line under "Checked and cleared" is enough.
-4. **Minimal safe proof, optional.** When a local, non-destructive trigger exists (a unit test that feeds the input, a request against a local instance), run it and cite the result. Production and third-party systems are out of scope (see the etiquette note in `security-appsec.md`).
+   - A mitigation lowers severity, never clears the finding: a control that leaves the path open (CSP, HttpOnly cookie, WAF, rate limit, sandbox) keeps it at a lower severity, the mitigation cited at `path:line`. Only a guard that blocks the input drops it.
+4. **Fresh verifier.** The reader who confirms or drops a candidate is not the one who raised it, and the record is re-read once more in its final wording before the report. Carry `hunter`, `verifier` and `rechecked_by` on the row; `scripts/security_verify.py` marks a row `confirmed` only when `hunter` and `verifier` are both set and differ (otherwise `needs_validation`), and `scripts/finding_verdict.py` applies the same rule to `rechecked_by` (`machine-report.md`). A solo run uses a fresh subagent or a second pass with only the cited lines as input, never its own earlier notes.
+5. **Minimal safe proof, optional.** When a local, non-destructive trigger exists (a unit test that feeds the input, a request against a local instance), run it and cite the result. Production and third-party systems are out of scope (see the etiquette note in `security-appsec.md`).
 
-Shape check by script: `scripts/security_verify.py` marks each row `confirmed` (source and sink both `path:line`), `unverified` (either missing, or the row is malformed), `dropped` or `needs-evidence` (see section 2). It prints one record, `{"active_exclusions", "override_read", "added_nondefault", "rows"}`, and exits 2 on bad JSON or an explicit override path it cannot read. It checks the shape of the claim only; the re-read in step 1 is still yours.
+Shape check by script: `scripts/security_verify.py` marks each row `confirmed` (source and sink both `path:line`, distinct `hunter` and `verifier`; else `needs_validation`), `unverified` (either missing, or the row is malformed), `dropped` or `needs-evidence` (see section 2). It prints one record, `{"active_exclusions", "override_read", "added_nondefault", "rows"}`, and exits 2 on bad JSON or an explicit override path it cannot read. It checks the shape of the claim only; the re-read in step 1 is still yours.
 
 ## 2. False-positive exclusion list, with a repo override
 
@@ -22,7 +30,7 @@ These categories are dropped by default unless the candidate also shows a concre
 |---|---|
 | `dos-only` | denial of service with no confidentiality or integrity impact |
 | `resource-exhaustion` | memory or CPU exhaustion without a privilege or data consequence |
-| `missing-rate-limit` | absent rate limiting is the only issue (a limiter that fails open on a credential or payment path is a flow finding, see `appsec-flows.md`) |
+| `missing-rate-limit` | absent rate limiting is the only issue (a limiter that fails open on a credential or payment path is a flow finding, see `appsec-flows.md`; a password, one-time-code or reset-code check with no attempt limit is an account-takeover lead, not this slug: `scripts/attempt_limit_map.py` lists those with no attempt-limit evidence in their file or package) |
 | `test-only` | code that ships only in tests, fixtures or examples and is never deployed |
 | `theoretical-no-path` | the pattern looks risky but no attacker-reachable input arrives at it |
 | `generic-input-validation` | missing validation with no demonstrated impact |

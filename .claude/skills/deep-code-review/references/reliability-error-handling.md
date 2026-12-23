@@ -18,6 +18,11 @@ the checklist.
    logged with a stable error *class* (not a secret-bearing body)?
 3. **Crash mid-job.** For long runners: is there a cursor/checkpoint?
    append-only progress? resume that does not double-apply side effects?
+   **Restored state:** when a resume or retry path restores saved state (an exit code, a verdict, a
+   failure list), list every reader of it and check each against the restore point; a reader before
+   the restore sees the fresh default (0/empty), which reads as green (e.g. a step that clears a
+   "base is red" marker on a re-run's stale 0). Restore before the first consumer that acts on it,
+   not only before the last; a record saved before the change has no value, so the restore is a no-op.
 4. **Missing credential / feature off.** Does the integration become a **clean
    no-op**, or does it throw halfway / write half a record / bill a partial call?
    **Soft-no-op persistence:** returning `[]` / empty rows is clean only if the
@@ -304,7 +309,14 @@ Review:
   fail closed only when none is valid (preserving "never operate on absent/stale
   data"). Reuse the exact downstream gate/`check` path so the two can't diverge.
   Distinct from retry — a persistent failure like a rotated key survives every
-  retry; a valid cached snapshot does not.
+  retry; a valid cached snapshot does not. Fail-closed stays the default, and a
+  blocked source still needs a **supported per-run exclude option** on the preflight
+  and on the job that calls it: hand-editing a config copy is the trap (one edit
+  matched the wrong key field, excluded nothing and cost a second full run).
+  Validate each key against the known set (an unknown key is an error, never a
+  silent no-op) and print the excluded keys in the report and the run summary, so a
+  skipped source is visible. Test: an unknown key fails, a valid key skips exactly
+  that item, and the summary names it.
 - **A UI backed only by a volatile local cache blanks on every routine rebuild, not an
   outage — the fix is architectural, not a longer timeout.** Unlike the last-good preflight
   above (a *live-read failure* falling back to an existing snapshot), here the cache itself
@@ -580,3 +592,20 @@ explicit source allow-list (a scanned-dirs/globs list) that silently emits nothi
 it — no error or warning, and a source-text-presence test still passes; a name / secret grep-gate
 whose scanned file set is an include-list of extensions (a **subset** of the committable surface)
 reporting `clean` while an omitted committable type (a `*.py`) is never scanned.
+
+## Job producers: a terminal record on every exit path
+
+Read this when the target has a detached or queued job (a commit-and-ship job, a background build, a worker) with a status reader or waiter that polls for its result.
+
+- The producer writes a state record the moment it accepts the work (state `preflight` or `queued`, with its pid) and a terminal record on every exit path, pre-spawn refusals included (`refused: <reason>` with an exit code), from a `finally` block or an EXIT trap. A refusal that only prints one line and returns writes nothing, so the reader cannot tell it from work that is merely early. Running the preflight inside the detached job, so its log captures every outcome, also works.
+- The status reader never maps a missing record to `queued`. A missing record with no live pid is `lost`; with a live pid it is the producer's pre-spawn phase.
+- A waiter exits non-zero on `refused` or `lost` instead of polling. This is the local-job form of the "absent is not slow" rule in `agentic-delivery/references/red-gate-triage.md`; the fix belongs to the producer, which knows why nothing was written.
+- Test: a fixture where the preflight fails reads `refused` with the reason and the waiter returns non-zero on its first poll; a fixture where the producer is killed mid-preflight reads `lost` once the pid is gone. A SIGKILL skips a trap, so the record alone cannot give `lost`: the reader still needs the pid check.
+- Not proven: one delivery run (about 20 minutes of waiter time on a job that never spawned); drop the rule if the queue runs the preflight inside the spawned job and the job's own log is the only status source.
+
+## Sets that decide what an unlisted item does; a batched poll must not swallow its errors
+
+Read this when code builds an allow, skip, done or ran set by subtraction, or when a watcher polls several targets in one query.
+
+- **Decide where an item nobody listed must end up, and build the set so it lands there** (a pattern to try, outcome unmeasured). If it must stay out (a security allow-list; a done, ran, approved or skip record, where an unlisted item must be blocked or redone), build the set from a positive list. If it must be in (a scan gate's file set), build it as all minus exclusions. If both directions fail (a reuse key, where an unlisted input either serves a stale result or forces a rebuild), name the failure you accept and make it loud. When a set of the first kind is built by subtraction anyway, list every path that removes an item and check that its line reaches the file that is read, through every filter, in a form the pattern matches; if the paths cannot be listed, ask for a positive list. A positive record must prove the outcome it records: a line written before the expensive stage proves the stage started, not that it gave a verdict, so record nothing when the stage ends without one. Test: one case per removal path, each line placed where the real tool places it.
+- **A batched poll that discards its errors goes silent for every target when one id is bad.** A watcher that sends the query's errors to a null device and reads an empty answer as "nothing new" misses every post on every target while one id of the wrong kind fails the whole batch. Query through a field that accepts every kind of id the list may hold, or query targets one at a time so a bad id fails alone; keep errors apart from empty results; count consecutive failed polls and, after 5, exit non-zero with the last error so the process that armed the watcher wakes and sees why, resetting the count after each good poll. Test: plant one bad id; the watcher prints the error and exits non-zero within 5 polls, and with per-target queries the other targets keep reporting.

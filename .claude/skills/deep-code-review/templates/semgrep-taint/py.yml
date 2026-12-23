@@ -1,0 +1,1528 @@
+# Bundled generic taint rules (Python). Sources: request data and entry-point parameters (route-decorated handlers, Django/DRF views, any parameter in a module importing a web framework; excluding self/cls).
+# Sinks: classic injection calls. A guard `if X not in ALLOW: raise|return` before the sink suppresses it for X.
+# Also hardcoded-credential-compare (a pass/secret/token/api-key name vs a non-empty string literal, WARNING) and hardcoded-basic-auth (a base64-decoded value vs a literal, ERROR); env reads, JWT header fields (alg, typ, kid), scheme/sentinel literals (bearer, none, true, ...), single-character literals and test/fixture paths are skipped. ponytail: template literals are not matched.
+# Also secret-env-fallback (WARNING: os.environ.get("X", "..."), os.getenv("X", "..."), os.environ.setdefault("X", "..."), the same with default="...", and os.environ.get("X") or "..." or os.getenv("X") or "...", also when environ or getenv comes from `from os import`, where X ends in a secret stem (pass, passwd, password, passcode, passphrase, secret, token, credential, credentials, api_key, apikey, a secret, private, signing, encryption, session, jwt, hmac, master, access, auth, client, app, service, service_role or webhook key compound, or _pwd) after an optional prefix that ends in _ or . or sits at a camelCase boundary; the literal rule is the one hardcoded-credential-compare uses plus a second check that skips a literal that looks like a file path (it starts with /, ./, ../ or ~/, or ends in .json, .pem, .key, .crt, .cer, .der, .p12, .pfx, .jks, .keystore, .yaml or .yml), no default, None, "" and non-literal defaults are skipped, and test, fixture and mock paths are skipped). ponytail: a chained or (a or b or "x"), a conditional expression, an f-string with a {} field and os.environ bound to another name first are not matched, and the public-prefix check (public-env-secret) exists for JavaScript only. Not followed: a value first copied to a variable (s = os.environ.get("X"); s or "x") and a value-based fallback (a connection string holding a password under a non-secret name).
+# Also git-argument-injection (WARNING: a request value as an element of the list literal passed to subprocess.run, call, check_call, check_output or Popen when the first element is the string git or a path ending /git and no -- or --end-of-options comes before it, so a leading dash makes it an option; an if value.startswith("-") with a return or raise before the call skips it).
+rules:
+- id: perun.py.sqli
+  mode: taint
+  languages: [python]
+  severity: ERROR
+  message: Untrusted data reaches a SQL string passed to execute(). Use bound parameters. Sources are route-decorated handler and Django/DRF view parameters, any parameter in a module that imports a web framework, and request accessors. A helper in a module with no framework import that a handler calls from another file is not tracked, so audit helper-called sinks by hand.
+  pattern-sources:
+  - patterns:
+    - pattern: $X
+    - pattern-either:
+      - pattern-either: &py-entry
+        - patterns:
+          - pattern-inside: |
+              @$A.$M(...)
+              def $F(..., $X, ...):
+                ...
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(route|get|post|put|patch|delete|api_route|websocket)$
+        - patterns:
+          - pattern-inside: |
+              @$A.$M(...)
+              async def $F(..., $X, ...):
+                ...
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(route|get|post|put|patch|delete|api_route|websocket)$
+        - pattern-inside: |
+            def $F(request, ..., $X, ...):
+              ...
+        - pattern-inside: |
+            def $F(self, request, ..., $X, ...):
+              ...
+        - pattern-inside: |
+            def $F(req, ..., $X, ...):
+              ...
+        - pattern-inside: |
+            def $F(self, req, ..., $X, ...):
+              ...
+        - pattern-inside: |
+            async def $F(request, ..., $X, ...):
+              ...
+        - pattern-inside: |
+            async def $F(self, request, ..., $X, ...):
+              ...
+        - pattern-inside: |
+            async def $F(req, ..., $X, ...):
+              ...
+        - pattern-inside: |
+            async def $F(self, req, ..., $X, ...):
+              ...
+        - patterns:
+          - pattern-inside: |
+              def $F($X, context):
+                ...
+          - metavariable-regex:
+              metavariable: $X
+              regex: ^event$
+        - patterns:
+          - pattern-inside: |
+              def $F($X, start_response):
+                ...
+          - metavariable-regex:
+              metavariable: $X
+              regex: ^environ$
+        - patterns:
+          - pattern-inside: |
+              from $M import $A
+              ...
+          - metavariable-regex:
+              metavariable: $M
+              regex: '^(flask|fastapi|django|rest_framework|starlette|aiohttp|tornado|sanic|bottle|pyramid|falcon|quart|litestar|werkzeug|chalice|cherrypy)(\..*)?$'
+          - pattern-inside: |
+              def $F(..., $X, ...):
+                ...
+        - patterns:
+          - pattern-inside: |
+              import $M
+              ...
+          - metavariable-regex:
+              metavariable: $M
+              regex: '^(flask|fastapi|django|rest_framework|starlette|aiohttp|tornado|sanic|bottle|pyramid|falcon|quart|litestar|werkzeug|chalice|cherrypy)(\..*)?$'
+          - pattern-inside: |
+              def $F(..., $X, ...):
+                ...
+        - patterns:
+          - pattern-inside: |
+              from $M import $A
+              ...
+          - metavariable-regex:
+              metavariable: $M
+              regex: '^(flask|fastapi|django|rest_framework|starlette|aiohttp|tornado|sanic|bottle|pyramid|falcon|quart|litestar|werkzeug|chalice|cherrypy)(\..*)?$'
+          - pattern-inside: |
+              async def $F(..., $X, ...):
+                ...
+        - patterns:
+          - pattern-inside: |
+              import $M
+              ...
+          - metavariable-regex:
+              metavariable: $M
+              regex: '^(flask|fastapi|django|rest_framework|starlette|aiohttp|tornado|sanic|bottle|pyramid|falcon|quart|litestar|werkzeug|chalice|cherrypy)(\..*)?$'
+          - pattern-inside: |
+              async def $F(..., $X, ...):
+                ...
+      - pattern: request.$A.get(...)
+      - pattern: request.$A.getlist(...)
+      - pattern: request.$A[...]
+      - pattern: flask.request.$A.get(...)
+      - pattern: flask.request.$A.getlist(...)
+    - metavariable-regex:
+        metavariable: $X
+        regex: ^(?!self$|cls$)
+    - focus-metavariable: $X
+  pattern-sinks:
+  - patterns:
+    - pattern-either:
+      - pattern: $C.execute($S, ...)
+      - pattern: $C.executemany($S, ...)
+      - pattern: $C.executescript($S)
+      - pattern: $C.raw($S, ...)
+      - pattern: text($S)
+    - focus-metavariable: $S
+  pattern-sanitizers:
+  - pattern: int(...)
+  - pattern: float(...)
+- id: perun.py.command-injection
+  mode: taint
+  languages: [python]
+  severity: ERROR
+  message: Untrusted data reaches a shell command. Use an argv list without shell=True. Sources are route-decorated handler and Django/DRF view parameters, any parameter in a module that imports a web framework, and request accessors. A helper in a module with no framework import that a handler calls from another file is not tracked, so audit helper-called sinks by hand.
+  pattern-sources:
+  - patterns:
+    - pattern: $X
+    - pattern-either:
+      - pattern-either: *py-entry
+      - pattern: request.$A.get(...)
+      - pattern: request.$A.getlist(...)
+      - pattern: request.$A[...]
+      - pattern: flask.request.$A.get(...)
+      - pattern: flask.request.$A.getlist(...)
+    - metavariable-regex:
+        metavariable: $X
+        regex: ^(?!self$|cls$)
+    - focus-metavariable: $X
+  pattern-sinks:
+  - patterns:
+    - pattern-either:
+      - pattern: os.system($S)
+      - pattern: os.popen($S, ...)
+      - pattern: subprocess.$M($S, ..., shell=True, ...)
+    - pattern-not-inside: |
+        if $G not in $A:
+          raise ...
+        ...
+        <... os.system(<... $G ...>) ...>
+    - pattern-not-inside: |
+        if $G not in $A:
+          raise ...
+        ...
+        <... os.popen(<... $G ...>, ...) ...>
+    - pattern-not-inside: |
+        if $G not in $A:
+          raise ...
+        ...
+        <... subprocess.$M(<... $G ...>, ..., shell=True, ...) ...>
+    - pattern-not-inside: |
+        if $G not in $A:
+          return ...
+        ...
+        <... os.system(<... $G ...>) ...>
+    - pattern-not-inside: |
+        if $G not in $A:
+          return ...
+        ...
+        <... os.popen(<... $G ...>, ...) ...>
+    - pattern-not-inside: |
+        if $G not in $A:
+          return ...
+        ...
+        <... subprocess.$M(<... $G ...>, ..., shell=True, ...) ...>
+    - focus-metavariable: $S
+  pattern-sanitizers:
+  - pattern: shlex.quote(...)
+  - pattern: int(...)
+- id: perun.py.git-argument-injection
+  mode: taint
+  languages: [python]
+  severity: WARNING
+  message: A request value is passed to git as an argument with no -- before it, so a value that starts with a dash is read as an option. Put -- before it or reject values that start with a dash.
+  pattern-sources:
+  - pattern-either:
+    - pattern: request.$A.get(...)
+    - pattern: request.$A.getlist(...)
+    - pattern: request.$A[...]
+    - pattern: flask.request.$A.get(...)
+    - pattern: flask.request.$A.getlist(...)
+    - pattern: flask.request.$A[...]
+    - pattern: request.get_json(...)
+    - pattern: flask.request.get_json(...)
+  # ponytail: only an element of the list literal in the call counts, and one with constant text before the value (f"--opt={v}") is not reported; a list built elsewhere (a variable, a spread, an append) is not followed, and plain function parameters and input() are not sources. Only an if value.startswith("-") guard that returns or raises counts, alone or joined to other conditions with or.
+  pattern-sinks:
+  - patterns:
+    - pattern: subprocess.$M([$B, ..., $E, ...], ...)
+    - metavariable-regex:
+        metavariable: $M
+        regex: ^(?:run|call|check_call|check_output|Popen)$
+    - metavariable-regex:
+        metavariable: $B
+        regex: ^["'](?:git|[^"']*/git)["']$
+    - metavariable-regex:
+        metavariable: $E
+        regex: ^(?![bBrRuU]{0,2}["']|[rR]?[fF][rR]?["'](?!\{[^{]))
+    - pattern-not: subprocess.$M([$B, ..., "--", ..., $E, ...], ...)
+    - pattern-not: subprocess.$M([$B, ..., "--end-of-options", ..., $E, ...], ...)
+    - pattern-not-inside: |
+        if $E.startswith("-"):
+          ...
+          return ...
+        ...
+    - pattern-not-inside: |
+        if $E.startswith("-"):
+          ...
+          raise ...
+        ...
+    - pattern-not-inside: |
+        if <... ($A or $E.startswith("-")) ...>:
+          ...
+          return ...
+        ...
+    - pattern-not-inside: |
+        if <... ($A or $E.startswith("-")) ...>:
+          ...
+          raise ...
+        ...
+    - pattern-not-inside: |
+        if <... ($E.startswith("-") or $A) ...>:
+          ...
+          return ...
+        ...
+    - pattern-not-inside: |
+        if <... ($E.startswith("-") or $A) ...>:
+          ...
+          raise ...
+        ...
+    - focus-metavariable: $E
+# send_from_directory is a sink on its base-directory argument only: it confines the file name (second argument) to that directory.
+- id: perun.py.path-traversal
+  mode: taint
+  languages: [python]
+  severity: WARNING
+  message: Untrusted data reaches a filesystem path. Resolve and confine to a base directory, or use an allowlist. Sources are route-decorated handler and Django/DRF view parameters, any parameter in a module that imports a web framework, and request accessors. A helper in a module with no framework import that a handler calls from another file is not tracked, so audit helper-called sinks by hand.
+  pattern-sources:
+  - patterns:
+    - pattern: $X
+    - pattern-either:
+      - pattern-either: *py-entry
+      - pattern: request.$A.get(...)
+      - pattern: request.$A.getlist(...)
+      - pattern: request.$A[...]
+      - pattern: flask.request.$A.get(...)
+      - pattern: flask.request.$A.getlist(...)
+    - metavariable-regex:
+        metavariable: $X
+        regex: ^(?!self$|cls$)
+    - focus-metavariable: $X
+  pattern-sinks:
+  - patterns:
+    - pattern-either:
+      - pattern: open($S, ...)
+      - pattern: os.path.join($B, $S)
+      - pattern: send_file($S, ...)
+      - pattern: pathlib.Path($S, ...).open(...)
+      - pattern: pathlib.Path($S, ...).read_text(...)
+      - pattern: pathlib.Path($S, ...).read_bytes(...)
+      - pattern: Path($S, ...).open(...)
+      - pattern: Path($S, ...).read_text(...)
+      - pattern: Path($S, ...).read_bytes(...)
+      - pattern: pathlib.Path($S, ...).write_text(...)
+      - pattern: pathlib.Path($S, ...).write_bytes(...)
+      - pattern: pathlib.Path($S, ...).unlink(...)
+      - pattern: Path($S, ...).write_text(...)
+      - pattern: Path($S, ...).write_bytes(...)
+      - pattern: Path($S, ...).unlink(...)
+      - pattern: shutil.copy($S, ...)
+      - pattern: shutil.copy($B, $S, ...)
+      - pattern: shutil.copy2($S, ...)
+      - pattern: shutil.copy2($B, $S, ...)
+      - pattern: shutil.copyfile($S, ...)
+      - pattern: shutil.copyfile($B, $S, ...)
+      - pattern: shutil.copytree($S, ...)
+      - pattern: shutil.copytree($B, $S, ...)
+      - pattern: shutil.move($S, ...)
+      - pattern: shutil.move($B, $S, ...)
+      - pattern: shutil.rmtree($S, ...)
+      - pattern: send_from_directory($S, ...)
+      - pattern: os.remove($S)
+      - pattern: os.unlink($S)
+      - pattern: os.rmdir($S)
+      # Only a path object has these methods after a `/` join.
+      - patterns:
+        - pattern: ($BASE / $S).$OP(...)
+        - metavariable-regex:
+            metavariable: $OP
+            regex: ^(?:open|read_text|read_bytes|write_text|write_bytes|unlink)$
+    - pattern-not-inside: |
+        if $G not in $A:
+          raise ...
+        ...
+        <... open(<... $G ...>, ...) ...>
+    - pattern-not-inside: |
+        if $G not in $A:
+          raise ...
+        ...
+        <... os.path.join($B, <... $G ...>) ...>
+    - pattern-not-inside: |
+        if $G not in $A:
+          raise ...
+        ...
+        <... send_file(<... $G ...>, ...) ...>
+    - pattern-not-inside: |
+        if $G not in $A:
+          return ...
+        ...
+        <... open(<... $G ...>, ...) ...>
+    - pattern-not-inside: |
+        if $G not in $A:
+          return ...
+        ...
+        <... os.path.join($B, <... $G ...>) ...>
+    - pattern-not-inside: |
+        if $G not in $A:
+          return ...
+        ...
+        <... send_file(<... $G ...>, ...) ...>
+    - pattern-not-inside: |
+        if $G not in $A:
+          raise ...
+        ...
+        <... send_from_directory(<... $G ...>, ...) ...>
+    - pattern-not-inside: |
+        if $G not in $A:
+          raise ...
+        ...
+        <... shutil.$M(..., <... $G ...>, ...) ...>
+    - pattern-not-inside: |
+        if $G not in $A:
+          raise ...
+        ...
+        <... Path(<... $G ...>, ...).$M(...) ...>
+    - pattern-not-inside: |
+        if $G not in $A:
+          raise ...
+        ...
+        <... pathlib.Path(<... $G ...>, ...).$M(...) ...>
+    - pattern-not-inside: |
+        if $G not in $A:
+          return ...
+        ...
+        <... send_from_directory(<... $G ...>, ...) ...>
+    - pattern-not-inside: |
+        if $G not in $A:
+          return ...
+        ...
+        <... shutil.$M(..., <... $G ...>, ...) ...>
+    - pattern-not-inside: |
+        if $G not in $A:
+          return ...
+        ...
+        <... Path(<... $G ...>, ...).$M(...) ...>
+    - pattern-not-inside: |
+        if $G not in $A:
+          return ...
+        ...
+        <... pathlib.Path(<... $G ...>, ...).$M(...) ...>
+    - focus-metavariable: $S
+  # ponytail: sanitizers match by name, no import anchoring; a project-local naive safe_join or secure_filename would silence a finding.
+  pattern-sanitizers:
+  - pattern: os.path.basename(...)
+  - pattern: secure_filename(...)
+  - pattern: werkzeug.utils.secure_filename(...)
+  - pattern: safe_join(...)
+  - pattern: werkzeug.security.safe_join(...)
+  - patterns:
+    - pattern: $M[...]
+    - metavariable-regex:
+        metavariable: $M
+        regex: ^[A-Z][A-Z0-9_]*$
+- id: perun.py.ssrf
+  mode: taint
+  languages: [python]
+  severity: ERROR
+  message: Untrusted data selects an outbound request URL. Allowlist scheme and host. Sources are route-decorated handler and Django/DRF view parameters, any parameter in a module that imports a web framework, and request accessors. A helper in a module with no framework import that a handler calls from another file is not tracked, so audit helper-called sinks by hand.
+  pattern-sources:
+  - patterns:
+    - pattern: $X
+    - pattern-either:
+      - pattern-either: *py-entry
+      - pattern: request.$A.get(...)
+      - pattern: request.$A.getlist(...)
+      - pattern: request.$A[...]
+      - pattern: flask.request.$A.get(...)
+      - pattern: flask.request.$A.getlist(...)
+    - metavariable-regex:
+        metavariable: $X
+        regex: ^(?!self$|cls$)
+    - focus-metavariable: $X
+  pattern-sinks:
+  - patterns:
+    - pattern-either:
+      - pattern: requests.$M($S, ...)
+      - pattern: httpx.$M($S, ...)
+      - pattern: urllib.request.urlopen($S, ...)
+      - pattern: urlopen($S, ...)
+      # A client object: built in place, bound in the same block or with-statement, or named like an HTTP client. A plain
+      # `client` or `session` name is not enough, because caches and session stores have `get` too.
+      - patterns:
+        - pattern-either:
+          - pattern: requests.Session().$VERB($S, ...)
+          - pattern: httpx.Client(...).$VERB($S, ...)
+          - pattern: httpx.AsyncClient(...).$VERB($S, ...)
+          - patterns:
+            - pattern-either:
+              - pattern-inside: |
+                  $CLIENT = requests.Session()
+                  ...
+              - pattern-inside: |
+                  $CLIENT = httpx.Client(...)
+                  ...
+              - pattern-inside: |
+                  $CLIENT = httpx.AsyncClient(...)
+                  ...
+              - pattern-inside: |
+                  with httpx.Client(...) as $CLIENT:
+                      ...
+              - pattern-inside: |
+                  async with httpx.AsyncClient(...) as $CLIENT:
+                      ...
+            - pattern: $CLIENT.$VERB($S, ...)
+          - patterns:
+            - pattern: $CLIENT.$VERB($S, ...)
+            - metavariable-regex:
+                metavariable: $CLIENT
+                regex: ^(?:self\.)?\w*(?i:http)_?\w*(?i:client|session)$
+        - metavariable-regex:
+            metavariable: $VERB
+            regex: ^(?:get|post|put|patch|delete|head)$
+      - pattern: httpx.Client(...).request($METHOD, $S, ...)
+      - pattern: requests.Session().request($METHOD, $S, ...)
+    # ponytail: no `in`-allowlist suppression. Semgrep cannot prove a container is a never-mutated all-literal constant or that the URL is not rebound, so such a guarded call still reports.
+    - focus-metavariable: $S
+  pattern-sanitizers:
+  # A key lookup into an ALL_CAPS mapping returns one of its constants (the OWASP mapping allowlist). ponytail: an ALL_CAPS mapping filled from request data is not detected.
+  - patterns:
+    - pattern-either:
+      - pattern: $D.get(...)
+      - pattern: $D[...]
+    - metavariable-regex:
+        metavariable: $D
+        regex: ^[A-Z][A-Z0-9_]*$
+- id: perun.py.deserialize
+  mode: taint
+  languages: [python]
+  severity: ERROR
+  message: Untrusted data reaches an unsafe deserializer. Use json or yaml.safe_load. Sources are route-decorated handler and Django/DRF view parameters, any parameter in a module that imports a web framework, and request accessors (request body and form accessors, including await request.post()/read()/body() and self.request.body/data). The bare name `request` is treated as a source even in a module with no web framework, so a non-web local named request can false-positive. A helper in a module with no framework import that a handler calls from another file is not tracked, so audit helper-called sinks by hand.
+  pattern-sources:
+  - &py_req_sources
+    patterns:
+    - pattern: $X
+    - pattern-either:
+      - pattern-either: *py-entry
+      - pattern: request.$A.get(...)
+      - pattern: request.$A.getlist(...)
+      - pattern: request.$A[...]
+      - pattern: flask.request.$A.get(...)
+      - pattern: flask.request.$A.getlist(...)
+      - pattern: request.get_json(...)
+      - pattern: request.json
+      - pattern: request.stream
+      - pattern: request.POST
+      - pattern: request.form
+      - pattern: request.files
+      - pattern: await request.post()
+      - pattern: self.request.body
+      - pattern: self.request.data
+      - pattern: request.get_data(...)
+      - pattern: request.data
+      - pattern: request.body
+      - pattern: request.body()
+      - pattern: request.read()
+      # bare request.* is deliberate: `request` is the conventional name in every framework, no import needed
+      - pattern: request.stream.read(...)
+      - pattern: flask.request.get_data(...)
+      - pattern: flask.request.get_json(...)
+      - pattern: flask.request.json
+      - pattern: flask.request.form
+      - pattern: flask.request.files
+      - pattern: flask.request.stream
+      - pattern: flask.request.data
+      - pattern: flask.request.stream.read(...)
+    - metavariable-regex:
+        metavariable: $X
+        regex: ^(?!self$|cls$)
+    - focus-metavariable: $X
+  pattern-sinks:
+  - patterns:
+    - pattern-either:
+      - pattern: pickle.loads($S, ...)
+      - pattern: pickle.load($S, ...)
+      - pattern: _pickle.loads($S, ...)
+      - pattern: _pickle.load($S, ...)
+      - pattern: cPickle.loads($S, ...)
+      - pattern: cPickle.load($S, ...)
+      - pattern: marshal.loads($S)
+      - pattern: marshal.load($S)
+      - pattern: dill.loads($S, ...)
+      - pattern: dill.load($S, ...)
+      - pattern: pickle.Unpickler($S, ...)
+      - patterns:
+        - pattern: yaml.load($S, ...)
+        - pattern-not: yaml.load($S, Loader=yaml.SafeLoader)
+        - pattern-not: yaml.load($S, Loader=SafeLoader)
+        - pattern-not: yaml.load($S, Loader=yaml.CSafeLoader)
+        - pattern-not: yaml.load($S, Loader=CSafeLoader)
+        - pattern-not: yaml.load($S, yaml.SafeLoader)
+        - pattern-not: yaml.load($S, SafeLoader)
+        - pattern-not: yaml.load($S, yaml.CSafeLoader)
+        - pattern-not: yaml.load($S, CSafeLoader)
+      - patterns:
+        - pattern: yaml.load_all($S, ...)
+        - pattern-not: yaml.load_all($S, Loader=yaml.SafeLoader)
+        - pattern-not: yaml.load_all($S, Loader=SafeLoader)
+        - pattern-not: yaml.load_all($S, Loader=yaml.CSafeLoader)
+        - pattern-not: yaml.load_all($S, Loader=CSafeLoader)
+        - pattern-not: yaml.load_all($S, yaml.SafeLoader)
+        - pattern-not: yaml.load_all($S, SafeLoader)
+        - pattern-not: yaml.load_all($S, yaml.CSafeLoader)
+        - pattern-not: yaml.load_all($S, CSafeLoader)
+      - pattern: yaml.unsafe_load_all($S, ...)
+      - pattern: yaml.unsafe_load($S, ...)
+      # FullLoader is not SafeLoader: untrusted YAML belongs in yaml.safe_load
+      - pattern: yaml.full_load($S, ...)
+      - pattern: yaml.full_load_all($S, ...)
+      - pattern: jsonpickle.decode($S, ...)
+    - focus-metavariable: $S
+- id: perun.py.code-injection
+  mode: taint
+  languages: [python]
+  severity: ERROR
+  message: Untrusted data reaches eval or exec. Never build code from request data; parse it as data (json.loads, ast.literal_eval) or map it through an allowlist. Sources are the same as perun.py.deserialize.
+  metadata:
+    cwe: "CWE-94"
+  pattern-sources:
+  - *py_req_sources
+  pattern-sinks:
+  - patterns:
+    - pattern-either:
+      - pattern: eval($S, ...)
+      - pattern: exec($S, ...)
+    - focus-metavariable: $S
+- id: perun.py.ssti
+  mode: taint
+  languages: [python]
+  severity: ERROR
+  message: Untrusted data is compiled as a template (CWE-1336, SSTI). Render a literal template and pass the data as context. Sources are route-decorated handler and Django/DRF view parameters, any parameter in a module that imports a web framework, and request accessors. A helper in a module with no framework import that a handler calls from another file is not tracked, so audit helper-called sinks by hand.
+  pattern-sources:
+  - patterns:
+    - pattern: $X
+    - pattern-either:
+      - pattern-either: *py-entry
+      - pattern: request.$A.get(...)
+      - pattern: request.$A.getlist(...)
+      - pattern: request.$A[...]
+      - pattern: flask.request.$A.get(...)
+      - pattern: flask.request.$A.getlist(...)
+      - pattern: flask.request.$A[...]
+      - pattern: request.get_json(...)[...]
+      - pattern: request.get_json(...).get(...)
+      - pattern: flask.request.get_json(...)[...]
+      - pattern: flask.request.get_json(...).get(...)
+    - metavariable-regex:
+        metavariable: $X
+        regex: ^(?!self$|cls$)
+    - focus-metavariable: $X
+  pattern-sinks:
+  - patterns:
+    - pattern-either:
+      - pattern: jinja2.Template($S, ...)
+      - pattern: Template($S, ...)
+      - pattern: $E.from_string($S, ...)
+      - pattern: render_template_string($S, ...)
+      - pattern: flask.render_template_string($S, ...)
+    - focus-metavariable: $S
+- id: perun.py.xss
+  mode: taint
+  languages: [python]
+  severity: WARNING
+  message: Untrusted data is returned as markup without escaping. Sources are route-decorated handler and Django/DRF view parameters, any parameter in a module that imports a web framework, and request accessors. A helper in a module with no framework import that a handler calls from another file is not tracked, so audit helper-called sinks by hand.
+  pattern-sources:
+  - patterns:
+    - pattern: $X
+    - pattern-either:
+      - pattern-either: *py-entry
+      - pattern: request.$A.get(...)
+      - pattern: request.$A.getlist(...)
+      - pattern: request.$A[...]
+      - pattern: flask.request.$A.get(...)
+      - pattern: flask.request.$A.getlist(...)
+    - metavariable-regex:
+        metavariable: $X
+        regex: ^(?!self$|cls$)
+    - focus-metavariable: $X
+  pattern-sinks:
+  - patterns:
+    - pattern-either:
+      - pattern: Markup($S)
+      - pattern: HttpResponse($S, ...)
+      - pattern: render_template_string($S, ...)
+      - pattern: mark_safe($S)
+    - focus-metavariable: $S
+  pattern-sanitizers:
+  - pattern: escape(...)
+  - pattern: html.escape(...)
+  - pattern: markupsafe.escape(...)
+- id: perun.py.open-redirect
+  mode: taint
+  languages: [python]
+  severity: WARNING
+  message: Untrusted data selects a redirect target. Allowlist relative paths or known hosts. Sources are route-decorated handler and Django/DRF view parameters, any parameter in a module that imports a web framework, and request accessors. A helper in a module with no framework import that a handler calls from another file is not tracked, so audit helper-called sinks by hand.
+  pattern-sources:
+  - patterns:
+    - pattern: $X
+    - pattern-either:
+      - pattern-either: *py-entry
+      - pattern: request.$A.get(...)
+      - pattern: request.$A.getlist(...)
+      - pattern: request.$A[...]
+      - pattern: flask.request.$A.get(...)
+      - pattern: flask.request.$A.getlist(...)
+    - metavariable-regex:
+        metavariable: $X
+        regex: ^(?!self$|cls$)
+    - focus-metavariable: $X
+  pattern-sinks:
+  - patterns:
+    - pattern-either:
+      - pattern: redirect($S, ...)
+      - pattern: HttpResponseRedirect($S, ...)
+    # Relative-path guard: reassigning to a constant when the value is not a single-slash path.
+    - pattern-not-inside: |
+        if not $G.startswith("/") or $G.startswith("//") or $G.startswith("/\\"):
+          $G = ...
+        ...
+        <... redirect(<... $G ...>, ...) ...>
+    - pattern-not-inside: |
+        if not $G.startswith("/") or $G.startswith("//") or $G.startswith("/\\"):
+          $G = ...
+        ...
+        <... HttpResponseRedirect(<... $G ...>, ...) ...>
+    - pattern-not-inside: |
+        if not url_has_allowed_host_and_scheme($G, ...):
+          $G = ...
+        ...
+        <... redirect(<... $G ...>, ...) ...>
+    - pattern-not-inside: |
+        if not url_has_allowed_host_and_scheme($G, ...):
+          $G = ...
+        ...
+        <... HttpResponseRedirect(<... $G ...>, ...) ...>
+    - pattern-not-inside: |
+        if not url_has_allowed_host_and_scheme($G, ...):
+          return ...
+        ...
+        <... redirect(<... $G ...>, ...) ...>
+    - pattern-not-inside: |
+        if not url_has_allowed_host_and_scheme($G, ...):
+          return ...
+        ...
+        <... HttpResponseRedirect(<... $G ...>, ...) ...>
+    - focus-metavariable: $S
+- id: perun.py.xxe-lxml
+  languages: [python]
+  severity: ERROR
+  message: lxml XMLParser resolves external entities or allows network access (CWE-611, XXE). Use resolve_entities=False and no_network=True.
+  pattern-either:
+  # ponytail: only explicit unsafe flags are flagged; a bare XMLParser() (lxml before 5 defaults to resolve_entities=True) is not.
+  - pattern: $P.XMLParser(..., resolve_entities=True, ...)
+  - pattern: XMLParser(..., resolve_entities=True, ...)
+  - pattern: $P.XMLParser(..., load_dtd=True, ...)
+  - pattern: XMLParser(..., load_dtd=True, ...)
+  - pattern: $P.XMLParser(..., huge_tree=True, ...)
+  - pattern: XMLParser(..., huge_tree=True, ...)
+  - pattern: $P.XMLParser(..., no_network=False, ...)
+  - pattern: XMLParser(..., no_network=False, ...)
+- id: perun.py.hardcoded-credential-compare
+  languages: [python]
+  severity: WARNING
+  message: A password, secret, token or API key is compared to a non-empty string literal. Compare against a secret read from the environment or a vault, with a constant-time check.
+  patterns:
+  - pattern-either:
+    - pattern: $X == "$L"
+    - pattern: $X != "$L"
+    - pattern: '"$L" == $X'
+    - pattern: '"$L" != $X'
+    - pattern: $M.compare_digest($X, "$L")
+    - pattern: $M.compare_digest("$L", $X)
+    - pattern: compare_digest($X, "$L")
+    - pattern: compare_digest("$L", $X)
+  - metavariable-regex:
+      metavariable: $L
+      regex: ^(?!(?i:bearer|basic|none|null|undefined|true|false)$)(?:[\W_]*[^\W_]){2}
+  - metavariable-regex:
+      metavariable: $X
+      regex: ^(?:(?:.*[._])?(?i:pass|passwd|password|passcode|secret|token|api_?key)|.*_(?i:pwd)|.*[a-z0-9](?:Pass|Passwd|Pwd|Password|Passcode|Secret|Token|ApiKey|APIKey)|.*(?:\[|\.get\()["'](?:(?:\w*[_-])?(?i:pass|passwd|password|passcode|secret|token|api_?key)|\w+[_-](?i:pwd))["'][\])])(?:\.(?:toLowerCase|toUpperCase|trim|lower|upper|strip|casefold)\(\))*$
+  - metavariable-regex:
+      metavariable: $X
+      regex: ^(?!.*\b(?:environ|getenv)\b)
+  paths:
+    exclude: ["test", "tests", "fixtures", "mocks", "e2e", "test_*", "*_test.py", "conftest.py"]
+- id: perun.py.hardcoded-basic-auth
+  mode: taint
+  languages: [python]
+  severity: ERROR
+  message: A decoded Basic-auth credential is compared to a string literal, so the password is hardcoded. Check it against a hashed secret from the environment or a vault, with a constant-time compare.
+  pattern-sources:
+  - pattern-either:
+    - pattern: base64.b64decode(...)
+    - pattern: base64.standard_b64decode(...)
+    - pattern: base64.urlsafe_b64decode(...)
+    - pattern: base64.decodebytes(...)
+    - pattern: b64decode(...)
+  pattern-sinks:
+  - patterns:
+    - pattern-either:
+      - pattern: $T == "$L"
+      - pattern: $T != "$L"
+      - pattern: '"$L" == $T'
+      - pattern: '"$L" != $T'
+    - metavariable-regex:
+        metavariable: $L
+        regex: ^(?!(?i:bearer|basic|none|null|undefined|true|false)$)(?:[\W_]*[^\W_]){2}
+    - metavariable-regex:
+        metavariable: $T
+        regex: ^(?!.*[.\["'](?:alg|typ|kid)["']?\]?$)
+    - focus-metavariable: $T
+  paths:
+    exclude: ["test", "tests", "fixtures", "mocks", "e2e", "test_*", "*_test.py", "conftest.py"]
+- id: perun.py.secret-env-fallback
+  languages: [python]
+  severity: WARNING
+  message: A secret read from the environment falls back to a hardcoded string, so wherever the variable is unset (a new deploy, a preview, a staging box) the service silently runs with a known secret. Fail at startup when the variable is unset instead of falling back.
+  patterns:
+  - pattern-either:
+    - pattern: os.environ.get("$N", "$L")
+    - pattern: os.getenv("$N", "$L")
+    - pattern: os.environ.get("$N", default="$L")
+    - pattern: os.getenv("$N", default="$L")
+    - pattern: os.environ.setdefault("$N", "$L")
+    - pattern: os.environ.setdefault("$N", default="$L")
+    - pattern: os.environ.get("$N") or "$L"
+    - pattern: os.getenv("$N") or "$L"
+  - metavariable-regex:
+      metavariable: $L
+      regex: ^(?!(?i:bearer|basic|none|null|undefined|true|false)$)(?:[\W_]*[^\W_]){2}
+  - metavariable-regex:
+      metavariable: $L
+      regex: ^(?!(?:/|\./|\.\./|~/)|.*\.(?i:json|pem|key|crt|cer|der|p12|pfx|jks|keystore|yaml|yml)$)
+  - metavariable-regex:
+      metavariable: $N
+      regex: ^(?:(?:.*(?:[._]|[a-z0-9](?=[A-Z])))?(?i:pass|passwd|password|passcode|passphrase|secret|token|credentials?|api_?key|(?:secret|private|signing|encryption|session|jwt|hmac|master|access|auth|client|app|service|service_role|webhook)_?key)|.*(?:_|[a-z0-9](?=[A-Z]))(?i:pwd))$
+  paths:
+    exclude: ["test", "tests", "fixtures", "mocks", "e2e", "test_*", "*_test.py", "conftest.py"]
+# OWASP API3:2023 inbound mass assignment: a whole request body (or a variable assigned from it) unpacked or passed into a model constructor, create or update; a setattr loop over request keys; DRF ModelSerializer/ModelForm with fields = "__all__". ponytail: search-mode, one block hop (`d = request.get_json(); ... User(**d)`); no cross-function flow. A schema or pydantic parse first (the argument is then a call or a new name) never matches.
+- id: perun.py.mass-assignment
+  languages: [python]
+  severity: WARNING
+  message: Whole request body written to a model (mass assignment). Pick named fields or validate against a schema with fixed fields.
+  patterns:
+  - pattern-either:
+    - patterns:
+      - pattern-either: &mass_sinks
+        - patterns:
+          - pattern: $M(**$B)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(?:.*\.)?[A-Z]\w*$
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(?!.*(?:In|Input|Schema|Payload|Request|Body|DTO|Params|Args|Form|Create|Update)$)
+        - pattern: $M.objects.create(**$B)
+        - pattern: $M.objects.update_or_create(**$B)
+        - pattern: $M.objects.get_or_create(defaults=$B, ...)
+        - pattern: $M.create(**$B)
+        - pattern: $Q.update(**$B)
+        - pattern: $Q.filter_by(...).update($B)
+        - pattern: $Q.filter(...).update($B)
+        - pattern: $O.__dict__.update($B)
+      - metavariable-regex:
+          metavariable: $B
+          regex: &mass_re '^(?:request\.(?:json|data|POST|form)|(?:await\s+)?request\.json\(\)|request\.get_json\([^()]*\)|request\.POST\.dict\(\)|request\.form\.to_dict\(\))$'
+    - patterns:
+      - pattern-either: *mass_sinks
+      - pattern-inside: |
+          $B = $SRC
+          ...
+      - metavariable-regex:
+          metavariable: $SRC
+          regex: *mass_re
+    - patterns:
+      - pattern: |
+          for $K, $V in $SRC.items():
+            ...
+            setattr($O, $K, $V)
+      - pattern-not: |
+          for $K, $V in $SRC.items():
+            ...
+            if $K in $A:
+              ...
+      - metavariable-regex:
+          metavariable: $SRC
+          regex: *mass_re
+    - patterns:
+      - pattern: fields = "__all__"
+      - pattern-inside: |
+          class $C($BASE):
+            ...
+            class Meta:
+              ...
+      - metavariable-regex:
+          metavariable: $BASE
+          regex: ^(?:.*\.)?(?:ModelSerializer|HyperlinkedModelSerializer|ModelForm)$
+  paths:
+    exclude: ["test", "tests", "fixtures", "mocks", "e2e", "test_*", "*_test.py", "conftest.py"]
+# OWASP API10:2023 unsafe consumption of APIs: a field of a requests/httpx response body (.json(), .text, .content, also from a response variable or a client/session named like *client or *session) reaches a SQL string passed to execute/executemany/executescript/raw/text/read_sql, a file path (open, Path, send_file), an outbound request URL (requests/httpx or a client verb), or a shell command (subprocess, os.system, os.popen) with no validation on the way. A same-file helper function or method that returns such a body is followed at its call sites, and a same-file wrapper whose parameter goes straight to a shell, SQL or file call is a sink at its call sites. int/float/bool, basename, secure_filename, shlex.quote, quote, UUID, hashlib, an as_/validate_/sanitize_/ensure_/assert_/coerce_/clean_/escape_ prefixed function, a lookup in an ALL_CAPS constant map, an in/not-in allowlist test, a regex match or isdigit/isalnum test, and a urlparse/urlsplit of the value (parsing is read as validating) clear the value. A request URL that starts with a literal scheme and host is skipped, a SQL string built with % from a parameter of the enclosing def is left to perun.py.sqli (no duplicate report), a subprocess list is a sink only as `sh -c <value>`. os.path.join is not a sink on its own: the open/Path call that uses its result is. A same-file def whose raising `if` tests its parameter, or a local derived from it, with commonpath, is_relative_to, fullmatch, match, isalnum, isdigit or isalpha clears its result; a type-only, startswith, status-code or unrelated guard does not. ponytail: OSS semgrep taint is single-file, so a helper defined in another file is not followed, a helper must be defined before its caller in the same block (or class), and the response must come from requests/httpx or a client/session-named object.
+- id: perun.py.unsafe-api-consumption
+  mode: taint
+  languages: [python]
+  severity: WARNING
+  message: A field of a third-party or internal API response reaches a SQL string, file path, outbound URL or shell command unvalidated. Validate the type, shape and allowed values of response data first, and bind SQL parameters. A SQL string built with an f-string, %, .format() or concatenation at execute() is left to perun.py.raw-sql-format (CWE-89), so it goes unreported here wherever that rule skips it (allow-listed values, migration files). Known limit, only flows inside one file are followed, so a response read in one file and used in another is not reported.
+  pattern-sources:
+  - patterns:
+    - pattern-either:
+      - pattern: $MOD.$M(...).json()
+      - pattern: $MOD.$M(...).text
+      - pattern: $MOD.$M(...).content
+    - metavariable-regex:
+        metavariable: $MOD
+        regex: ^(?:requests|httpx)$
+  - patterns:
+    - pattern-either:
+      - pattern: $C.$M(...).json()
+      - pattern: $C.$M(...).text
+      - pattern: $C.$M(...).content
+    - metavariable-regex:
+        metavariable: $C
+        regex: ^(?:.*\.)?\w*(?i:client|session|sess|http)\w*$
+    - metavariable-regex:
+        metavariable: $M
+        regex: ^(?:get|post|put|patch|delete|head|request)$
+  - patterns:
+    - pattern-either:
+      - pattern: $R.json()
+      - pattern: $R.text
+      - pattern: $R.content
+    - pattern-inside: |
+        $R = $MOD.$M(...)
+        ...
+    - metavariable-regex:
+        metavariable: $MOD
+        regex: ^(?:requests|httpx)$
+  - patterns:
+    - pattern-either:
+      - pattern: $R.json()
+      - pattern: $R.text
+      - pattern: $R.content
+    - pattern-either:
+      - pattern-inside: |
+          $R = await $C.$M(...)
+          ...
+      - pattern-inside: |
+          $R = $C.$M(...)
+          ...
+    - metavariable-regex:
+        metavariable: $C
+        regex: ^(?:.*\.)?\w*(?i:client|session|sess|http)\w*$
+    - metavariable-regex:
+        metavariable: $M
+        regex: ^(?:get|post|put|patch|delete|head|request)$
+  - patterns:
+    - pattern: $F(...)
+    - pattern-either:
+      - pattern-inside: |
+          def $F(...):
+            <... $X.$M(...) ...>
+            ...
+            return <... $R.$P ...>
+          ...
+      - pattern-inside: |
+          def $F(...):
+            <... $X.$M(...) ...>
+            ...
+            return <... $X.$M(...).$P ...>
+          ...
+      - pattern-inside: |
+          async def $F(...):
+            <... $X.$M(...) ...>
+            ...
+            return <... $R.$P ...>
+          ...
+      - pattern-inside: |
+          async def $F(...):
+            <... $X.$M(...) ...>
+            ...
+            return <... $X.$M(...).$P ...>
+          ...
+    - metavariable-regex:
+        metavariable: $X
+        regex: '^(?:requests|httpx|(?:.*\.)?\w*(?i:client|session|sess|http)\w*)$'
+    - metavariable-regex:
+        metavariable: $P
+        regex: '^(?:json|text|content)$'
+  - patterns:
+    - pattern: $F(...)
+    - pattern-either:
+      - pattern-inside: |
+          def $F(...):
+            ...
+            with $A as $X:
+              <... $X.$M(...) ...>
+              ...
+              return <... $R.$P ...>
+          ...
+      - pattern-inside: |
+          async def $F(...):
+            ...
+            with $A as $X:
+              <... $X.$M(...) ...>
+              ...
+              return <... $R.$P ...>
+          ...
+      - pattern-inside: |
+          async def $F(...):
+            ...
+            async with $A as $X:
+              <... $X.$M(...) ...>
+              ...
+              return <... $R.$P ...>
+          ...
+    - metavariable-regex:
+        metavariable: $A
+        regex: '(?s).*(?i:client|session)'
+    - metavariable-regex:
+        metavariable: $P
+        regex: '^(?:json|text|content)$'
+  - patterns:
+    - pattern: self.$F(...)
+    - pattern-either:
+      - pattern-inside: |
+          class $C(...):
+            ...
+            def $F(...):
+              <... $X.$M(...) ...>
+              ...
+              return <... $R.$P ...>
+            ...
+      - pattern-inside: |
+          class $C(...):
+            ...
+            def $F(...):
+              <... $X.$M(...) ...>
+              ...
+              return <... $X.$M(...).$P ...>
+            ...
+      - pattern-inside: |
+          class $C(...):
+            ...
+            async def $F(...):
+              <... $X.$M(...) ...>
+              ...
+              return <... $R.$P ...>
+            ...
+      - pattern-inside: |
+          class $C(...):
+            ...
+            async def $F(...):
+              <... $X.$M(...) ...>
+              ...
+              return <... $X.$M(...).$P ...>
+            ...
+    - metavariable-regex:
+        metavariable: $X
+        regex: '^(?:requests|httpx|(?:.*\.)?\w*(?i:client|session|sess|http)\w*)$'
+    - metavariable-regex:
+        metavariable: $P
+        regex: '^(?:json|text|content)$'
+  - patterns:
+    - pattern: self.$F(...)
+    - pattern-either:
+      - pattern-inside: |
+          class $C(...):
+            ...
+            def $F(...):
+              ...
+              with $A as $X:
+                <... $X.$M(...) ...>
+                ...
+                return <... $R.$P ...>
+            ...
+      - pattern-inside: |
+          class $C(...):
+            ...
+            async def $F(...):
+              ...
+              with $A as $X:
+                <... $X.$M(...) ...>
+                ...
+                return <... $R.$P ...>
+            ...
+      - pattern-inside: |
+          class $C(...):
+            ...
+            async def $F(...):
+              ...
+              async with $A as $X:
+                <... $X.$M(...) ...>
+                ...
+                return <... $R.$P ...>
+            ...
+    - metavariable-regex:
+        metavariable: $A
+        regex: '(?s).*(?i:client|session)'
+    - metavariable-regex:
+        metavariable: $P
+        regex: '^(?:json|text|content)$'
+  pattern-sinks:
+  - patterns:
+    - pattern-either:
+      - pattern: $C.execute($S, ...)
+      - pattern: $C.executemany($S, ...)
+      - pattern: $C.executescript($S)
+      - pattern: $C.raw($S, ...)
+      - pattern: text($S)
+      - pattern: pd.read_sql($S, ...)
+      - pattern: open($S, ...)
+      - pattern: Path($S, ...)
+      - pattern: pathlib.Path($S, ...)
+      - pattern: send_file($S, ...)
+      - pattern: os.system($S)
+      - pattern: os.popen($S, ...)
+      - pattern: subprocess.$F($S, ...)
+      - pattern: subprocess.$F([$SH, "-c", $S], ...)
+      - pattern: requests.$M($S, ...)
+      - pattern: httpx.$M($S, ...)
+      - pattern: urlopen($S, ...)
+    - pattern-not:
+        patterns:
+        - pattern-inside: |
+            def $F(..., $P, ...):
+              ...
+        - pattern-either:
+          - pattern: $C.$M($X % $P, ...)
+          - pattern: $C.$M($X % (..., $P, ...), ...)
+        - metavariable-regex:
+            metavariable: $M
+            regex: ^(?:execute|executemany|raw)$
+    # string-built SQL at execute() is reported once, by perun.py.raw-sql-format (CWE-89 fits the sink): the same shapes, so no line gets two reports
+    - pattern-not:
+        patterns:
+        - pattern-either:
+          - patterns:
+            - pattern-either:
+              - pattern: $C.execute(f"...{$X}...", ...)
+              - pattern: $C.executemany(f"...{$X}...", ...)
+              - patterns:
+                - pattern-either:
+                  - pattern: $C.execute($V, ...)
+                  - pattern: $C.executemany($V, ...)
+                - pattern-either:
+                  - pattern-inside: |
+                      $V = f"...{$X}..."
+                      ...
+                  - pattern-inside: |
+                      $V += f"...{$X}..."
+                      ...
+            - metavariable-regex:
+                metavariable: $X
+                regex: ^(?!\s*[A-Z][A-Z0-9_]*\s*$)
+          - pattern: $C.execute("..." % $X, ...)
+          - pattern: $C.execute("...".format(...), ...)
+          - pattern: $C.execute("..." + $X, ...)
+          - pattern: $C.execute($X + "...", ...)
+          - patterns:
+            - pattern-either:
+              - pattern: $C.execute($V, ...)
+              - pattern: $C.executemany($V, ...)
+            - pattern-either:
+              - pattern-inside: |
+                  $V = "..." % $X
+                  ...
+              - pattern-inside: |
+                  $V = "...".format(...)
+                  ...
+              - pattern-inside: |
+                  $V = "..." + $X
+                  ...
+              - pattern-inside: |
+                  $V += $X
+                  ...
+    - metavariable-regex:
+        metavariable: $S
+        regex: ^(?!\[|f?["']https?://[^/{"']+[/"'])
+    - focus-metavariable: $S
+  - patterns:
+    - pattern: $C.$M($S, ...)
+    - metavariable-regex:
+        metavariable: $C
+        regex: ^(?:.*\.)?\w*(?i:client|session|sess|http)\w*$
+    - metavariable-regex:
+        metavariable: $M
+        regex: ^(?:get|post|put|patch|delete|head|request)$
+    - metavariable-regex:
+        metavariable: $S
+        regex: ^(?!f?["']https?://[^/{"']+[/"'])
+    - focus-metavariable: $S
+  - patterns:
+    - pattern: $W(..., $S, ...)
+    - pattern-either:
+      - pattern-inside: |
+          def $W(..., $P, ...):
+            ...
+            $K($P, ...)
+            ...
+          ...
+      - pattern-inside: |
+          def $W(..., $P, ...):
+            ...
+            $K.$G($P, ...)
+            ...
+          ...
+    - metavariable-regex:
+        metavariable: $K
+        regex: ^(?:os\.system|os\.popen|open|subprocess|\w*cur\w*|\w*conn\w*|\w*db\w*|\w*cursor\w*)$
+    - focus-metavariable: $S
+  pattern-sanitizers:
+  - pattern-either:
+    - pattern: int(...)
+    - pattern: float(...)
+    - pattern: bool(...)
+    - pattern: uuid.UUID(...)
+    - pattern: UUID(...)
+    - pattern: os.path.basename(...)
+    - pattern: secure_filename(...)
+    - pattern: shlex.quote(...)
+    - pattern: urllib.parse.quote(...)
+    - pattern: quote(...)
+    - pattern: quote_plus(...)
+    - pattern: hashlib.$H(...)
+    - patterns:
+      - pattern: $F(...)
+      - metavariable-regex:
+          metavariable: $F
+          regex: ^(?:as|validate|validated|sanitize|ensure|assert|coerce|clean|escape)_\w+$
+    - patterns:
+      - pattern: $F(...)
+      - pattern-either:
+        - pattern-inside: |
+            def $F($P, ...):
+              ...
+              if $COND:
+                ...
+                raise ...
+              ...
+            ...
+        - pattern-inside: |
+            def $F($P, ...):
+              ...
+              $L = <... $P ...>
+              ...
+              if $COND:
+                ...
+                raise ...
+              ...
+            ...
+      - metavariable-regex:
+          metavariable: $COND
+          regex: (?s).*(?:commonpath|is_relative_to|fullmatch|match\(|isalnum|isdigit|isalpha)
+      - metavariable-pattern:
+          metavariable: $COND
+          pattern-either:
+          - pattern: <... $P ...>
+          - pattern: <... $L ...>
+    - patterns:
+      - pattern: $D[...]
+      - metavariable-regex:
+          metavariable: $D
+          regex: ^[A-Z][A-Z0-9_]+$
+    - patterns:
+      - pattern: $D.get(...)
+      - metavariable-regex:
+          metavariable: $D
+          regex: ^[A-Z][A-Z0-9_]+$
+  - by-side-effect: true
+    patterns:
+    - pattern-either:
+      - pattern: $X in $A
+      - pattern: $X not in $A
+      - pattern: re.fullmatch($P, $X)
+      - pattern: re.match($P, $X)
+      - pattern: $X.isdigit()
+      - pattern: $X.isalnum()
+      - pattern: $X.isnumeric()
+      - pattern: urlparse($X)
+      - pattern: urlsplit($X)
+      - pattern: urllib.parse.urlparse($X)
+    - focus-metavariable: $X
+  paths:
+    exclude: ["test", "tests", "fixtures", "mocks", "e2e", "test_*", "*_test.py", "conftest.py"]
+# OWASP API10:2023 TLS verification turned off on an outbound HTTP client: verify=False on a requests/httpx call or a call on an object named like *client, *session or *pool, cert_reqs set to CERT_NONE, session.verify = False, ssl._create_unverified_context, check_hostname = False, verify_mode = ssl.CERT_NONE. A multi-line call is reported at the line of the unsafe argument. ponytail: search-mode, so a False held in a variable (verify=flag) is not matched.
+- id: perun.py.tls-verify-off
+  languages: [python]
+  severity: WARNING
+  message: TLS certificate verification is turned off, so any on-path attacker can impersonate the API. Trust a CA bundle (verify="/path/ca.pem") instead.
+  pattern-either:
+  - patterns:
+    - pattern-either:
+      - pattern: $F(..., verify=$V, ...)
+      - pattern: $F(..., cert_reqs=$V, ...)
+    - metavariable-regex:
+        metavariable: $V
+        regex: ^(?:False|["']CERT_NONE["']|ssl\.CERT_NONE)$
+    - metavariable-regex:
+        metavariable: $F
+        regex: ^(?:.*\.)?(?:requests|httpx|urllib3|\w*(?i:client|session|sess|http|pool)\w*)(?:\.\w+)?$
+    - focus-metavariable: $V
+  - pattern: requests.Session().verify = False
+  - pattern: $S.verify = False
+  - pattern: ssl._create_unverified_context(...)
+  - pattern: ssl._create_default_https_context = ssl._create_unverified_context
+  - pattern: $C.check_hostname = False
+  - pattern: $C.verify_mode = ssl.CERT_NONE
+  - patterns:
+    - pattern-either:
+      - pattern: aiohttp.TCPConnector(..., ssl=$V, ...)
+      - pattern: $S.$M(..., ssl=$V, ...)
+    - metavariable-regex:
+        metavariable: $V
+        regex: ^False$
+    - focus-metavariable: $V
+  paths:
+    exclude: ["test", "tests", "fixtures", "mocks", "e2e", "test_*", "*_test.py", "conftest.py"]
+- id: perun.py.raw-sql-format
+  languages: [python]
+  severity: ERROR
+  message: A SQL string built with an f-string, % formatting, .format() or concatenation is passed to execute(), directly or through a variable assigned earlier in the same function (CWE-89). Pass the values as the second argument (cursor.execute("... WHERE id = %s", (x,))). ponytail, search mode - any interpolated value is reported, user-controlled or not, except UPPER_SNAKE constants in an f-string ({TABLE}; the skip is name-based, so a tainted value held in an UPPER_SNAKE name is left to perun.py.sqli); an f-string value that passed an unconditionally exiting `x not in ALLOWED` check (an `assert x in ALLOWED` still reports, since python -O strips asserts), that is wrapped by `if x in ALLOWED`, or that came from a same-file helper whose only statement is return MAP.get(x, "literal") / MAP[x], is skipped as allow-listed (the list or map must be an UPPER_SNAKE name, so a lowercase or request-derived list still reports; the check must be on the same variable; a reassignment of that variable after the check or helper call reports again); migration files (migrations/<digit>* and alembic/versions/) are skipped, other files under a migrations/ directory are still checked. Remaining limits - the variable form follows one assignment or += in the same function, not a value built in a helper or across files, and % / .format() / concatenation operands are not checked for constants.
+  patterns:
+  - pattern-either:
+    - patterns:
+      - pattern-either:
+        - pattern: $C.execute(f"...{$X}...", ...)
+        - pattern: $C.executemany(f"...{$X}...", ...)
+      - metavariable-regex:
+          metavariable: $X
+          regex: ^(?!\s*[A-Z][A-Z0-9_]*\s*$)
+      # allow-listed value: see the message. Each guard needs an UPPER_SNAKE list/map and no reassignment of $X after the check or helper call.
+      # exit guard: the block is a bare raise/return or one statement then raise/return (a leading ... would also match a conditional exit nested deeper, so it is not used)
+      - &allow_exit
+        pattern-not-inside:
+          patterns:
+          - pattern-either:
+            - pattern: |
+                if $X not in $S:
+                    $EX
+                ...
+            - pattern: |
+                if $X not in $S:
+                    $A
+                    $EX
+                ...
+          - pattern-not: |
+              if $X not in $S:
+                  $EX
+              ...
+              $X = $V
+              ...
+          - pattern-not: |
+              if $X not in $S:
+                  $EX
+              ...
+              $X += $V
+              ...
+          - pattern-not: |
+              if $X not in $S:
+                  $A
+                  $EX
+              ...
+              $X = $V
+              ...
+          - pattern-not: |
+              if $X not in $S:
+                  $A
+                  $EX
+              ...
+              $X += $V
+              ...
+          - metavariable-regex: {metavariable: $EX, regex: '^(?:raise|return)\b'}
+          - metavariable-regex: {metavariable: $S, regex: '^[A-Z][A-Z0-9_]*$'}
+      - &allow_wrapped
+        pattern-not-inside:
+          patterns:
+          - pattern: |
+              if $X in $S:
+                  ...
+          - pattern-not: |
+              if $X in $S:
+                  ...
+              else:
+                  ...
+          - pattern-not: |
+              if $X in $S:
+                  ...
+                  $X = $V
+                  ...
+          - pattern-not: |
+              if $X in $S:
+                  ...
+                  $X += $V
+                  ...
+          - metavariable-regex: {metavariable: $S, regex: '^[A-Z][A-Z0-9_]*$'}
+      - &allow_helper_get
+        pattern-not-inside:
+          patterns:
+          - pattern: |
+              def $F(...):
+                  return $M.get(..., "...")
+              ...
+              $X = $F(...)
+              ...
+          - pattern-not: |
+              def $F(...):
+                  return $M.get(..., "...")
+              ...
+              $X = $F(...)
+              ...
+              $X = $V
+              ...
+          - pattern-not: |
+              def $F(...):
+                  return $M.get(..., "...")
+              ...
+              $X = $F(...)
+              ...
+              $X += $V
+              ...
+          - metavariable-regex: {metavariable: $M, regex: '^[A-Z][A-Z0-9_]*$'}
+      - &allow_helper_index
+        pattern-not-inside:
+          patterns:
+          - pattern: |
+              def $F(...):
+                  return $M[...]
+              ...
+              $X = $F(...)
+              ...
+          - pattern-not: |
+              def $F(...):
+                  return $M[...]
+              ...
+              $X = $F(...)
+              ...
+              $X = $V
+              ...
+          - pattern-not: |
+              def $F(...):
+                  return $M[...]
+              ...
+              $X = $F(...)
+              ...
+              $X += $V
+              ...
+          - metavariable-regex: {metavariable: $M, regex: '^[A-Z][A-Z0-9_]*$'}
+    - pattern: $C.execute("..." % $X, ...)
+    - pattern: $C.execute("...".format(...), ...)
+    - pattern: $C.execute("..." + $X, ...)
+    - pattern: $C.execute($X + "...", ...)
+    - patterns:
+      - pattern-either:
+        - pattern: $C.execute($V, ...)
+        - pattern: $C.executemany($V, ...)
+      - pattern-either:
+        - pattern-inside: |
+            $V = f"...{$X}..."
+            ...
+        - pattern-inside: |
+            $V += f"...{$X}..."
+            ...
+      - metavariable-regex:
+          metavariable: $X
+          regex: ^(?!\s*[A-Z][A-Z0-9_]*\s*$)
+      - *allow_exit
+      - *allow_wrapped
+      - *allow_helper_get
+      - *allow_helper_index
+    - patterns:
+      - pattern-either:
+        - pattern: $C.execute($V, ...)
+        - pattern: $C.executemany($V, ...)
+      - pattern-either:
+        - pattern-inside: |
+            $V = "..." % $X
+            ...
+        - pattern-inside: |
+            $V = "...".format(...)
+            ...
+        - pattern-inside: |
+            $V = "..." + $X
+            ...
+        - pattern-inside: |
+            $V += $X
+            ...
+  paths:
+    exclude: ["test", "tests", "fixtures", "mocks", "e2e", "**/migrations/[0-9]*.py", "**/alembic/versions", "test_*", "*_test.py", "conftest.py"]
+- id: perun.py.guard-allows-missing-token
+  languages: [python]
+  severity: ERROR
+  message: An auth guard returns True when no token or credential is present, so an unauthenticated request passes (CWE-306, CWE-636). Deny when the credential is missing.
+  patterns:
+  - pattern-either:
+    - pattern: |
+        if not $T:
+            return True
+    - pattern: |
+        if not $T and $R:
+            return True
+    - pattern: |
+        if not $T:
+            ...
+            return True
+  - metavariable-regex:
+      metavariable: $T
+      regex: (?i)^.*(token|authorization|bearer|jwt|api_?key|credential|session).*$
+  - pattern-inside: |
+      def $F(...):
+          ...
+  - metavariable-regex:
+      metavariable: $F
+      regex: (?i)^.*(guard|auth|verify|protect|permission|allowed).*$
+  paths:
+    exclude: ["test", "tests", "fixtures", "mocks", "e2e", "test_*", "*_test.py", "conftest.py"]
+- id: perun.py.archive-entry-path
+  languages: [python]
+  severity: INFO
+  message: Lead - an archive entry name becomes a file path with no recognised containment check, so an entry such as ../../x writes outside the target directory (CWE-22). Pass filter="data" to extractall, or check the resolved path.
+  metadata:
+    cwe: "CWE-22"
+    confidence: LOW
+  patterns:
+  - pattern-either:
+    # zipfile cleans entry names itself; tarfile did not before Python 3.14.
+    - patterns:
+      - pattern-either:
+        - pattern: tarfile.open(...).extractall(...)
+        - patterns:
+          - pattern: $TAR.extractall(...)
+          - pattern-either:
+            - pattern-inside: |
+                with tarfile.open(...) as $TAR:
+                    ...
+            - pattern-inside: |
+                $TAR = tarfile.open(...)
+                ...
+      - pattern-not: $X.extractall(..., filter=$F, ...)
+      - pattern-not: $X.extractall(..., members=$M, ...)
+    - patterns:
+      - pattern: os.path.join($DIR, $MEMBER.name)
+      - pattern-either:
+        - pattern-inside: |
+            for $MEMBER in $TAR.getmembers():
+                ...
+        - pattern-inside: |
+            $TAR = tarfile.open(...)
+            ...
+            for $MEMBER in $TAR:
+                ...
+        - pattern-inside: |
+            with tarfile.open(...) as $TAR:
+                ...
+                for $MEMBER in $TAR:
+                    ...
+  - pattern-not-inside: |
+      def $FUNC(...):
+          ...
+          <... os.path.commonpath(...) ...>
+          ...
+  - pattern-not-inside: |
+      for $MEMBER in $SEQ:
+          ...
+          if <... os.path.commonpath(...) ...>:
+              ...
+  - pattern-not-inside: |
+      def $FUNC(...):
+          ...
+          <... $P.is_relative_to(...) ...>
+          ...
+  - pattern-not-inside: |
+      for $MEMBER in $SEQ:
+          ...
+          if <... $P.is_relative_to(...) ...>:
+              ...
+  paths:
+    exclude: ["test", "tests", "__tests__", "spec", "fixtures", "mocks", "__mocks__", "e2e", "*.test.*", "*.spec.*"]
+- id: perun.py.jwt-no-audience
+  languages: [python]
+  severity: INFO
+  message: Lead - a token from a shared issuer is verified without an audience, so a token issued for another application is accepted (CWE-287). Pass audience=.
+  metadata:
+    cwe: "CWE-287"
+    confidence: LOW
+  patterns:
+  - pattern-either:
+    - pattern: id_token.verify_oauth2_token($TOKEN, $REQUEST)
+    - pattern: id_token.verify_token($TOKEN, $REQUEST)
+  paths:
+    exclude: ["test", "tests", "__tests__", "spec", "fixtures", "mocks", "__mocks__", "e2e", "*.test.*", "*.spec.*"]

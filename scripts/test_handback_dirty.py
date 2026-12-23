@@ -25,7 +25,7 @@ def check(cwd, mode="warn", agent_type=None):
     out, err = io.StringIO(), io.StringIO()
     with tempfile.TemporaryDirectory() as st, mock.patch.object(hc, "STATE_DIR", st), \
             mock.patch.dict(os.environ, {"PERUN_BACKGROUND_GUARD": mode, "HANDBACK_AUDIT_LEDGER": "off"}), \
-            mock.patch.object(hc, "_push_running", lambda c: False), mock.patch.object(hc, "_bg_running", lambda c: []), \
+            mock.patch.object(hc, "_push_running", lambda c: False), mock.patch.object(hc, "_bg_running", lambda c: []), mock.patch.object(hc, "_own_cwd", lambda d: d.get("cwd")), \
             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         rc = hc.check({"agent_id": "L1", "cwd": cwd, "agent_type": agent_type, "last_assistant_message": "status=VERIFIED"})
     return rc, out.getvalue(), err.getvalue()

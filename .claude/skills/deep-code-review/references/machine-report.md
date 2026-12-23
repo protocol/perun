@@ -162,7 +162,7 @@ Field rules, beyond the comments above:
   settle it).
 - **`confidence_score`** (optional integer 0-100, distinct from the string tier `confidence`):
   odds that this change causes a real, reachable failure (`method.md` anti-slop). `merge_findings.py`
-  drops gap rows below 80 in DIFF scope only (top-level `scope` absent or `DIFF…`); absent or non-numeric passes, and the tier is never read as a score.
+  drops gap rows below 80 in DIFF scope only (`scope` or `review.scope` absent or `DIFF…`); absent or non-numeric passes, and the tier is never read as a score. Its `dropped_rows` (`reason`, `merged_into`) stays local, never posted.
 - **`fix` is required on every `gap` row**; "investigate" is not a fix. A fix
   whose mechanism was never reproduced carries `mechanism_unproven: true` and
   the finding stays open.
@@ -170,6 +170,17 @@ Field rules, beyond the comments above:
   in severity order as the report does; `prior_id` links a row to the earlier
   file so a consumer can compute fixed / still-open / changed without a person
   writing the table.
+
+### Strict verdict rows and the ledger check (optional, mechanical)
+
+A gap row may carry `verdict`, which `scripts/finding_verdict.py` (also run inside `merge_findings.py`, which drops failing rows) holds to these rules:
+
+- `confirmed`: needs `root_cause`, `observation` (the observed result), `fix` (the remediation), `severity`, `demonstrated_impact` (same scale; `severity` may not rank above it), plus `hunter`, `verifier` and `rechecked_by`. The verifier and the final re-check must be someone other than the hunter. Only this verdict carries `severity`.
+- `needs_validation`: a non-empty `blockers` list and a `validation_plan`; no `severity`. It is a question, listed apart by `merge_findings.py`, not ranked.
+- `rejected`: a `reject_reason`; no `severity`; never ranked.
+- Any field outside the schema above is an error. Rows without `verdict` stay valid for back-compat but are unvalidated: nothing has checked their evidence chain, verifier or severity cap.
+
+`scripts/coverage_ledger.py` is a standalone, advisory check (no gate runs it; run it on the findings file before Phase 5 sign-off). It checks `coverage` (and an optional fan-out `units` list): every assigned domain has a row, a `partial` or `not-scanned` row says why, a `not-applicable` row has `probe` and `fact`, and any run that is not fully scanned states `incomplete_reason` at the top level.
 
 ## 3. Re-verifying a prior review (`PRIOR <path>`)
 

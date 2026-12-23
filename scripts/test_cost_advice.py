@@ -21,7 +21,8 @@ import token_report as tr  # noqa: E402
 
 OPUS, SONNET = "claude-opus-5", "claude-sonnet-5"
 SETTING_ENV = ("ENABLE_TOOL_SEARCH", "CLAUDE_CODE_SUBAGENT_MODEL", "BASH_MAX_OUTPUT_LENGTH",
-               "CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "ANTHROPIC_MODEL")
+               "CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "ANTHROPIC_MODEL") + tuple(
+    k for ks in tr.LEVER_KEYS.values() for k in ks if k.isupper())
 
 
 def line(i, model=SONNET, ctx=1000, write=0, out=50, tools=(), iters=None, stop=None):

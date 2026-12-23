@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# rail: owner=agentic-delivery, why=cap a subagent handback and audit each lane's prose, review=2027-01-30
 """SubagentStop hook: cap a subagent handback, log how far it is from fields-only, and audit each lane's prose.
 
 Caps CHAT NARRATION only — a subagent's final chat message to its caller.
@@ -64,22 +65,44 @@ existing install's handbacks are not suddenly rejected; exempt types always
 skip it.
 
 BACKGROUND WORK (policy `background_guard`: `off|warn|block`, default `warn`; env PERUN_BACKGROUND_GUARD overrides). A lane
-owns its background jobs until they exit. When the lane's cwd is inside a LINKED worktree and a test or build runner
+waits for background work from its worktree until it exits. The switch sets what a live test or build and a dirty worktree get
+(`warn` a note, `block` exit 2); a handback that only claims to be waiting gets a bounded block in every mode but `off`
+(below). When the lane's cwd is inside a LINKED worktree and a test or build runner
 (BG_RE: pytest, jest, vitest, playwright, make, `npm test`, `cargo test`, `go build`, a `*test*.py|sh` script, ...) has its
 cwd inside that worktree, `warn` sends the owner a `systemMessage` naming the pid and command, and `block` exits 2 with the
-same text on stderr (released after PUSH_MAX_S, like a live push). Dev servers are not matched. The scan reuses
-lane_liveness.cwd_pids (lsof, else /proc) plus one `ps`, excludes this hook's own pid, ancestors and descendants, and
-fails open: a blind scan prints COULD_NOT_CHECK and never blocks. A non-worktree cwd (a shared checkout) is not scanned.
+same text on stderr (released after PUSH_MAX_S, like a live `git push` or `git commit`: PUSH_RE matches both for a process whose argv[0] is `git`, `-C`/`-c`
+and an `env VAR=...` or perl alarm wrapper included, but not `commit-tree`, `commit-graph`, `push-x` or a `claude -p` brief or `grep` that names them; read-only
+agent types, READONLY_RE, are never held for one). Every hold (live push or commit, background work, dirty worktree) restarts its window once a check
+finds its condition gone (`_release`); a check that could not run keeps it. Dev servers are not matched. The scan reuses
+lane_liveness.cwd_pids (lsof, else /proc) plus one `ps`, excludes this hook's own pid, ancestors and descendants
+(`_skip_pids`, shared with the live push/commit check), and fails open: a blind scan prints COULD_NOT_CHECK and never blocks. A non-worktree cwd (a shared checkout) is not scanned.
 DIRTY WORKTREE (same switch): in a linked worktree, `git status --porcelain` (gitignored files excluded) listing
 uncommitted or untracked paths gets a `systemMessage` under `warn` (merged with the line above, one JSON line) or exit 2
 under `block` (released after PUSH_MAX_S). Read-only agent types (READONLY_RE: review, investigat, audit, explore) are
 skipped. Linked worktrees are told from the main checkout, submodules and `--separate-git-dir` repos by `git rev-parse
---git-dir` differing from `--git-common-dir`; the payload does not expose the parent session cwd, so the message
+--git-dir` differing from `--git-common-dir`; the checks run only when the payload cwd is provably the lane's own tree (`_own_cwd`; otherwise one COULD_NOT_CHECK line,
+because Claude Code sends the parent session cwd for a lane that `cd`s into its tree), and the message still
 says to ignore edits that are not the lane's. The main checkout is never reported; a git failure prints COULD_NOT_CHECK
 and passes. A leaked listening process is not checked: `reap_own.sh --report` prints `orphans=COULD_NOT_CHECK` in the
 sandbox (pgrep denied), so it is no usable primitive there.
-When the scan finds nothing but the handback text itself says the lane is "waiting on" its background tests (WAIT_RE),
-a `systemMessage` flags it in every mode but `off`; never a block (the text is a claim, not evidence).
+REAP OWN WORKTREE (on a passing stop; PERUN_REAP_WORKTREE=0 disables). `git worktree remove` (never --force) of the stopping
+lane's linked worktree, only when lane_worktree.sh made it (marker file, `lane/` branch, matching repo, agent id if the marker
+has one), it sits under the lane root, is clean including ignored files, has every commit of HEAD on a remote-tracking ref, and no test/build runs from
+it (a blind scan only reports). Other trees and the main checkout are never touched; any doubt keeps the tree and says so
+on stderr. Full rule list: `_reap_own_worktree`.
+When the scan finds nothing but the handback text itself says the lane is "waiting on" its background tests (WAIT_RE), the
+stop is blocked (exit 2) in every mode but `off`, because a lane that stops now ends with its work unverified. stderr says to
+wait in this turn (a local process: `lane_guard.py wait --pid <pid> --timeout <s>`) and hand back the result, or to hand back
+status=UNVERIFIED naming what is still pending (for example a remote check). The text is a claim, not evidence, so the block
+is bounded (`_wait_block`): none when the input has no agent_id (the counter has nothing to key on), none while it has
+`stop_hook_active` true, none when the first status line of the handback (its first STATUS_RE match) reads UNVERIFIED (it
+already says the work is unverified, so the way out above cannot loop; a later UNVERIFIED line does not exempt it), and at most
+MAX_BLOCKS per agent_id (its own `.wait` counter file beside the block counter). Where no block applies a `systemMessage` flags
+the claim and the stop goes through. A hold above (push or commit, background, dirty) runs first and wins.
+
+NARRATION NUDGE: when a non-exempt lane wrote at least HANDBACK_NARR_NUDGE (default 100, 0 = off) estimated tokens of
+prose between tool calls, a `systemMessage` names the amount and the per-call `narr_rate`. Detect-and-measure after the
+lane ended; it does not prevent narration.
 
 LANE AUDIT (default on). Whenever the stop is allowed (also for exempt types,
 flagged `exempt`), one JSON line per lane is appended to a local ledger so
@@ -144,6 +167,7 @@ STATUS_RE = re.compile(
 )
 # One handback line is a field, never prose: `key=value` (or `key: value`, optionally bulleted), a
 # `status | evidence | next` list, or one bare token. A sentence starts with a word that is none of these.
+LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")  # [text](url) counts as `text`
 FIELD_RE = re.compile(r"(?:[-*]\s+)?[A-Za-z][\w.-]*\s*[=:]\s*\S.*|[^|]+(?:\|[^|]+)+|\S+")
 
 
@@ -163,7 +187,7 @@ def _prose_lines(msg):
 def _shape(msg):
     """`(chars, lines, too_long)`: `too_long` is the BLOCKING cap (MAX_CHARS / MAX_LINES over the counted lines,
     see _counted; the whole message may not pass MAX_CHARS * COPY_FACTOR)."""
-    kept = _counted(msg) if msg else []
+    kept = [LINK_RE.sub(r"\1", ln) for ln in _counted(msg) if ln.strip()] if msg else []  # blank lines and link URLs are not prose
     chars, lines = len("\n".join(kept)), len(kept)
     return chars, lines, chars > MAX_CHARS or lines > MAX_LINES or len(msg) > MAX_CHARS * COPY_FACTOR
 
@@ -200,32 +224,40 @@ def _read_blocks(path):
         return 0
 
 
-# `git [-c k=v] [-C dir | -C "dir w/ space"] [--opt] push`; group 2/3 = the -C dir (quoted or bare)
-PUSH_RE = re.compile(r"""\bgit\b((?:\s+-C\s+(?:"([^"]*)"|'([^']*)'|(\S+))|\s+-c\s+\S+|\s+-\S+)*)\s+push\b""")
-PUSH_MAX_S = int(os.environ.get("HANDBACK_PUSH_MAX_S", "1800"))  # keep blocking while the push is live, at most this long
+# A process whose argv[0] is `git` (any path), alone or behind `env VAR=...` or `perl -e 'alarm N; exec @ARGV'`:
+# `git [-c k=v] [-C dir | -C "dir w/ space"] [--opt] push|commit` (a hook can make either slow; `commit-tree`, `commit-graph` and `push-x` do not match,
+# nor does a `claude -p` lane brief, a shell string or a `grep` that only names the words); group 2/3/4 = the -C dir (double-quoted, single-quoted or bare;
+# `ps` prints argv without quotes, so a space inside a -c value or -C path splits it: a known limit, see `_push_running`)
+PUSH_RE = re.compile(r"""^(?:(?:\S*/)?env\s+(?:\w+=\S*\s+)*|(?:\S*/)?perl\s+-e\s+(?:'[^']*'|alarm\s+\d+;\s*exec\s+@ARGV)\s+)*(?:\S*/)?git((?:\s+-C\s+(?:"([^"]*)"|'([^']*)'|(\S+))|\s+-c\s+\S+|\s+-\S+)*)\s+(?:push|commit)(?![\w-])""")
+PUSH_MAX_S = int(os.environ.get("HANDBACK_PUSH_MAX_S", "1800"))  # keep blocking while the push or commit is live, at most this long
 
 
 def _push_running(cwd):
-    """True/False: is a `git push` (also `git -C <dir> push`) live with its cwd or -C dir in the same git worktree as `cwd`?
-    None = could not check (no cwd, ps/lsof denied or failed): the hook stays advisory and fails open, but says so."""
+    """True/False: is a `git push` or `git commit` (also `git -C <dir> push|commit`) live with its cwd or -C dir in the same git worktree as `cwd`?
+    Only a process whose argv[0] is `git` counts (PUSH_RE), so a `claude -p "<brief that says git commit>"` host, a sibling lane or a `grep` that merely names the words does not.
+    Never counts `_skip_pids`: this hook, its ancestors (a `git commit` whose own hook runs this one) or its descendants.
+    None = could not check (no cwd, ps/lsof denied or failed): the hook stays advisory and fails open, but says so.
+    Known limit: `ps` prints argv without quoting, so a space inside a `-c` value or a `-C` path splits it
+    (`git -c user.name=Jane Smith commit`, `git -C /acme/my repo commit`), PUSH_RE no longer matches, and that push or
+    commit is not held (fails open, no COULD_NOT_CHECK). Selftest cases `known-limit-*` pin this."""
     if not cwd or not os.path.isdir(cwd):
         return None
     try:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         from lane_liveness import same_tree as _same_tree
-        r = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True, timeout=10)
-        if r.returncode != 0 or not r.stdout.strip():
+        r = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True, timeout=10)
+        table = _ps_table(r.stdout) if r.returncode == 0 else {}
+        if not table:
             return None
-        root = os.path.realpath(cwd)
-        for ln in r.stdout.splitlines():
-            pid, _, cmd = ln.strip().partition(" ")
+        root, skip = os.path.realpath(cwd), _skip_pids(table, os.getpid())
+        for pid, (_, cmd) in table.items():
             m = PUSH_RE.search(cmd)
-            if not m or not pid.isdigit() or int(pid) == os.getpid():
+            if not m or pid in skip:
                 continue
             cdir = m.group(2) or m.group(3) or m.group(4)
             if cdir and _same_tree(cdir, root):
                 return True
-            out = subprocess.run(["lsof", "-a", "-d", "cwd", "-p", pid, "-Fn"], capture_output=True, text=True, timeout=10)
+            out = subprocess.run(["lsof", "-a", "-d", "cwd", "-p", str(pid), "-Fn"], capture_output=True, text=True, timeout=10)
             if out.returncode > 1:
                 return None
             if any(n.startswith("n") and _same_tree(n[1:], root) for n in out.stdout.splitlines()):
@@ -261,7 +293,25 @@ def _ps_table(text):
     rows = (ln.split(None, 2) for ln in text.splitlines())
     return {int(a): (int(b), c) for a, b, c in (r for r in rows if len(r) == 3) if a.isdigit() and b.isdigit()}
 
-# The lane's own words: it hands back "waiting on" its background tests. Advisory only (see check()).
+
+def _skip_pids(table, me):
+    """pids a process scan must never count: `me`, its ancestors (the host that runs this hook; a headless `claude -p`
+    host carries the lane's brief, `git commit` included, in its argv) and its descendants (the ps/lsof it spawned).
+    `table` maps pid -> (ppid, command)."""
+    skip, p = {me}, me
+    while p in table and table[p][0] > 1 and table[p][0] not in skip:
+        p = table[p][0]
+        skip.add(p)
+    kids = {me}
+    while True:
+        more = {q for q, (pp, _) in table.items() if pp in kids} - kids
+        if not more:
+            break
+        kids |= more
+    return skip | kids
+
+
+# The lane's own words: it hands back "waiting on" its background tests. A claim, not evidence: a bounded block (see _wait_block).
 _WAIT_KW = (r"(?:background|bg|tests?|test\s+(?:suite|run)|suites?|builds?|pytest|playwright|e2e|gates?|pre-push|ci|checks?"
             r"|lint|workflows?|actions|jobs?|runs?)")
 WAIT_RE = re.compile(
@@ -282,8 +332,8 @@ def _waiting_claim(msg):
     """True when a counted line of `msg` (fences and '! ' lines excluded, as for the cap) claims the lane is waiting
     on background work. A match whose own clause (the text back to the previous punctuation, and the next five words
     after it) carries a negation ("not waiting on tests", "wait for CI not needed") or names a person ("waiting on
-    owner to run tests") does not count. A heuristic: it misses wordings it has no keyword for, which is why it only
-    advises."""
+    owner to run tests") does not count. A heuristic: it misses wordings it has no keyword for, and a wrong hit costs
+    one bounded block (`_wait_block`)."""
     for ln in _counted(msg):
         for m in WAIT_RE.finditer(ln):
             head = _CLAUSE_END.split(ln[:m.start()])[-1]
@@ -294,20 +344,34 @@ def _waiting_claim(msg):
     return False
 
 
+def _wait_block(data):
+    """True when this stop is blocked for a handback that claims to wait on background work. Not when `data` has no
+    agent_id (the counter has nothing to key on), not while it has `stop_hook_active` (a stop hook already sent this stop
+    back), not when the first status line of the handback (its first STATUS_RE match) reads UNVERIFIED (it already says the
+    work is unverified, so the way out in the block text cannot loop; a later UNVERIFIED line does not exempt it), and at
+    most MAX_BLOCKS times per agent_id, counted in its own `.wait` file beside `_state_path` (the shape-block counter is
+    separate). Side effect: the counter file. A state file that cannot be written means the bound cannot be kept: no block."""
+    aid = data.get("agent_id")
+    first = STATUS_RE.search(data.get("last_assistant_message") or "")
+    if not aid or data.get("stop_hook_active") or (first and "unverified" in first.group(0).lower()):
+        return False
+    path = _state_path(str(aid)) + ".wait"
+    n = _read_blocks(path)
+    if n >= MAX_BLOCKS:
+        return False
+    try:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write(str(n + 1))
+    except OSError:
+        return False
+    return True
+
+
 def _bg_found(table, pids, me):
-    """[(pid, command)] of test/build processes among `pids`. `table` maps pid -> (ppid, command). Never counts `me`,
-    its ancestors (the host that runs this hook) or its descendants (the ps/lsof it spawned)."""
-    skip, p = {me}, me
-    while p in table and table[p][0] > 1 and table[p][0] not in skip:
-        p = table[p][0]
-        skip.add(p)
-    kids = {me}
-    while True:
-        more = {q for q, (pp, _) in table.items() if pp in kids} - kids
-        if not more:
-            break
-        kids |= more
-    skip |= kids
+    """[(pid, command)] of test/build processes among `pids`. `table` maps pid -> (ppid, command). Never counts
+    `_skip_pids(table, me)`."""
+    skip = _skip_pids(table, me)
     return sorted((p, table[p][1]) for p in pids if p in table and p not in skip and BG_RE.search(table[p][1]))
 
 
@@ -343,6 +407,60 @@ def _dirty_tree(cwd):
         return None
 
 
+def _git(top, *a):
+    r = subprocess.run(["git", "--no-optional-locks", *a], cwd=top, capture_output=True, text=True, timeout=30)
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def _lane_kept(top, why):
+    sys.stderr.write(f"perun: lane worktree {top} left in place ({why}); remove it yourself with git worktree remove once pushed.\n")
+
+
+def _reap_own_worktree(cwd, agent_id="", sure=True):
+    """SubagentStop: `git worktree remove` (never --force) of the stopping lane's linked worktree, only when it is provably a
+    lane tree made by lane_worktree.sh: marker <git-dir>/perun-lane (branch, repo, path, optional agent) matches this tree and
+    repo, the marker agent (if any) is this agent, the tree sits strictly under the lane root (PERUN_WT_ROOT, default
+    ${XDG_CACHE_HOME:-~/.cache}/perun-wt; `/`, $HOME and any ancestor of the repo are refused), HEAD is the `lane/` branch
+    and has every commit of HEAD on a remote-tracking ref, and `status --porcelain --ignored` is empty. `sure` False (a blind bg scan, a released
+    block) only reports. After the remove the merged branch is deleted (`branch -d`). Any doubt or git failure keeps the
+    tree and, for a marked lane tree, says so on stderr. PERUN_REAP_WORKTREE=0 disables. Returns the removed path or None."""
+    try:
+        if os.environ.get("PERUN_REAP_WORKTREE") == "0" or not cwd or not os.path.isdir(cwd):
+            return None
+        top = _linked_top(cwd)
+        gd = _git(top, "rev-parse", "--absolute-git-dir") if top else None
+        if not gd or not os.path.isfile(os.path.join(gd, "perun-lane")):
+            return None
+        with open(os.path.join(gd, "perun-lane")) as fh:
+            mk = dict(l.split("=", 1) for l in fh.read().splitlines() if "=" in l)
+        common = os.path.realpath(os.path.join(gd, _git(top, "rev-parse", "--git-common-dir")))
+        root = os.path.realpath(os.environ.get("PERUN_WT_ROOT") or os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "perun-wt"))
+        repo_dir = os.path.dirname(common) if os.path.basename(common) == ".git" else common
+        branch = _git(top, "symbolic-ref", "-q", "--short", "HEAD") or ""
+        bad = next((m for c, m in (
+            (not sure, "could not check for running work"),
+            (mk.get("repo") != common or mk.get("path") != top, "marker does not match this tree"),
+            (bool(mk.get("agent")) and mk["agent"] != agent_id, "tree belongs to another agent"),
+            (root in ("/", os.path.realpath(os.path.expanduser("~"))) or repo_dir.startswith(root + os.sep), "unsafe lane root"),
+            (not top.startswith(root + os.sep), "outside the lane root"),
+            (not (os.access(gd, os.W_OK) and os.access(os.path.dirname(gd), os.W_OK)), "git admin dir not writable here, remove would half-complete"),  # same probe as _wt_probe.sh
+            (branch != mk.get("branch") or not branch.startswith("lane/"), "not on its lane branch"),
+            (_git(top, "status", "--porcelain", "--ignored") != "", "uncommitted, untracked or ignored files"),
+            (_git(top, "rev-list", "-1", "HEAD", "--not", "--remotes") != "", "a commit is on no remote-tracking ref (not pushed)"),
+        ) if c), "")
+        if bad:
+            _lane_kept(top, bad)
+            return None
+        r = subprocess.run(["git", f"--git-dir={common}", "worktree", "remove", top], cwd="/", capture_output=True, text=True, timeout=120)
+        if r.returncode:
+            _lane_kept(top, "git worktree remove refused")
+            return None
+        subprocess.run(["git", f"--git-dir={common}", "branch", "-d", branch], cwd="/", capture_output=True, timeout=30)
+        return top
+    except Exception:
+        return None
+
+
 # Agent types that only read: a dirty tree is never theirs, so it is not reported against them.
 READONLY_RE = re.compile(r"review|investigat|audit|explore", re.I)
 
@@ -371,7 +489,7 @@ def _bg_running(cwd):
 
 def _hold(agent_id, suffix):
     """True while a block on this lane's `suffix` condition is younger than PUSH_MAX_S (the state file's mtime is the
-    first block), so a stuck process cannot trap the lane forever."""
+    first block), so a stuck process cannot trap the lane forever. `_release` removes the file once the condition is gone."""
     os.makedirs(STATE_DIR, exist_ok=True)
     path = _state_path(agent_id) + suffix
     try:
@@ -380,6 +498,16 @@ def _hold(agent_id, suffix):
         first = time.time()
         open(path, "w").close()
     return time.time() - first < PUSH_MAX_S
+
+
+def _release(agent_id, suffix):
+    """Forget this lane's `suffix` hold because its condition is gone: the next block opens a fresh PUSH_MAX_S window.
+    Without it the state file's mtime stays the first block, so a later block after one long-past block is released at
+    once. Never called when the check could not run (None): the hold is kept. Ignores OSError (no file, no dir)."""
+    try:
+        os.remove(_state_path(agent_id) + suffix)
+    except OSError:
+        pass
 
 
 def _counted(msg):
@@ -395,58 +523,105 @@ def _counted(msg):
     return kept
 
 
+def _own_cwd(data):
+    """The payload cwd, only when it is provably this lane's own tree, else None. Claude Code sends the parent session's
+    cwd for a lane that `cd`s into a lane_worktree.sh tree, so a cwd proves nothing by itself. Proof is one of: the tree's
+    perun-lane marker names this agent_id, or the cwd is in a linked worktree whose root directory name is the
+    agent_id (or `<prefix>-<agent_id>`), the shape of a host-isolated agent worktree. Never read from a transcript."""
+    cwd, aid = data.get("cwd"), str(data.get("agent_id") or "")
+    top = _linked_top(cwd) if aid and cwd and os.path.isdir(cwd) else None
+    if not top:
+        return None
+    gd = _git(top, "rev-parse", "--absolute-git-dir")
+    try:
+        with open(os.path.join(gd, "perun-lane")) as fh:
+            if ("agent=" + aid) in fh.read().splitlines():
+                return cwd
+    except (OSError, TypeError):
+        pass
+    b = os.path.basename(top)
+    return cwd if b == aid or b.endswith("-" + aid) else None
+
+
 def check(data):
-    """Return the hook exit code (0 pass, 2 block) for one hook-input dict."""
+    """Return the hook exit code (0 pass, 2 block) for one hook-input dict.
+    The push or commit, background and dirty-worktree checks are all evaluated before it returns 2, so each one that finds
+    no condition resets its hold's window even while another hold blocks (`_release`; a check that could not run, None,
+    keeps it). The first hold that blocks wins, in that order, and a lower hold is never started while a higher one blocks.
+    After the holds, a handback that claims to wait on background work is blocked, within the bounds of `_wait_block`."""
     if str(data.get("agent_type") or "") in _exempt_types():
         return 0
-    running = _push_running(data.get("cwd"))
-    if running is None and data.get("cwd"):
-        sys.stderr.write("COULD_NOT_CHECK: cannot tell whether a git push from this worktree is still running (ps/lsof unavailable).\n")
+    ro = READONLY_RE.search(str(data.get("agent_type") or ""))  # a read-only type never owns a commit or push: not held, not scanned
+    cwd = _own_cwd(data)
+    if not cwd and data.get("cwd") and not ro:
+        sys.stderr.write("COULD_NOT_CHECK: the stop cwd is not provably this lane's own worktree, so the push, test, dirty-tree and reap checks were skipped.\n")
+    running = False if ro else _push_running(cwd)
+    if running is None and cwd:
+        sys.stderr.write("COULD_NOT_CHECK: cannot tell whether a git push or commit from this worktree is still running (ps/lsof unavailable).\n")
     agent_id = str(data.get("agent_id") or "unknown")
-    if running and _hold(agent_id, ".push"):  # keep blocking while the push is live, released after PUSH_MAX_S
-        sys.stderr.write(
-            "A git push from this worktree is still running (its pre-push hook may take 15+ minutes). "
-            "You own it until it exits: wait with lane_guard.py wait --pid <pid> --timeout <s>, then hand back.\n"
+    hold_text = None  # stderr text of the first hold that blocks; the scans below still run so each empty one resets its hold
+    if running and _hold(agent_id, ".push"):  # keep blocking while the push or commit is live, released after PUSH_MAX_S
+        hold_text = (
+            "A git push or commit from this worktree is still running (its pre-push or pre-commit hook may take 15+ minutes) and may not be yours. "
+            f"Wait for it with lane_guard.py wait --pid <pid> --timeout <s>, then hand back; the hold ends after {PUSH_MAX_S} s at most.\n"
         )
-        return 2
+    if running is False:
+        _release(agent_id, ".push")
     mode = _bg_mode()
     notes = []
-    bg = _bg_running(data.get("cwd")) if mode != "off" else []
-    if bg is None and data.get("cwd"):
+    bg = _bg_running(cwd) if mode != "off" else []
+    if bg is None and cwd:
         sys.stderr.write("COULD_NOT_CHECK: cannot tell whether a test or build from this worktree is still running (ps/lsof unavailable).\n")
     if bg:
         what = ", ".join(f"pid {p} `{c[:80]}`" for p, c in bg[:3]) + (f" (+{len(bg) - 3} more)" if len(bg) > 3 else "")
-        if mode == "block" and _hold(agent_id, ".bg"):
-            sys.stderr.write(
-                f"Background work from this worktree is still running: {what}. You own it until it exits: wait with "
-                "lane_guard.py wait --pid <pid> --timeout <s> (or stop your own process), then hand back.\n"
+        if mode == "block" and hold_text is None and _hold(agent_id, ".bg"):
+            hold_text = (
+                f"Background work from this worktree is still running: {what}. Wait for it with "
+                "lane_guard.py wait --pid <pid> --timeout <s>, or stop it if this lane started it, then hand back; "
+                f"the hold ends after {PUSH_MAX_S} s at most.\n"
             )
-            return 2
         if mode == "warn":
             notes.append(f"background_guard: this lane handed back with a test/build still running from its worktree: {what}.")
-    dirty = [] if READONLY_RE.search(str(data.get("agent_type") or "")) or mode == "off" else _dirty_tree(data.get("cwd"))
-    if dirty is None and data.get("cwd"):
+    elif bg == []:
+        _release(agent_id, ".bg")
+    dirty = [] if ro or mode == "off" else _dirty_tree(cwd)
+    if dirty is None and cwd:
         sys.stderr.write("COULD_NOT_CHECK: cannot tell whether this worktree has uncommitted changes (git status failed).\n")
     if dirty:
         left = f"{len(dirty)} uncommitted path(s) (first: `{dirty[0][:80]}`)"
-        if mode == "block" and _hold(agent_id, ".dirty"):
-            sys.stderr.write(f"This linked worktree has {left}. Commit or discard your own changes, then hand back; if the edits are not yours, tell the owner.\n")
-            return 2
+        if mode == "block" and hold_text is None and _hold(agent_id, ".dirty"):
+            hold_text = f"This linked worktree has {left}. Commit or discard your own changes, then hand back; if the edits are not yours, tell the owner.\n"
         if mode == "warn":
             notes.append(f"background_guard: this lane handed back with a dirty worktree: {left}. Ignore if these edits are not yours.")
+    elif dirty == []:
+        _release(agent_id, ".dirty")
+    if hold_text:
+        sys.stderr.write(hold_text)
+        return 2
     msg = data.get("last_assistant_message") or ""
     if not bg and mode != "off" and _waiting_claim(msg):  # scan saw nothing (or was blind) but the lane says it is waiting
+        if _wait_block(data):
+            sys.stderr.write(
+                "Handback blocked: it says this lane is waiting on background work, and a lane that stops now ends with its work unverified. "
+                "Wait in this turn (a local process: lane_guard.py wait --pid <pid> --timeout <s>) and hand back the result, or hand back "
+                "status=UNVERIFIED naming what is still pending (for example a remote check). "
+                f"This block is bounded: it does not repeat once a stop hook has sent this stop back, and stops after {MAX_BLOCKS} per agent id.\n"
+            )
+            return 2
         notes.append("background_guard: this lane's handback says it is waiting on background work; it must wait in its own turn (lane_guard.py wait) and hand back the result.")
     if notes:  # one JSON line however many findings
+        _SENT.append(1)
         print(json.dumps({"systemMessage": " ".join(notes)}))
     chars, lines, too_long = _shape(msg)  # fields-only and the 400/8 target never block: audit() logs them
     no_status = _require_status() and not STATUS_RE.search(msg)
     if not (too_long or no_status):
+        _reap_own_worktree(cwd, agent_id, sure=bg == [])  # bg None = could not check: report only
         return 0
     os.makedirs(STATE_DIR, exist_ok=True)
     path = _state_path(agent_id)
     blocks = _read_blocks(path)
     if blocks >= MAX_BLOCKS:
+        _reap_own_worktree(cwd, agent_id, sure=False)
         return 0
     with open(path, "w") as fh:
         fh.write(str(blocks + 1))
@@ -463,6 +638,9 @@ def check(data):
         "blockers=<none|text>. Put any long content in a file and give report=<path>.\n"
     )
     return 2
+
+
+_SENT = []  # filled once check() has printed its systemMessage; the narration nudge then stays silent (one JSON line)
 
 
 def _tok(chars):
@@ -556,6 +734,7 @@ def audit(data):
             sys.stderr.write("COULD_NOT_CHECK: lane audit skipped (no readable lane transcript with assistant entries).\n")
             return
         stats, fin = got
+        stats["narr_rate"] = round(stats["narr_tok"] / max(stats["calls"], 1), 1)  # narration tokens per tool call
         os.makedirs(STATE_DIR, exist_ok=True)
         try:
             os.close(os.open(_state_path(agent_id) + ".audited", os.O_CREAT | os.O_EXCL | os.O_WRONLY))
@@ -572,6 +751,7 @@ def audit(data):
             os.write(fd, (json.dumps(row, separators=(",", ":")) + "\n").encode())
         finally:
             os.close(fd)
+        return row
     except Exception as exc:  # a failing audit must never wedge a stop
         sys.stderr.write(f"COULD_NOT_CHECK: lane audit skipped ({type(exc).__name__}).\n")
 
@@ -660,7 +840,12 @@ def main():
         return 0  # unparseable input: never wedge a subagent
     rc = check(data)
     if rc == 0:
-        audit(data)
+        row = audit(data)
+        limit = int(os.environ.get("HANDBACK_NARR_NUDGE", "100"))  # estimated tokens of between-call prose; 0 turns the nudge off
+        if row and limit and not row["exempt"] and row["narr_tok"] >= limit and not _SENT:
+            print(json.dumps({"systemMessage": f"narration: lane {row['agent_id']} wrote ~{row['narr_tok']} tokens of prose "
+                              f"between {row['calls']} tool calls ({row['narr_rate']}/call). Rule: tool calls only, no narration. "
+                              "Measured after the fact, not prevented."}))
     return rc
 
 
@@ -669,7 +854,9 @@ def main():
 # the state dir and env overrides are trivially isolated per case.
 # ---------------------------------------------------------------------------
 def _selftest():
+    import io
     import shutil
+    from contextlib import redirect_stderr, redirect_stdout
 
     global STATE_DIR
     tmp = tempfile.mkdtemp(prefix="handback-cap-selftest-")
@@ -686,18 +873,80 @@ def _selftest():
             failed += 1
             print(f"FAIL  {name} (got rc={got}, want rc={want})")
 
-    global _push_running
+    global _push_running, _own_cwd
     real_push = _push_running
+    _own_cwd = lambda d: d.get("cwd")  # these cases fake the scans; provenance has its own tests (test_handback_cwd.py)
     _push_running = lambda cwd: {"/live": True, "/idle": False}.get(cwd)
     case("push-running-blocks", check({"agent_id": "p1", "cwd": "/live", "last_assistant_message": "VERIFIED"}), 2)
     case("push-not-running-passes", check({"agent_id": "p2", "cwd": "/idle", "last_assistant_message": "VERIFIED"}), 0)
     case("push-unknown-passes-with-COULD_NOT_CHECK", check({"agent_id": "p5", "cwd": "/denied", "last_assistant_message": "VERIFIED"}), 0)
     case("push-exempt-type-passes", check({"agent_id": "p3", "agent_type": "Explore", "cwd": "/live", "last_assistant_message": "x"}), 0)
+    case("push-readonly-type-passes", check({"agent_id": "p6", "agent_type": "security-reviewer", "cwd": "/live", "last_assistant_message": "VERIFIED"}), 0)  # a review type never owns a commit
+    case("push-writer-type-blocks", check({"agent_id": "p7", "agent_type": "general-purpose", "cwd": "/live", "last_assistant_message": "VERIFIED"}), 2)
+    err = io.StringIO()
+    with redirect_stderr(err):
+        check({"agent_id": "p8", "cwd": "/live", "last_assistant_message": "VERIFIED"})
+    case("push-hold-text-does-not-claim-ownership", ("You own" in err.getvalue(), "lane_guard.py wait" in err.getvalue()), (False, True))
     for _ in range(MAX_BLOCKS + 5):  # many stop attempts while the push is live: still blocked
         rc = check({"agent_id": "p4", "cwd": "/live", "last_assistant_message": "VERIFIED"})
     case("push-live-keeps-blocking", rc, 2)
     os.utime(_state_path("p4") + ".push", (0, 0))  # first block long ago (> PUSH_MAX_S): released
     case("push-block-releases-after-max-age", check({"agent_id": "p4", "cwd": "/live", "last_assistant_message": "VERIFIED"}), 0)
+    # a hold forgets its first block once its condition is gone: block long past, condition clears, condition returns -> held again
+    global _bg_mode, _bg_running, _dirty_tree
+    real_scans = (_bg_mode, _bg_running, _dirty_tree)
+    live = {".push": False, ".bg": False, ".dirty": False}  # per scan: True condition live, False none, None could not check
+    _bg_mode = lambda: "block"
+    _push_running = lambda cwd: live[".push"]
+    _bg_running = lambda cwd: {True: [(7, "pytest -x")], False: [], None: None}[live[".bg"]]
+    _dirty_tree = lambda cwd: {True: [" M a.py"], False: [], None: None}[live[".dirty"]]
+    lane = lambda aid: {"agent_id": aid, "cwd": "/idle", "last_assistant_message": "VERIFIED"}
+    sfile = lambda held, sfx: _state_path(held["agent_id"]) + sfx
+    with redirect_stderr(io.StringIO()):
+        for sfx in live:
+            held, name = lane(f"hold{sfx}"), sfx[1:]
+            live[sfx] = True
+            case(f"{name}-hold-blocks-while-condition-live", check(held), 2)
+            os.utime(sfile(held, sfx), (0, 0))  # first block long ago (> PUSH_MAX_S)
+            live[sfx] = None
+            case(f"{name}-hold-kept-when-scan-could-not-run", [check(held), os.path.exists(sfile(held, sfx))], [0, True])
+            live[sfx] = True
+            case(f"{name}-hold-released-after-max-age", check(held), 0)
+            live[sfx] = False
+            case(f"{name}-hold-condition-clears-passes", check(held), 0)
+            live[sfx] = True
+            case(f"{name}-hold-fresh-window-when-condition-returns", check(held), 2)
+            live[sfx] = False
+        # a lower hold that a higher one masks on this call still resets once its own scan is empty, so it gets a fresh window later
+        for low, high in ((".bg", ".push"), (".dirty", ".push"), (".dirty", ".bg")):
+            held, lo, hi = lane(f"mask{low}{high}"), low[1:], high[1:]
+            live[low] = True
+            case(f"{lo}-hold-opens-before-{hi}-blocks", check(held), 2)
+            os.utime(sfile(held, low), (0, 0))
+            live[low], live[high] = False, True
+            case(f"{lo}-hold-reset-while-{hi}-blocks", [check(held), os.path.exists(sfile(held, low))], [2, False])
+            live[low], live[high] = True, False
+            case(f"{lo}-hold-fresh-window-after-{hi}-ends", check(held), 2)
+            live[low] = False
+        # the first hold that blocks wins (push, background, dirty) and no lower hold is started on that call
+        marks = ("A git push or commit", "Background work", "uncommitted path")
+        for on, want in (((".push", ".bg", ".dirty"), marks[0]), ((".bg", ".dirty"), marks[1]), ((".dirty",), marks[2])):
+            held, out = lane(f"first{on[0]}"), io.StringIO()
+            live.update({s: s in on for s in live})
+            with redirect_stderr(out):
+                rc = check(held)
+            case(f"{on[0][1:]}-hold-wins-and-starts-no-lower-hold",
+                 [rc, [m in out.getvalue() for m in marks], [os.path.exists(sfile(held, s)) for s in live]],
+                 [2, [m == want for m in marks], [s == on[0] for s in live]])
+        live.update({s: False for s in live})
+    live[".bg"] = True
+    err = io.StringIO()
+    with redirect_stderr(err):
+        check({"agent_id": "bgtext", "cwd": "/idle", "last_assistant_message": "VERIFIED"})
+    live[".bg"] = False
+    case("bg-hold-text-names-the-way-out-not-ownership",
+         [s in err.getvalue() for s in ("You own", "lane_guard.py wait", "if this lane started it", f"after {PUSH_MAX_S} s")], [False, True, True, True])
+    _bg_mode, _bg_running, _dirty_tree = real_scans
     _push_running = real_push
     case("push-check-no-cwd-is-unknown", _push_running(""), None)
     real_run = subprocess.run
@@ -714,9 +963,10 @@ def _selftest():
     os.makedirs(os.path.join(mdir, ".git"))
     os.makedirs(wt)
     open(os.path.join(wt, ".git"), "w").close()
-    def _ps_with(cmd):
+    def _ps_with(cmd, *rows, cwd=""):  # pid 123 (ppid 1) runs `cmd`; `rows` are extra "pid ppid command" lines; lsof says every pid sits in `cwd`
         def run(argv, **k):
-            return subprocess.CompletedProcess(argv, 0, f"123 {cmd}\n" if argv[0] == "ps" else "", "")
+            out = "".join(f"{r}\n" for r in (f"123 1 {cmd}", *rows)) if argv[0] == "ps" else f"n{cwd}\n" if cwd else ""
+            return subprocess.CompletedProcess(argv, 0, out, "")
         return run
     subprocess.run = _ps_with(f"git -C {wt} push origin x")
     try:
@@ -730,8 +980,37 @@ def _selftest():
             f.write("gitdir: ../../.git/modules/sm\n")
         subprocess.run = _ps_with(f"git -C {sm} push origin x")
         case("submodule-push-is-own-push", _push_running(mdir), True)
+        subprocess.run = _ps_with(f"git -C {wt} commit -m x")  # a live commit (slow pre-commit hook) is held like a push
+        case("nested-worktree-commit-not-main-commit", _push_running(mdir), False)
+        case("nested-worktree-commit-is-own-commit", _push_running(wt), True)
+        brief = "git commit -m Fix it"  # a live commit whose pre-commit hook runs this hook: an ancestor, not a bystander; its cwd is the lane worktree
+        me = os.getpid()
+        subprocess.run = _ps_with(brief, f"{me} 123 python3 handback_cap.py", cwd=wt)
+        case("ancestor-with-git-commit-in-argv-not-counted", _push_running(wt), False)
+        subprocess.run = _ps_with(brief, f"{me} 124 python3 handback_cap.py", "124 123 sh -c handback_cap.py", cwd=wt)
+        case("grandparent-with-git-commit-in-argv-not-counted", _push_running(wt), False)
+        subprocess.run = _ps_with(brief, f"{me} 1 python3 handback_cap.py", cwd=wt)
+        case("unrelated-git-commit-still-counted", _push_running(wt), True)
+        for who, row in (("sibling-claude-brief", "claude -p Implement X. Never run git commit --no-verify. Report when done"),
+                         ("shell-string", "zsh -c sleep 900; echo remember to git commit later"), ("grep", "grep -rn git commit docs")):
+            subprocess.run = _ps_with(row, f"{me} 1 python3 handback_cap.py", cwd=wt)  # a process that only names the words, not an ancestor either
+            case(f"{who}-naming-git-commit-not-counted", _push_running(wt), False)
+        subprocess.run = _ps_with("sleep 1", f"{me} 1 python3 handback_cap.py", f"124 {me} sh -c lsof", "125 124 git commit -m x", cwd=wt)
+        case("descendant-with-git-commit-in-argv-not-counted", _push_running(wt), False)
+        subprocess.run = lambda argv, **k: subprocess.CompletedProcess(argv, 0, "garbage\n", "")
+        case("ps-unparseable-is-unknown-not-false", _push_running(wt), None)
+        # known limit: ps prints argv without quotes, so a space inside a -c value or a -C path splits it and PUSH_RE no longer matches: not held (fails open)
+        subprocess.run = _ps_with("git -c user.name=Jane commit -m x", cwd=wt)
+        case("known-limit-control-dash-c-without-space-is-held", _push_running(wt), True)
+        for who, row in (("dash-c-value-with-space", "git -c user.name=Jane Smith commit -m x"), ("dash-C-path-with-space", "git -C /acme/my repo commit -m x")):
+            subprocess.run = _ps_with(row, cwd=wt)
+            case(f"known-limit-{who}-is-not-held", _push_running(wt), False)
     finally:
         subprocess.run = real_run
+    ptab = _ps_table("400 1 claude -p brief\n450 400 sh -c hook\n500 450 python3 handback_cap.py\n510 500 sh -c lsof\n520 510 git commit -m x\n900 1 git commit -m y\n")
+    skipped = _skip_pids(ptab, 500)  # hook 500: ancestors 450 and 400 (the walk up stops at a pid whose parent is 1), descendants 510 and 520
+    case("skip-pids-skips-hook-ancestors-and-descendants", sorted(skipped), [400, 450, 500, 510, 520])
+    case("skip-pids-leaves-only-the-unrelated-git-commit", sorted(p for p, (_, c) in ptab.items() if PUSH_RE.search(c) and p not in skipped), [900])
     def cd(c):
         m = PUSH_RE.search(c)
         return m and (m.group(2) or m.group(3) or m.group(4))
@@ -741,6 +1020,66 @@ def _selftest():
     case("git-dash-c-then-C-matches", cd("git -c a=b -C /w/y push"), "/w/y")
     case("plain-git-push-matches", bool(PUSH_RE.search("git push origin")), True)
     case("git-status-does-not-match", bool(PUSH_RE.search("git status --push")), False)
+    case("plain-git-commit-matches", bool(PUSH_RE.search("git commit -m x")), True)
+    case("git-dash-C-commit-matches", cd("git -C /w/x commit -q -m x"), "/w/x")
+    case("wrapped-git-commit-matches",  # the second form is how ps prints the same argv: no quotes
+         [bool(PUSH_RE.search(c)) for c in ("perl -e 'alarm 30; exec @ARGV' git commit -m x", "perl -e alarm 30; exec @ARGV git commit -m x")], [True, True])
+    case("env-wrapped-git-commit-and-push-match",
+         [bool(PUSH_RE.search(c)) for c in ("env GIT_AUTHOR_NAME=x GIT_COMMITTER_NAME=y git commit -m x", "/usr/bin/env A=b git push origin x")], [True, True])
+    case("perl-wrapped-git-push-matches",
+         [bool(PUSH_RE.search(c)) for c in ("perl -e 'alarm 30; exec @ARGV' git push origin x", "perl -e alarm 30; exec @ARGV git push origin x")], [True, True])
+    case("path-qualified-git-matches", [bool(PUSH_RE.search(c)) for c in ("/usr/bin/git commit -m x", "/opt/homebrew/bin/git -C /w/x push")], [True, True])
+    case("words-in-another-argv0-do-not-match",  # a lane brief, a shell string, a grep, and names that merely end in git
+         [bool(PUSH_RE.search(c)) for c in ("claude -p Implement X. Never run git commit --no-verify. Report when done", "zsh -c sleep 900; echo remember to git commit later",
+                                            "grep -rn git commit docs", "echo git push", "mygit commit -m x", "/opt/legit/bin/legit push")], [False] * 6)
+    case("git-commit-tree-does-not-match", bool(PUSH_RE.search("git commit-tree HEAD^{tree}")), False)
+    case("git-commit-graph-does-not-match", bool(PUSH_RE.search("git commit-graph write")), False)
+    case("git-push-x-does-not-match", bool(PUSH_RE.search("git push-x origin")), False)
+    case("git-log-grep-commit-does-not-match", bool(PUSH_RE.search("git log --grep commit")), False)
+
+    # a handback that claims to wait on background work is blocked, bounded (holds above win and never reach this)
+    wait_msg = "Gate running in background; waiting on completion."
+    saved_guard = os.environ.get("PERUN_BACKGROUND_GUARD")
+
+    def wait_check(mode, aid, msg=wait_msg, **extra):  # (rc, stdout, stderr) of one check() in background_guard mode `mode`
+        os.environ["PERUN_BACKGROUND_GUARD"] = mode
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = check({"last_assistant_message": msg, **({"agent_id": aid} if aid else {}), **extra})
+        return rc, out.getvalue(), err.getvalue()
+    try:
+        for mode in ("warn", "block"):
+            case(f"wait-claim-blocks-in-{mode}-mode", wait_check(mode, f"wc-{mode}")[0], 2)
+        case("wait-claim-block-names-the-way-out",
+             [s in wait_check("warn", "wc-text")[2] for s in ("lane_guard.py wait --pid <pid> --timeout <s>", "status=UNVERIFIED")], [True, True])
+        case("wait-claim-with-stop-hook-active-passes-with-the-note",
+             [(r := wait_check("warn", "wc-active", stop_hook_active=True))[0], "waiting on background work" in r[1]], [0, True])
+        case("wait-claim-block-releases-after-max-blocks",
+             [wait_check("warn", "wc-max")[0] for _ in range(MAX_BLOCKS + 1)], [2] * MAX_BLOCKS + [0])
+        remote = "Waiting on CI for PR 1234; local gates green."
+        case("wait-claim-on-a-remote-check-is-blocked-and-names-unverified",
+             [(r := wait_check("warn", "wc-remote", remote))[0], "status=UNVERIFIED" in r[2]], [2, True])
+        case("wait-claim-without-an-agent-id-keeps-the-note",
+             [(r := wait_check("warn", None, remote))[0], "waiting on background work" in r[1], r[2]], [0, True, ""])
+        case("unverified-handback-naming-a-wait-is-never-blocked",
+             wait_check("warn", "wc-unv", "status=UNVERIFIED sha=abc1234 result=pushed tests=3/3 blockers=waiting on CI for PR 1234")[0], 0)
+        verified = "status=VERIFIED sha=abc1234 result=done tests=3/3"  # the first status line decides, not a later UNVERIFIED line
+        case("wait-claim-after-a-verified-status-is-blocked-despite-a-later-unverified-line",
+             wait_check("warn", "wc-late-line", verified + "\nUNVERIFIED: waiting on CI for PR 1234")[0], 2)
+        case("wait-claim-after-a-verified-status-is-blocked-despite-a-later-unverified-field",
+             wait_check("warn", "wc-late-field", verified + "\n- unverified: lint\nWaiting on CI for PR 1234.")[0], 2)
+        case("wait-claim-after-an-unverified-first-status-passes-with-the-note",
+             [(r := wait_check("warn", "wc-first-unv", "status=UNVERIFIED sha=abc1234 result=pushed tests=3/3\nWaiting on CI for PR 1234."))[0],
+              "waiting on background work" in r[1]], [0, True])
+        case("wait-claim-mode-off-is-silent", wait_check("off", "wc-off")[:2], (0, ""))
+        case("verified-handback-is-silent",
+             wait_check("warn", "wc-ok", "status=VERIFIED sha=abc1234 result=done tests=3/3 blockers=none")[:2], (0, ""))
+    finally:
+        if saved_guard is None:
+            os.environ.pop("PERUN_BACKGROUND_GUARD", None)
+        else:
+            os.environ["PERUN_BACKGROUND_GUARD"] = saved_guard
+        _SENT.clear()  # the notes above printed a systemMessage; the narration nudge cases below need a clean slate
 
     # short message passes
     case("short-passes", check({"agent_id": "a1", "last_assistant_message": "VERIFIED | verdict=ok"}), 0)
@@ -895,6 +1234,33 @@ def _selftest():
         case("audit-summary-is-aggregates", "narr_tok" in summary(rows), True)
     finally:
         os.environ.pop("HANDBACK_AUDIT_LEDGER", None)
+
+    # narration nudge: 3 calls with 60 tok prose each -> rate 60.0 and a systemMessage; a quiet lane stays silent
+    import io
+    from contextlib import redirect_stdout
+    big = tr(*[b for _ in range(3) for b in (asst({"type": "text", "text": "n" * 240}), asst({"type": "tool_use", "name": "Bash", "input": {"command": "ls"}}))],
+             asst({"type": "text", "text": "status=VERIFIED"}))
+    os.environ["HANDBACK_AUDIT_LEDGER"] = os.path.join(tmp, "nl.jsonl")
+
+    def run_main(path, aid):
+        real, buf = sys.stdin, io.StringIO()
+        sys.stdin = io.StringIO(json.dumps({"agent_id": aid, "agent_type": "builder", "agent_transcript_path": path, "last_assistant_message": "status=VERIFIED"}))
+        try:
+            with redirect_stdout(buf):
+                main()
+        finally:
+            sys.stdin = real
+        return buf.getvalue()
+    try:
+        out = run_main(big, "N1")
+        case("narration-nudge-fires-over-limit", ("narration:" in out and "~180 tokens" in out and "60.0/call" in out), True)
+        case("narration-rate-logged", json.loads(open(os.environ["HANDBACK_AUDIT_LEDGER"]).readline())["narr_rate"], 60.0)
+        case("narration-quiet-lane-silent", run_main(t, "N2"), "")
+        os.environ["HANDBACK_NARR_NUDGE"] = "0"
+        case("narration-nudge-off-switch", run_main(big, "N3"), "")
+    finally:
+        os.environ.pop("HANDBACK_AUDIT_LEDGER", None)
+        os.environ.pop("HANDBACK_NARR_NUDGE", None)
 
     shutil.rmtree(tmp, ignore_errors=True)
     print(f"\nselftest: {passed}/{passed + failed} passed")

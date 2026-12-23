@@ -48,11 +48,25 @@
 # installed: skipping is intended there) or DCR_PREPUSH_ALLOW_SKIP_CI=1
 # disables the check.
 #
+# COMMIT IDENTITY CHECK: a push publishes every commit's author and committer
+# email for good, so a machine whose git user.email is a personal address leaks
+# it through each branch it pushes. scripts/identity_gate.py (this skill's one
+# implementation; its header owns the rules) fails the push unless every
+# author/committer email in the commits the push adds (those neither the remote
+# sha nor any remote-tracking ref has, so a branch rebased onto a newer main is
+# not blamed for main's commits) is a noreply form
+# (*@users.noreply.github.com, noreply@*) or listed in the gitignored
+# .identity-allow.local.txt, masks the address in its output, and prints the fix
+# (`git config user.email <noreply>`, `git commit --amend --reset-author`). It
+# runs before the verdict cache and the DCR_PREPUSH_CMD-unset handling, so
+# neither DCR_PREPUSH_ALLOW_UNSET nor a cached PASS skips it. With no python3 or
+# no identity_gate.py it prints one notice and the push goes on.
+#
 # NO CI RE-RUNS: this hook deliberately does not re-run CI steps (fix-class,
 # mechanism, size-ratchet, bench-check, mustload, evals, INDEX/SHA256SUMS,
 # changelog). CI on the exact pushed sha is the single blocking gate for those;
 # a local copy only made agents wait. Kept here: conflict markers, skip-token, privacy,
-# the cache-backed DCR_PREPUSH_CMD (affected tests, lint), and warn-only lints.
+# commit identity, the cache-backed DCR_PREPUSH_CMD (affected tests, lint), and warn-only lints.
 #
 # VERDICT CACHE (issue #1153; shared and tree-keyed since the gate-cache
 # change): under heavy concurrent load (many agent lanes committing and
@@ -114,7 +128,17 @@
 #                                with a warning instead of failing closed.
 #                                Unset, "0", or any other value: fails closed
 #                                (the default — an unconfigured hook must not
-#                                silently pass every push).
+#                                silently pass every push), EXCEPT that an
+#                                unset DCR_PREPUSH_CMD first tries the project's
+#                                own lint command: a non-blank package.json
+#                                "lint" script (`npm run lint`), a Makefile
+#                                `lint:` target (`make lint`) or a pyproject
+#                                [tool.ruff] table (`ruff check .`). The hook
+#                                prints the inferred command before it runs it.
+#                                That executes repo-controlled code (npm
+#                                pre/postlint hooks, the make recipe) at push
+#                                time, so set DCR_PREPUSH_CMD for the full tier.
+#                                An unreadable config file fails closed.
 #   DCR_PREPUSH_DEFAULT_BRANCH   override the remote default branch used to
 #                                compute the base for a brand-new branch
 #                                push. Unset -> resolved from
@@ -241,19 +265,38 @@ resolve_default_branch() {
   printf 'main'
 }
 
-# find_gate_cache — print the path of gate_cache.py (next to this template's
-# own scripts/ dir when run from the skill tree, else the installed skill
-# path under the repo root), or nothing when python3 or the script is absent.
-find_gate_cache() {
+# find_script <name> — print the path of this skill's scripts/<name> (next to
+# this template's own scripts/ dir when run from the skill tree, else the
+# installed skill path under the repo root), or nothing when python3 or the
+# script is absent.
+find_script() {
   command -v python3 >/dev/null 2>&1 || return 0
-  for gc_try in "$(dirname "$0")/../scripts/gate_cache.py" ".claude/skills/deep-code-review/scripts/gate_cache.py"; do
-    if [ -f "${gc_try}" ]; then printf '%s' "${gc_try}"; return 0; fi
+  for fs_try in "$(dirname "$0")/../scripts/$1" ".claude/skills/deep-code-review/scripts/$1"; do
+    if [ -f "${fs_try}" ]; then printf '%s' "${fs_try}"; return 0; fi
   done
+}
+
+# Prints the project's own lint command (stdout), nothing when it has none; exit 2 when a config file is unreadable/invalid.
+infer_lint_cmd() {
+  command -v python3 >/dev/null 2>&1 || return 0
+  python3 -I - <<'PY'
+import json, os, re, sys
+try:
+    if os.path.isfile("package.json") and str((json.load(open("package.json")).get("scripts") or {}).get("lint") or "").strip():
+        print("npm run lint")
+    elif os.path.isfile("Makefile") and re.search(r"(?m)^lint\s*:(?![=:])", open("Makefile").read()):
+        print("make lint")
+    elif os.path.isfile("pyproject.toml") and re.search(r"(?m)^\[tool\.ruff[\].]", open("pyproject.toml").read()):
+        print("ruff check .")
+except (OSError, ValueError, AttributeError):
+    sys.exit(2)
+PY
 }
 
 print_unset_help() {
   cat >&2 <<EOF
-pre-push-verify: DCR_PREPUSH_CMD is not set (or whitespace-only) -- refusing to push (fail closed).
+pre-push-verify: DCR_PREPUSH_CMD is not set (or whitespace-only) and no project lint command was found
+(package.json "lint" script, Makefile "lint:" target, pyproject [tool.ruff]) -- refusing to push (fail closed).
 Configure the fast tier this hook must run before every push, e.g. in your
 shell profile or a project-local env file your shell sources:
   export DCR_PREPUSH_CMD="make lint test-unit"
@@ -272,6 +315,7 @@ saw_ref=0
 # answer mid-loop.
 current_head="$(git rev-parse HEAD 2>/dev/null || true)"
 tree_is_dirty=1
+git update-index -q --refresh >/dev/null 2>&1
 if git diff-index --quiet HEAD -- 2>/dev/null && [ -z "$(git status --porcelain 2>/dev/null)" ]; then
   tree_is_dirty=0
 fi
@@ -284,6 +328,8 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     printf 'pre-push-verify: %s is a delete -- skipping\n' "${remote_ref}"
     continue
   fi
+  # An annotated tag push carries the tag object's sha; verify the commit it points to.
+  local_sha="$(git rev-parse -q --verify "${local_sha}^{commit}" 2>/dev/null || printf '%s' "${local_sha}")"
 
   if [ -z "${current_head}" ] || [ "${local_sha}" != "${current_head}" ]; then
     die "refusing ${local_ref} (${local_sha}) -- this hook can only verify the tree currently checked out (HEAD is ${current_head:-unknown}), and that does not match the commit being pushed. Check out ${local_sha} (or push from that commit) before pushing, or run DCR_PREPUSH_CMD yourself against the right tree."
@@ -296,8 +342,12 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     default_branch="$(resolve_default_branch)"
     default_ref="refs/remotes/${remote_name}/${default_branch}"
     base_sha=""
+    # A missing local copy of a default branch the remote has would make the fallback below scan the whole history
+    # (30 min once): fail fast with the fetch that fixes it. An empty remote, or one without that branch, keeps the fallback.
     if git rev-parse --verify -q "${default_ref}" >/dev/null 2>&1; then
       base_sha="$(git merge-base "${default_ref}" "${local_sha}" 2>/dev/null || true)"
+    elif git ls-remote --exit-code --heads "${remote_name}" "${default_branch}" >/dev/null 2>&1; then
+      die "${default_ref} is missing, so a new branch has no base to verify against. Run: git fetch ${remote_name} ${default_branch}"
     fi
     if [ -z "${base_sha}" ]; then
       printf 'pre-push-verify: %s is a new branch with no merge-base against %s -- verifying its full local history\n' \
@@ -367,6 +417,19 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     fi
   fi
 
+  # Commit identity: see COMMIT IDENTITY CHECK in the header. An existing remote branch passes its remote sha as --base;
+  # a new branch passes none. The gate checks only the commits that sha and the remote-tracking refs do not already have.
+  id_base=""
+  is_zero_sha "${remote_sha}" || id_base="${remote_sha}"
+  id_gate="$(find_script identity_gate.py)"
+  if [ -z "${id_gate}" ]; then
+    printf 'pre-push-verify: commit identity not checked (python3 or identity_gate.py is missing)\n' >&2
+  elif ! python3 -I "${id_gate}" --head "${local_sha}" --remote "${remote_name}" ${id_base:+--base "${id_base}"} >&2; then
+    printf 'pre-push-verify: FAIL -- commit identity (lines above).\n' >&2
+    fail=1
+    continue
+  fi
+
   # Warn-only scope-creep report (new files/deps/single-impl types); never fails the push.
   scope_check=".claude/skills/agentic-delivery/scripts/scope_creep_check.py"
   if [ -f "${scope_check}" ]; then
@@ -377,6 +440,24 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   wired_check=".claude/skills/agentic-delivery/scripts/wired_check.py"
   if [ -f "${wired_check}" ]; then
     python3 "${wired_check}" "${base_sha}" "${local_sha}" >&2 || true
+  fi
+
+  # Freeze (a PERUN_FREEZE / .perun-freeze file): only deletions and Red-Trunk-Fix commits may push; exit 1 refuses.
+  freeze_gate=".claude/skills/agentic-delivery/scripts/freeze_gate.py"
+  if [ -f "${freeze_gate}" ]; then
+    fg_rc=0
+    python3 "${freeze_gate}" "${base_sha}" "${local_sha}" >&2 || fg_rc=$?
+    if [ "${fg_rc}" -ne 0 ]; then
+      printf 'pre-push-verify: FAIL -- freeze gate (lines above).\n' >&2
+      fail=1
+      continue
+    fi
+  fi
+
+  # Warn-only: a flaky-test fix whose test file another open PR already changes (names the holder); never fails the push.
+  flake_holder=".claude/skills/agentic-delivery/scripts/flake_holder.py"
+  if [ -f "${flake_holder}" ]; then
+    python3 "${flake_holder}" "${base_sha}" "${local_sha}" >&2 || true
   fi
 
   # Tests that read the real clock (red at the next week rollover) or bet on timing under load: findings print
@@ -393,6 +474,20 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   fi
 
   if is_blank "${DCR_PREPUSH_CMD:-}"; then
+    # No gate configured: reuse the project's own lint command (package.json "lint" script, Makefile `lint:` target, or
+    # pyproject [tool.ruff]) so the project's flags and config stay its single source. Unreadable input fails closed.
+    infer_rc=0; inferred="$(infer_lint_cmd)" || infer_rc=$?
+    if [ "${infer_rc}" -ne 0 ]; then
+      printf 'pre-push-verify: cannot read the project lint config (package.json/Makefile/pyproject.toml) -- refusing to push (fail closed). Fix the file, or set DCR_PREPUSH_CMD.\n' >&2
+      die "unreadable lint config"
+    fi
+    if [ -n "${inferred}" ]; then
+      printf 'pre-push: inferred lint: %s (set DCR_PREPUSH_CMD for full verify)\n' "${inferred}" >&2
+      DCR_PREPUSH_CMD="${inferred}"
+    fi
+  fi
+
+  if is_blank "${DCR_PREPUSH_CMD:-}"; then
     if [ "${DCR_PREPUSH_ALLOW_UNSET:-0}" = "1" ]; then
       printf 'pre-push-verify: DCR_PREPUSH_CMD is unset -- allowing push through (DCR_PREPUSH_ALLOW_UNSET=1)\n' >&2
       continue
@@ -402,7 +497,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   fi
 
   run_msg="$(printf 'pre-push-verify: %s (%s..%s): running: %s' "${local_ref}" "${base_sha}" "${local_sha}" "${DCR_PREPUSH_CMD}")"
-  gate_cache="$(find_gate_cache)"
+  gate_cache="$(find_script gate_cache.py)"
   if [ -n "${gate_cache}" ]; then
     gc_args=(run --stage pre-push --tree "${local_sha}" --key "${DCR_PREPUSH_CACHE_KEY:-}" --say "${run_msg}")
     [ "${DCR_PREPUSH_TREE_PURE:-0}" = "1" ] || gc_args+=(--base "${base_sha}" --head "${local_sha}")
@@ -415,8 +510,27 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     printf '%s\n' "${run_msg}"
     gate_cmd=(bash -c "set -o pipefail; ${DCR_PREPUSH_CMD}")
   fi
-  if ! "${gate_cmd[@]}" </dev/null; then
-    printf 'pre-push-verify: FAIL -- rejecting push of %s (DCR_PREPUSH_CMD exited non-zero)\n' "${local_ref}" >&2
+  # Heavy-slot cap + wall-clock timeout (agentic-delivery's stage_run.py) when installed; absent = run unwrapped.
+  wrapped=0
+  for sr in "$(dirname "$0")/../../agentic-delivery/scripts/stage_run.py" ".claude/skills/agentic-delivery/scripts/stage_run.py"; do
+    if [ -f "${sr}" ] && command -v python3 >/dev/null 2>&1; then gate_cmd=(python3 "${sr}" --name pre-push -- "${gate_cmd[@]}"); wrapped=1; break; fi
+  done
+  # shared host: the gate yields CPU to interactive work. A host that denies or breaks `nice` (sandbox, no binary) degrades to
+  # un-niced with one notice per run: a priority hint must never fail the gate.
+  if nice -n 19 true >/dev/null 2>&1; then
+    gate_cmd=(nice -n 19 "${gate_cmd[@]}")
+  elif [ "${nice_noted:-0}" -eq 0 ]; then
+    nice_noted=1; printf 'pre-push-verify: nice unavailable or denied -- running the gate at normal priority\n' >&2
+  fi
+  gate_rc=0
+  "${gate_cmd[@]}" </dev/null || gate_rc=$?
+  if [ "${gate_rc}" -ne 0 ]; then
+    # stage_run's 75 (no heavy slot) and 124 (timeout) say the gate never gave a verdict; the push is still rejected (fail closed).
+    case "${wrapped}:${gate_rc}" in
+      1:75) printf 'pre-push-verify: deferred: heavy slot busy -- rejecting push of %s (the tests did not run; retry)\n' "${local_ref}" >&2 ;;
+      1:124) printf 'pre-push-verify: timed out after the stage limit -- rejecting push of %s (the tests did not finish; see the stage-timeout line above)\n' "${local_ref}" >&2 ;;
+      *) printf 'pre-push-verify: FAIL -- rejecting push of %s (DCR_PREPUSH_CMD exited non-zero)\n' "${local_ref}" >&2 ;;
+    esac
     fail=1
   fi
 done

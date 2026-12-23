@@ -9,6 +9,7 @@ Exact templates (machine table, plain-language report, invariants ledger):
 machine-readable findings file a program consumes (or a `PRIOR`
 re-verification) follows `machine-report.md`. Gate and dedupe rows with `scripts/merge_findings.py`. Worked
 fictional example: `references/example-review-report.md`.
+A whole-project security audit follows `whole-project-report.md` (**read when** writing one; `scripts/report_contract_lint.py` checks it).
 
 Default per Phase 5: chat BLUF + full table **out-of-tree**; never paste the
 machine table as the first chat bubble. In-repo `code-review/` only on
@@ -28,7 +29,7 @@ reports are ID + severity + area only.
 - Every status meets the status rule (evidence surface + strongest reading; a
   UI/parity claim names the URL/branch/sha of the tree under review or is
   **invalid**) in `report-format.md`, screened by
-  `scripts/validate_status_claims.py`.
+  `scripts/validate_status_claims.py`; every findings claim for a mode (security, perf, a11y, privacy, reliability, correctness, ux) has a `mode: ran (N files)` or `mode: NOT RUN (reason)` entry.
 - Gate self-test claimed only when run.
 - Coverage ledger reconciled; fan-out units attributed (finder + lead-read);
   incomplete finder = `unverified`.
@@ -37,3 +38,5 @@ reports are ID + severity + area only.
   security/authz changes on their own PR.
 - Standards not claimed unless walked.
 - `mechanism-unproven` fixes keep the finding open.
+
+Strict verdict rows and the coverage-map completeness check: `scripts/finding_verdict.py`, `scripts/coverage_ledger.py` (rules in `machine-report.md`).

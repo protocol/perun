@@ -2,11 +2,41 @@
   "hooks": {
     "PreToolUse": [
       {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 10,
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/agentic-delivery/scripts/run_budget.py\""
+          }
+        ]
+      },
+      {
+        "matcher": "AskUserQuestion|ExitPlanMode",
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 5,
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/agentic-delivery/scripts/decision_gate.py\""
+          }
+        ]
+      },
+      {
         "matcher": "Bash",
         "hooks": [
           {
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/agentic-delivery/scripts/pipe_mask_guard.py\""
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 5,
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/agentic-delivery/scripts/repeat_poll_guard.py\" || true"
           }
         ]
       },
@@ -24,7 +54,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/agentic-delivery/scripts/destructive_guard.py\""
+            "timeout": 20,
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/agentic-delivery/scripts/flow_alarm.py\""
           }
         ]
       },
@@ -33,8 +64,38 @@
         "hooks": [
           {
             "type": "command",
-            "timeout": 5,
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/agentic-delivery/scripts/heavy_gate.py\" || true"
+            "timeout": 40,
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/agentic-delivery/scripts/finding_guard.py\""
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 10,
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/agentic-delivery/scripts/freeze_hook.py\""
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/agentic-delivery/scripts/destructive_guard.py\"",
+            "timeout": 20
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 70,
+            "command": "PERUN_HEAVY_HOOK_TIMEOUT=70 python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/agentic-delivery/scripts/heavy_gate.py\" || true"
           }
         ]
       },
@@ -45,6 +106,16 @@
             "type": "command",
             "timeout": 10,
             "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/agentic-delivery/scripts/comms_guard.py\" || true"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 10,
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/agentic-delivery/scripts/privacy_guard.py\""
           }
         ]
       },
@@ -67,6 +138,11 @@
           },
           {
             "type": "command",
+            "timeout": 5,
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/agentic-delivery/scripts/subagent_brief_lint.py\""
+          },
+          {
+            "type": "command",
             "timeout": 60,
             "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/agentic-delivery/scripts/landing_watchdog.py\" || true"
           }
@@ -79,6 +155,21 @@
             "type": "command",
             "timeout": 5,
             "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/agentic-delivery/scripts/ceo_altitude_guard.py\" || true"
+          },
+          {
+            "type": "command",
+            "timeout": 10,
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/agentic-delivery/scripts/lane_cwd_guard.py\" || true"
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 5,
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/agentic-delivery/scripts/stamp_guard.py\" || true"
           }
         ]
       }
@@ -88,6 +179,8 @@
           "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/agentic-delivery/scripts/lane_cap.py\"" }] }
     ],
     "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "timeout": 5,
+          "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/agentic-delivery/scripts/reply_cap.py\"" }] },
       { "hooks": [{ "type": "command",
           "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/agentic-delivery/scripts/context_nudge.py\"" }] },
       { "hooks": [{ "type": "command",
@@ -100,6 +193,10 @@
           "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/agentic-delivery/scripts/landing_watchdog.py\" || true" }] }
     ],
     "Stop": [
+      { "hooks": [{ "type": "command", "timeout": 5,
+          "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/agentic-delivery/scripts/decision_gate.py\" stop" }] },
+      { "hooks": [{ "type": "command", "timeout": 5,
+          "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/agentic-delivery/scripts/reply_cap.py\"" }] },
       { "hooks": [{ "type": "command", "timeout": 5,
           "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/agentic-delivery/scripts/outcome_claim_guard.py\" || true" }] },
       { "hooks": [{ "type": "command", "timeout": 5,
@@ -219,7 +316,7 @@
   },
   "env": {
     "CLAUDE_CODE_SUBAGENT_MODEL": "sonnet",
-    "LANE_TOOL_CAP": "250"
+    "LANE_TOOL_CAP": "150"
   },
   "statusLine": {
     "type": "command",

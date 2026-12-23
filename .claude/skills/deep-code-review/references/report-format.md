@@ -44,6 +44,9 @@ Counts: Blocker N · Critical N · High N · Medium N · Low N · Nit N
   planted defect incl. empty/whitespace config where applicable, or
   `unverified`/skipped with reason — skip caps self-test only>
 - Lint/type/scan: <results>
+- Mode coverage: <per review mode the report claims findings for (security, perf, a11y, privacy, reliability, correctness, ux): `security: ran (N files)`, N >= 1, or
+  `security: NOT RUN (reason)`; a NOT RUN tool in `review_checks.sh`'s summary stays NOT RUN. Repeat it in the BLUF and every lane
+  hand-back: a mode with no entry or NOT RUN has no findings count, never "0 new". `scripts/validate_status_claims.py` fails a claim without one>
 - Authz posture: <N entry points · anon probed N · cross-account M · untested: …>
 - Threat model: <sensitive rows N · open threats N · residual lines N, or `no new boundary (evidence: …)`, or N/A> (`threat-modeling.md`)
 - Parity coverage: <N/M screens verified · unverified: …, or N/A> (UI/parity target;
@@ -248,6 +251,7 @@ Sequence the findings **already listed above** by what to do for the current
 ## Standards imprint (Phase 6, if opted in)
 - <what was added/merged into AGENTS.md (and peer pointers) / gates / templates,
   or "not requested">
+```
 
 ## Human-readable report (default out-of-tree; in-repo on request)
 
@@ -279,35 +283,34 @@ committed report (`feature/<redacted>`, "the client-integration branch") and kee
 the raw branch/PR triage in the session output, which is not committed. After
 writing, run the project's privacy/name gate over this file (Phase 5).
 
-Template for `code-review/review-YYYY-MM-DD.md`:
+Template `code-review/review-YYYY-MM-DD.md`:
 
 ```
 # Code review — <project>, <date>
 
 ## In one line
 <🟢 Healthy | 🟡 Needs attention | 🔴 Not ready to ship> — <one plain sentence>.
-<If the project has two risk surfaces (e.g. what runs today vs. a switched-off
-part), give one status for each — e.g. "🟡 what runs today · 🔴 before turning on
-<the part>".>
+Derived: 🔴 any FAIL, 🟡 any below target or UNMEASURED, 🟢 all PASS.
+<Two risk surfaces (what runs today vs. a switched-off part)? One status each,
+e.g. "🟡 what runs today · 🔴 before turning on <the part>".>
 
-## What this project does
-<one short paragraph in plain language: the problem it solves and how>
-
-## Health at a glance
-| Area | Status | In plain words |
-|---|---|---|
-| Security | 🟢/🟡/🔴 | <e.g. "Strangers cannot reach other people's data" or "…they can — fix first"> |
-| Correctness | 🟢/🟡/🔴 | <does it produce the right results?> |
-| Data quality | 🟢/🟡/🔴 | <is the data real, and never overwritten with something worse?> |
-| Speed & cost | 🟢/🟡/🔴 | <fast enough, and not paying for repeated/needless work?> |
-| Reliability | 🟢/🟡/🔴 | <does it recover from errors without losing or corrupting data?> |
-| Tests | 🟢/🟡/🔴 | <is it checked automatically so a change can't quietly break it?> |
-| Documentation | 🟢/🟡/🔴 | <can a new person understand, set up, and run it?> |
-
-## The most important things to fix (plain language)
+## The top fixes (plain language, at most 5)
 1. **<plain-language title>** — what could go wrong, in human terms, and why it
    matters. *(Technical detail: F1.)*
 2. …
+
+## Measured view
+| Area | State | Measured | Bar |
+|---|---|---|---|
+| Security | FAIL/PASS | <open Critical + High count> | 0 |
+| Coverage | UNMEASURED/PASS | <k of n assigned domains scanned> | all scanned |
+| <scorecard row id> | PASS/below target/FAIL/UNMEASURED | <value unit, sha, date> | <floor, target> |
+Rows 3+ come from `coverage_ledger.py --scorecard .perun/scorecard.json`; omit
+them when the file is absent. States are computed, never judged; the worst state
+wins; no 0-100 index.
+
+## What this project does
+<one short paragraph in plain language: the problem it solves and how>
 
 ## What's already good
 - <what to keep — credit the things done right>

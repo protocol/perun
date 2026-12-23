@@ -48,7 +48,7 @@ check(len(seeded) + len(clean) >= 40 and len(clean) >= 20, "fixture corpus has >
 check(recall >= 0.8, f"recall {recall:.3f} >= 0.8")
 check(not fp, f"0 false positives on clean files {fp}")
 check(not slow, f"every call under 1 s {slow}")
-check(len(RULES) == 15 and all(any(f"bad-{r}-" in p.name for p in seeded) for r in RULES), "15 rules, each seeded")
+check(len(RULES) == 18 and all(any(f"bad-{r}-" in p.name for p in seeded) for r in RULES), "18 rules, each seeded")
 
 proc, _ = run(FIX / "ok-plain-2.html")
 check(proc.returncode == 0 and not proc.stdout, "clean file exits 0")
@@ -120,6 +120,27 @@ check([(r[0], r[2]) for r in rows("bad-low-contrast-4.css")] == [(1, "contrast 3
       "contrast: body text needs 4.5:1, text >= 24px needs 3:1 (still flagged below it)")
 check(not rows("ok-contrast-3.css"), "large text (24px+, or 18.66px+ bold) passes at 3:1")
 check([r[0] for r in rows("bad-no-reduced-motion-3.css")] == [2], "animation list with any non-none entry is motion")
+check(rows("bad-emoji-icon-1.html") == [(3, "emoji-icon", "emoji as icon: screen readers announce it; wrap the emoji in <span aria-hidden=\"true\"> and keep a text label")], "emoji-icon: first text of a button, no aria")
+check([r[:2] for r in rows("bad-emoji-icon-3.html")] == [(3, "emoji-icon")], "emoji-icon: a stray aria-pressed does not silence it")
+check([r[:2] for r in rows("bad-emoji-icon-2.tsx")] == [(3, "emoji-icon")], "emoji-icon: heading in JSX")
+check(not rows("ok-emoji-icon-1.html") and not rows("ok-emoji-icon-2.tsx"), "emoji-icon: aria-label, span aria-hidden, U+2713/2605/2192, trailing emoji, {expr} never fire")
+check([r[:2] for r in rows("bad-transition-all-1.tsx")] == [(2, "transition-all")] and [r[:2] for r in rows("bad-transition-all-2.css")] == [(1, "transition-all")],
+      "transition-all fires with a focus ring in the same class string or rule")
+check(not rows("ok-transition-1.tsx") and not rows("ok-transition-2.css"), "transition-all without a focus ring in the same unit is silent")
+check([r[0] for r in rows("bad-no-reduced-motion-4.css")] == [1] and [r[0] for r in rows("bad-no-reduced-motion-5.tsx")] == [2]
+      and [r[0] for r in rows("bad-no-reduced-motion-6.tsx")] == [1], "no-reduced-motion: scroll-behavior, behavior smooth, .animate(")
+check(not rows("ok-motion-4.css") and not rows("ok-motion-5.tsx"), "no-reduced-motion: any reduced-?motion mention exempts the file")
+check([r[:2] for r in rows("bad-live-figure-1.tsx")] == [(3, "live-figure")] and [r[:2] for r in rows("bad-live-figure-2.html")] == [(2, "live-figure")]
+      and not rows("ok-live-figure-1.tsx"), "live-figure: literal in text fires, {expr} text never")
+with tempfile.TemporaryDirectory() as td:
+    for sub in ("a.stories.tsx", "a.test.tsx", "a.spec.tsx", "__mocks__/a.tsx", "fixtures/a.tsx"):
+        q = Path(td).resolve() / sub
+        q.parent.mkdir(exist_ok=True)
+        q.write_text((FIX / "bad-live-figure-1.tsx").read_text())
+    check(run(td)[0].returncode == 0, "live-figure skips stories, test, spec, __mocks__ and fixtures paths")
+for name in ("bad-emoji-icon-1.html", "bad-transition-all-1.tsx", "bad-no-reduced-motion-5.tsx", "bad-live-figure-1.tsx"):
+    proc, _ = run("--hook", stdin=json.dumps({"tool_input": {"file_path": str(FIX / name)}}))
+    check(proc.returncode == 0 and not proc.stderr, f"--hook stays silent on the new rules ({name})")
 proc, _ = run(FIX)
 check(proc.returncode == 2 and "bad-img-alt-1.html" in proc.stdout, "directory walk lints every UI file")
 bad = FIX / "bad-dead-link-1.html"

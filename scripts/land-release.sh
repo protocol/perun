@@ -30,6 +30,13 @@ cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REMOTE=${REMOTE:-origin} BASE_BRANCH=${BASE_BRANCH:-main}
 mode=land
 case "${1:-}" in "") ;; --regen) mode=regen ;; tag|publish) mode=$1 ;; *) echo "usage: land-release.sh [--regen|tag|publish]" >&2; exit 2 ;; esac
+# public stamp commit / tag: refuse a personal identity (override: LAND_RELEASE_ANY_IDENTITY=1 for hermetic tests and forks)
+if [ "$mode" != regen ] && [ -z "${LAND_RELEASE_ANY_IDENTITY:-}" ]; then
+  for v in GIT_COMMITTER_IDENT GIT_AUTHOR_IDENT; do
+    case "$(git var $v 2>/dev/null)" in *"<"*@users.noreply.github.com">"*) ;; *)
+      echo "land-release: committer and author email must end in @users.noreply.github.com; set GIT_COMMITTER_NAME/GIT_COMMITTER_EMAIL and GIT_AUTHOR_NAME/GIT_AUTHOR_EMAIL or LAND_RELEASE_ANY_IDENTITY=1" >&2; exit 1 ;; esac
+  done
+fi
 
 if [ "$mode" = tag ] || [ "$mode" = publish ]; then
   git fetch -q "$REMOTE" "$BASE_BRANCH"
@@ -44,24 +51,43 @@ if [ "$mode" = tag ] || [ "$mode" = publish ]; then
   fi
   [ "$ver" = "$(tr -d '[:space:]' <.claude/skills/deep-code-review/VERSION)" ] \
     || { echo "land-release tag: $REMOTE/$BASE_BRANCH is at $ver, this checkout is not; merge the release first, then run tag" >&2; exit 1; }
+  # signers come from the base branch, never the working tree (a tag commit could delete/edit the file)
+  signers=
+  sf=$(mktemp "${TMPDIR:-/tmp}/land-signers.XXXXXX"); trap 'rm -f "$sf"' EXIT
+  if git cat-file -e "$REMOTE/$BASE_BRANCH:.claude/skills/agentic-delivery/release-signers" 2>/dev/null; then
+    git show "$REMOTE/$BASE_BRANCH:.claude/skills/agentic-delivery/release-signers" >"$sf"; signers=$sf
+  fi
   sha=$(git log -1 --format=%H "$REMOTE/$BASE_BRANCH" -S"$ver" -- .claude/skills/deep-code-review/VERSION)
   [ -n "$sha" ] || { echo "land-release tag: release commit for $ver not found on $REMOTE/$BASE_BRANCH" >&2; exit 1; }
   if git rev-parse -q --verify "refs/tags/v$ver" >/dev/null; then
     echo "land-release tag: v$ver already exists locally; skipping creation"
     [ "$(git rev-parse "v$ver^{commit}")" = "$sha" ] || { echo "land-release tag: local v$ver points elsewhere than $sha" >&2; exit 1; }
   else
-    git tag -a "v$ver" -m "release $ver" "$sha"
+    if [ -n "$signers" ]; then
+      git tag -s "v$ver" -m "release $ver" "$sha" || { echo "land-release tag: signing v$ver failed (signers file on $REMOTE/$BASE_BRANCH, unsigned tags are refused)" >&2; git tag -d "v$ver" >/dev/null 2>&1; exit 1; }
+    else
+      git tag -a "v$ver" -m "release $ver" "$sha"
+    fi
+  fi
+  # signed-tags policy: when the signers file exists, the tag (new or pre-existing) must verify before any push
+  if [ -n "$signers" ]; then
+    git -c gpg.format=ssh -c "gpg.ssh.allowedSignersFile=$signers" verify-tag "v$ver" >/dev/null 2>&1 \
+      || { echo "land-release tag: v$ver is not signed by a key in $REMOTE/$BASE_BRANCH release-signers; refusing to push" >&2; exit 1; }
   fi
   rtag=$(git ls-remote "$REMOTE" "refs/tags/v$ver" "refs/tags/v$ver^{}" | tail -1 | cut -f1)
   if [ -z "$rtag" ]; then
     git push -q "$REMOTE" "refs/tags/v$ver"; echo "land-release tag: pushed v$ver"
   elif [ "$rtag" = "$sha" ]; then
+    # with a signers file, the remote tag object must be the verified local one (an unsigned remote tag on the same commit is refused)
+    if [ -n "$signers" ] && [ "$(git ls-remote "$REMOTE" "refs/tags/v$ver" | cut -f1)" != "$(git rev-parse "refs/tags/v$ver")" ]; then
+      echo "land-release tag: $REMOTE v$ver is a different tag object than the verified local one; refusing (signers file present)" >&2; exit 1
+    fi
     echo "land-release tag: v$ver already on $REMOTE"
   else
     echo "land-release tag: $REMOTE v$ver points at $rtag, not $sha; never moved" >&2; exit 1
   fi
   [ "$mode" = publish ] || exit 0
-  notes=$(mktemp "${TMPDIR:-/tmp}/land-notes.XXXXXX"); trap 'rm -f "$notes"' EXIT
+  notes=$(mktemp "${TMPDIR:-/tmp}/land-notes.XXXXXX"); trap 'rm -f "$notes" "$sf"' EXIT
   # awk-v-ok: $ver is a validated single-line VERSION scalar
   git show "$REMOTE/$BASE_BRANCH:CHANGELOG.md" | awk -v h="## [$ver]" 'index($0,h)==1{p=1;next} p&&/^## /{p=0} p' >"$notes"
   grep -q '[^[:space:]]' "$notes" || { echo "land-release publish: no CHANGELOG section for $ver" >&2; exit 2; }
@@ -76,10 +102,6 @@ if [ "$mode" = tag ] || [ "$mode" = publish ]; then
   fi
   exit 0
 fi
-
-LOCK="$(git rev-parse --git-common-dir)/land-release.lock"
-mkdir "$LOCK" 2>/dev/null || { echo "land-release: lock held ($LOCK); another land is running" >&2; exit 1; }
-trap 'rmdir "$LOCK"' EXIT
 
 GENERATED='SHA256SUMS|scripts/size-budgets.tsv|docs/INDEX\.md|\.claude/skills/(.*/)?INDEX(-scripts)?\.md'
 SKILLS="deep-code-review agentic-delivery idea-critic"
@@ -100,10 +122,23 @@ regen() {
   bash scripts/write-checksums.sh >/dev/null   # pin LAST, after every skill-tree edit
 }
 
-if [ "$mode" = regen ]; then regen; exit 0; fi
+if [ "$mode" = regen ]; then regen; exit 0; fi   # before the lock: a rebuild writes only its own worktree, so a land elsewhere never blocks a pre-push
+
+LOCK="$(git rev-parse --git-common-dir)/land-release.lock"
+mkdir "$LOCK" 2>/dev/null || { echo "land-release: lock held ($LOCK); another land is running" >&2; exit 1; }
+trap 'rmdir "$LOCK"' EXIT
 
 [ -z "$(git status --porcelain)" ] || { echo "land-release: dirty tree" >&2; exit 1; }
 git fetch -q "$REMOTE" "$BASE_BRANCH"
+lkg=$(python3 .claude/skills/agentic-delivery/scripts/perun_policy.py get lkg_gate 2>/dev/null || echo shadow)   # shadow|enforce|off
+if [ "$lkg" != off ]; then   # origin/main must be the commit the full suite last passed on (lkg.py record, scripts/run-ci-tests.sh)
+  rc=0; msg=$(python3 .claude/skills/agentic-delivery/scripts/lkg.py check "$(git rev-parse "$REMOTE/$BASE_BRANCH")" 2>&1) || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "land-release: lkg gate ($lkg): ${msg:-lkg.py failed}" >&2
+    if [ "$lkg" = enforce ]; then [ "$rc" -eq 1 ] && exit 1; echo "land-release: lkg.py crashed (rc=$rc); refusing under enforce" >&2; exit 2; fi
+  fi
+fi
+
 if ! git merge -q --no-edit "$REMOTE/$BASE_BRANCH" >/dev/null 2>&1; then
   conflicts=$(git diff --name-only --diff-filter=U)
   bad=$(printf '%s\n' "$conflicts" | grep -vE "^($GENERATED)$" || true)

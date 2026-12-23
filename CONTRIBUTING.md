@@ -24,6 +24,12 @@ change. Read it first; the essentials are only summarized here.
 - **No fabrication, no private data.** See `CLAUDE.md` for the hard confidentiality
   and no-fabrication rules; they apply to code, comments, docs, commits, and git
   history.
+- **Semgrep rules** live in `.claude/skills/deep-code-review/templates/semgrep-taint/`. The `perpr` CI legs
+  have no Semgrep, so a live check there prints `SKIP` and passes. Also add a case under
+  `bench/class-seeds/cases.d/`, or put the line `# semgrep-live-test` into your test: the `real-hub` job runs
+  every marked test through [`scripts/semgrep-live-tests.sh`](scripts/semgrep-live-tests.sh).
+
+Optional: `python3 scripts/mutation_safety.py [heavy_gate|perun_policy|secret_scan] --python <venv python with mutmut>` reruns the mutation score for the safety scripts in a scratch tree (CI does not run it; `destructive_guard` is not scored).
 
 ## Releasing without version collisions
 
@@ -35,11 +41,28 @@ Parallel lanes must not bump the version: each one claims "main + 1" and all but
   or `size-budgets.tsv` rows: committing them makes any two PRs conflict once one merges. CI rebuilds them
   for an unlanded PR (`scripts/regen-unlanded.sh`; the size ratchet still compares the rebuilt rows to
   main), and the land commit carries them and is checked byte-for-byte. Register a new test by adding
-  `scripts/ci-tests.d/<slug>.sh` (one command line), not a line in `ci.yml`.
+  `scripts/ci-tests.d/<slug>.sh` (one command line), not a line in `ci.yml`. CI splits the registrations over the
+  parallel `perpr` legs by recorded seconds (`scripts/ci-durations.tsv`: the longest test goes first, to the least-loaded leg; a
+  test with no row counts as the median, so adding one needs no table edit; `*.bg.sh` ones go round-robin;
+  `SHARD=i/N bash scripts/ci-tests-shard.sh` lists leg i's of the N legs), so a test must not rely on another registration having run first.
+  `bash scripts/run-ci-tests.sh --affected` runs only the registered tests a changed file can reach (the pre-push default),
+  so run it before pushing instead of just your own new test.
+  Raw benchmark runs are not in the tree: `bash scripts/fetch-bench.sh` restores them from tag `v1.697.0`
+  (without them, the checks that recompute recorded results print `SKIP`, or fail under `REQUIRE_BENCH=1` as in CI).
+  Inputs frozen by landed benches (`SHA256-frozen.txt`) stay in the tree, as does all of `docs/bench/comms-r5-1017` (its frozen list has an unreadable line). The evil-twin recorded runs stay too: their driver is hash-frozen, so it cannot check for missing data itself. Never move or delete tag `v1.697.0`: it holds the only tree-level copy of those runs. Never move or delete tag `v1.698.0` either: the folder READMEs restore removed raw output from it.
   `bash scripts/ci-gates.sh fragments --config scripts/size-budgets.tsv changelog.d` checks the fragment's marker
   lines and headings (the pre-commit and pre-push hooks, land and CI run it), so a malformed fragment fails your
   commit instead of the release.
-- **Land:** on the branch, run `bash scripts/land-release.sh`. Under a lock it merges `origin/main`
+- **Test-time table:** refresh `scripts/ci-durations.tsv` when the slowest `perpr` leg's `Per-PR tests` step is more than 20%
+  over the fastest on a PR run (until then a new test counts as the median, so only the balance drifts). Save the job log of
+  every `perpr` leg as `leg1.log` ... `legN.log` (`gh api repos/<owner>/<repo>/actions/jobs/<job id>/logs`; the job id is in
+  the job's URL on the run page), rebuild the rows (the seconds between consecutive `== <registration>` lines, rounded, at least 1)
+  and put them under the table's header with its run id and date updated:
+
+  ```bash
+  awk 'FNR == 1 { p = "" } $2 == "==" && $3 ~ /^scripts\/ci-tests\.d\// { t = substr($1, 12, 2) * 3600 + substr($1, 15, 2) * 60 + substr($1, 18); d = t - q; if (d < 0) d += 86400; if (p != "") print p "\t" (d < 1.5 ? 1 : int(d + 0.5)); p = ($3 ~ /\.bg\.sh$/ ? "" : $3); q = t }' leg*.log | LC_ALL=C sort
+  ```
+- **Land** (maintainers, at merge time): on the branch, run `bash scripts/land-release.sh`. Under a lock it merges `origin/main`
   (generated-file conflicts are regenerated, anything else aborts), stamps the next minor across the
   lockstep set, folds the fragments into `CHANGELOG.md`, regenerates, and commits. Push and merge as
   usual. A lane that lands second re-runs the same command: no hand rebump, no force-push.
@@ -51,11 +74,12 @@ Parallel lanes must not bump the version: each one claims "main + 1" and all but
 CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) is the one blocking run of the full suite
 (`scripts/test-ci-gates.sh`: 10m27s of a 12m46s CI run, measured in
 [`docs/bench/pipeline-1016/`](docs/bench/pipeline-1016/README.md)). Run the quick tier below before you push; the
-push hook only checks conflict markers, the privacy scan of changed files, and your configured tier. Repeating the full suite locally buys no extra safety and costs more
+push hook only checks conflict markers, the privacy scan of changed files, that every commit email is a noreply form (`git config user.email <id>+<user>@users.noreply.github.com`), and your configured tier. Repeating the full suite locally buys no extra safety and costs more
 than the CI run it could save, so run it yourself only when you change `scripts/ci-gates.sh`,
 `scripts/test-ci-gates.sh` or `dcr-gates.sh`.
 
 ```bash
+git config core.hooksPath .githooks   # once per clone: turns the push hook on
 for d in .claude/skills/*/; do bash scripts/ci-gates.sh routing --max-bytes 24000 "$d"; done
 bash scripts/ci-gates.sh version .
 bash scripts/ci-gates.sh privacy --banlist .banlist.txt .

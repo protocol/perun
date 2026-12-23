@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# rail: owner=agentic-delivery, why=keep an installed Perun current with no manual step, review=2027-01-30
 """perun_auto_update.py — keep an installed Perun current with no manual step and no restart.
 
 Wired by `install.sh --apply-operating-layer` as a SessionStart and a UserPromptSubmit hook (the
@@ -8,7 +9,7 @@ an update applied mid-session takes effect without a restart.
 Hook mode (no args): returns at once. Skips when the policy key `auto_update` is `off` or when the
 per-project stamp under `$XDG_CACHE_HOME/perun/auto-update/` (default `~/.cache`) is younger than 6h;
 otherwise touches the stamp and spawns `--run` detached (new session, stdio to /dev/null), so no
-network wait ever lands on the session start path. Prints nothing (hook stdout would enter context).
+network wait ever lands on the session start path. Also targets `~` when `~/.claude/.perun-install.json` exists (a user-global install). Prints nothing (hook stdout would enter context).
 
 `--run [--target DIR]` (the background worker, also runnable by hand): under one machine-wide
 flock, it reads `.claude/.perun-install.json` (`version`, `remote`), skips when the target has a
@@ -18,7 +19,7 @@ merge, rebase, cherry-pick or train lock (`MERGE_HEAD`, `CHERRY_PICK_HEAD`, `reb
 file differs from the hash install recorded, or when `git status` shows uncommitted changes to a
 managed path or `.claude/settings.local.json`. It finds the newest `vX.Y.Z` tag on the remote
 (`git ls-remote`); when it is newer it fetches the tag into a cache clone
-(`$XDG_CACHE_HOME/perun/src`) without `--force` (a local tag that moved is refused), aborts unless
+(`$XDG_CACHE_HOME/perun/src`, which never checks out `docs/bench`: classic non-cone sparse checkout, see `skip_bench`) with a forced tag refspec (a stale cached tag cannot stall updates; the sha seen at ls-remote must match the fetched tag), aborts unless
 the tag's commit is an ancestor of the remote's `main` and the tree's `SHA256SUMS` verifies, then
 runs that tag's `scripts/update-installed.sh TARGET` (`DCR_NO_PULL=1`), which replays the recorded
 install flags. SHA256SUMS covers the skill files only (not install.sh or scripts/) and ships in the same tag, so it
@@ -33,8 +34,18 @@ A target with `.claude/.dcr-install-flags` but no marker is a legacy install: `l
 installed SKILL.md (inside a closed frontmatter block only) and the canonical remote, and the update writes the real
 marker. Only git locks and an uncommitted `settings.local.json` skip a legacy install; uncommitted skill edits are
 preserved by install.sh's backup, not by a skip. A cache clone whose origin is not the canonical remote is a logged skip.
+Supply-chain mitigation (default-on update runs remote code): (1) cooldown, policy `auto_update_delay_h` (default 72):
+only a tag first seen on the remote at least that long ago (per-tag `{sha, first_seen}` in `cache()/seen.json`; a moved
+sha resets that tag's clock; a wiped cache resets all clocks, which delays, never weakens) is applied, so a
+compromised tag has a detection window; 0 = apply at once. (2) If the installed copy has `release-signers` (ssh allowed_signers
+format, next to this skill's `scripts/`), the tag must pass `git verify-tag` against it; the fetched tree is never trusted for signers. Absent = unsigned
+releases, cooldown only. (3) The tag must be an annotated tag whose own `tag` header equals its name, so an old signed tag object
+re-pushed under a newer name is refused (rollback guard). Separately, an empty or comment-only SHA256SUMS fails: an integrity check, not a
+supply-chain mitigation (an attacker ships matching sums). Status: the high risk is MITIGATED by the delay window,
+not closed; it closes only once release tags are signed and a `release-signers` file ships.
 Stdlib only; a missing marker, remote or parseable version is a logged skip, never a guess.
 """
+from __future__ import annotations
 import fcntl
 import hashlib
 import json
@@ -50,6 +61,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import perun_policy  # noqa: E402
 
+# Trust anchor for tag signatures: the INSTALLED copy only, never the fetched tree. ssh allowed_signers format; absent = unsigned releases.
+SIGNERS = Path(__file__).resolve().parent.parent / "release-signers"
 THROTTLE = 6 * 3600
 STALE_LOCK = 24 * 3600  # a lock in a linked worktree older than this is leftover, not a live operation
 SKIP_WARN_AT = 3  # consecutive skips with the same reason before behind_warn surfaces it
@@ -116,6 +129,28 @@ def version(s: str) -> tuple | None:
 def git(*args: str, timeout: int = 120) -> subprocess.CompletedProcess:
     return subprocess.run(["git", *args], capture_output=True, text=True, timeout=timeout,
                           env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+
+
+def skip_bench(src: Path) -> str:
+    """Make the cache clone skip `docs/bench` (raw bench runs, most of the clone; nothing at update time reads
+    them): classic non-cone sparse checkout, patterns `/*` and `!/docs/bench/`. Plain config plus the sparse file,
+    no `git sparse-checkout` subcommand (missing `--no-cone` in older gits) and no blob filter (lazy fetches fail
+    behind some proxies). Idempotent; '' on success else the failure line."""
+    for k, v in (("core.sparseCheckout", "true"), ("core.sparseCheckoutCone", "false")):
+        r = git("-C", str(src), "config", k, v)
+        if r.returncode:
+            return (r.stderr.strip().splitlines() or ["?"])[-1]
+    r = git("-C", str(src), "rev-parse", "--git-path", "info/sparse-checkout")
+    if r.returncode:
+        return (r.stderr.strip().splitlines() or ["?"])[-1]
+    try:
+        f = Path(r.stdout.strip())
+        f = f if f.is_absolute() else src / f
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("/*\n!/docs/bench/\n")
+    except OSError as e:
+        return str(e)
+    return ""
 
 
 LOCKS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "rebase-merge", "rebase-apply", "train-land.lock")
@@ -307,6 +342,9 @@ def update_pr(target: Path) -> str:
         return "pr skip: no readable marker or VERSION"
     if not version(ver):
         return "pr skip: unparseable installed version"
+    top = git("-C", str(target), "rev-parse", "--show-toplevel").stdout.strip()
+    if not top or os.path.realpath(top) != os.path.realpath(target):  # not a repo root (a dir nested in a parent repo counts as non-git)
+        return "pr skip: target is not a git repo (global install)"
     if git("-C", str(target), "fetch", "-q", "origin", timeout=300).returncode != 0:
         return "pr skip: fetch origin failed"
     ref = default_ref(target)
@@ -353,7 +391,7 @@ def update_pr(target: Path) -> str:
 
 def pr_step(target: Path) -> None:
     """Run `update_pr` when policy `auto_update_pr` is on; log the outcome; never raises."""
-    if not enabled(target, "auto_update_pr"):
+    if not enabled(target, "auto_update_pr") or target == Path.home().resolve():  # a global install has no PR flow; a dotfiles repo at ~ gets no branch
         return
     try:
         log(target, update_pr(target))
@@ -366,7 +404,10 @@ def verify_sums(src: Path) -> str:
     sums = src / "SHA256SUMS"
     if not sums.is_file():
         return "no SHA256SUMS"
-    for line in sums.read_text().splitlines():
+    lines = [l for l in sums.read_text().splitlines() if l.strip() and not l.lstrip().startswith("#")]
+    if not lines:
+        return "empty SHA256SUMS"
+    for line in lines:
         h, _, rel = line.partition("  ")
         p = src / rel
         if not p.is_file() or hashlib.sha256(p.read_bytes()).hexdigest() != h:
@@ -393,8 +434,50 @@ def legacy_marker(target: Path) -> dict | None:
     return {"version": m.group(1), "remote": CANONICAL_REMOTE} if m and version(m.group(1)) else None
 
 
-def run(target: Path) -> int:
+RULES = ("reply_cap", "decision_gate", "handback_cap", "subagent_start_inject", "lane_liveness")  # install.sh --global-rules copies these
+
+
+def announce_rules(src: Path, target: Path) -> None:
+    """After an update: when the machine-wide rules copies differ from the new source, record the owner command (host_installer.py) and log the `! ` line. Fails open."""
+    try:
+        home = Path.home() / ".claude/perun-rules"
+        scripts = src / ".claude/skills/agentic-delivery/scripts"
+        if home.is_dir() and any((home / f"{n}.py").read_bytes() != (scripts / f"{n}.py").read_bytes() for n in RULES if (home / f"{n}.py").exists()):
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import host_installer
+            log(target, "global rules out of date, owner runs: " + host_installer.announce("global-rules", src))
+    except Exception as e:
+        log(target, f"installer announce skipped: {e}")
+
+
+def delay_h(target: Path) -> int:
+    """Policy `auto_update_delay_h` for `target`; a malformed policy fails closed to the default."""
+    try:
+        return perun_policy.load(perun_policy.find_policy(str(target)))["auto_update_delay_h"]
+    except ValueError:
+        return 72
+
+
+def pick(cands: dict, delay: int, now: float) -> str | None:
+    """Cooldown. `cands` is {tag: sha} for tags newer than installed. Records first-seen per tag in
+    `cache()/seen.json` (a moved sha resets that tag's clock; tags no longer candidates are dropped) and
+    returns the newest tag first seen at least `delay` hours ago, else None. A wiped cache resets every
+    clock, which only delays an update, never weakens the window."""
+    f = cache() / "seen.json"
+    try:
+        old = json.loads(f.read_text())
+    except (OSError, ValueError):
+        old = {}
+    seen = {t: o if isinstance(o, dict) and o.get("sha") == sha and isinstance(o.get("first_seen"), (int, float))
+            else {"sha": sha, "first_seen": now} for t, sha in cands.items() for o in [old.get(t)]}
+    f.write_text(json.dumps(seen))
+    ok = [t for t in cands if seen[t]["first_seen"] <= now - delay * 3600]
+    return max(ok, key=version, default=None)
+
+
+def run(target: Path, now: float | None = None) -> int:
     """Background worker body (see module doc). Returns 0 skip/current/updated, 1 failed update."""
+    now = time.time() if now is None else now
     cache().mkdir(parents=True, exist_ok=True)
     with open(cache() / "auto-update.lock", "w") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)  # one worker per machine: the cache clone is shared
@@ -402,6 +485,8 @@ def run(target: Path) -> int:
         legacy = False
         try:
             marker = json.loads(mf.read_text())
+            if not isinstance(marker, dict):
+                raise ValueError("marker is not an object")
         except (OSError, ValueError):
             legacy = not mf.exists()
             marker = legacy_marker(target) if legacy else None
@@ -410,8 +495,11 @@ def run(target: Path) -> int:
                 return 0
             log(target, f"legacy install (no .perun-install.json): treating as {marker['version']} from {marker['remote']}")
         remote = marker.get("remote")
+        if isinstance(remote, str) and remote.startswith("-"):  # a repository never starts with "-"
+            log(target, "skip: install marker remote is not a repository")
+            return 0
         have = version(marker.get("version") or "")
-        if not remote or have is None:
+        if not isinstance(remote, str) or not remote or have is None:
             log(target, "skip: install marker has no remote or version (reinstall once to record them)")
             return 0
         if is_canonical(remote):  # a legacy-home install migrates: fetch from the canonical remote, not the old one
@@ -427,26 +515,50 @@ def run(target: Path) -> int:
             if not is_canonical(o):
                 log(target, f"skip: cache clone origin {o or '(none)'} is not the canonical remote")
                 return 0
-        ls = git("ls-remote", "--tags", "--refs", remote)
+        ls = git("ls-remote", "--tags", "--refs", "--", remote)
         if ls.returncode != 0:
             log(target, f"skip: cannot list tags on {remote}")
             return 0
-        tags = [r.split("refs/tags/", 1)[1] for r in ls.stdout.split() if r.startswith("refs/tags/")]
-        newest = max((t for t in tags if version(t)), key=version, default=None)
-        if newest is None or version(newest) <= have:
+        rows = [r.split("\t", 1) for r in ls.stdout.splitlines() if "\trefs/tags/" in r]
+        cands = {n.split("refs/tags/", 1)[1]: sha for sha, n in rows}
+        cands = {t: sha for t, sha in cands.items() if version(t) and version(t) > have}
+        if not cands:
             log(target, f"up to date at {marker['version']}")
             pr_step(target)  # also here: a past update may never have reached the default branch
             return 0
-        steps =([] if (src / ".git").is_dir() else [["clone", "-q", "--no-checkout", remote, str(src)]]) + [
-            ["-C", str(src), "fetch", "-q", remote, f"refs/tags/{newest}:refs/tags/{newest}",
-             "+refs/heads/main:refs/remotes/origin/main"],  # no --force on tags: a moved tag is refused
+        newest = pick(cands, delay_h(target), now)
+        if newest is None:
+            log(target, f"skip: newest eligible release after {marker['version']} is waiting cooldown ({delay_h(target)}h)")
+            return 0
+        steps =([] if (src / ".git").is_dir() else [["clone", "-q", "--no-checkout", "--", remote, str(src)]]) + [
+            ["-C", str(src), "fetch", "-q", "--", remote, f"+refs/tags/{newest}:refs/tags/{newest}",
+             "+refs/heads/main:refs/remotes/origin/main"],  # forced tag: a stale cached tag must not stall; moves are caught by the sha check below
             ["-C", str(src), "-c", "advice.detachedHead=false", "checkout", "-q", "-f", "--detach", newest]]
         for step in steps:
+            if step is steps[-1]:  # the checkout: sparse first, on fresh and existing clones alike
+                e = skip_bench(src)
+                if e:
+                    log(target, f"failed {marker['version']} -> {newest}: sparse checkout: {e}")
+                    return 1
             r = git(*step, timeout=600)
             if r.returncode != 0:
                 log(target, f"failed {marker['version']} -> {newest}: git {next(x for x in step if x in ('clone', 'fetch', 'checkout'))}: "
                     f"{(r.stderr.strip().splitlines() or ['?'])[-1]}")
                 return 1
+        if git("-C", str(src), "rev-parse", f"refs/tags/{newest}").stdout.strip() != cands[newest]:
+            log(target, f"failed {marker['version']} -> {newest}: aborted, tag moved since first seen")
+            return 1
+        hdr = git("-C", str(src), "cat-file", "-p", f"refs/tags/{newest}").stdout.split("\n\n", 1)[0].splitlines()
+        if f"tag {newest}" not in hdr or not any(h.startswith("type commit") for h in hdr):  # lightweight or renamed tag object
+            log(target, f"failed {marker['version']} -> {newest}: aborted, not an annotated tag named {newest}")
+            return 1
+        if SIGNERS.is_file():
+            v = git("-C", str(src), "-c", "gpg.format=ssh", "-c", f"gpg.ssh.allowedSignersFile={SIGNERS}", "verify-tag", newest)
+            if v.returncode != 0:
+                log(target, f"failed {marker['version']} -> {newest}: aborted, tag signature not verified by release-signers")
+                return 1
+        else:
+            log(target, "unsigned release: cooldown only")
         why = ("" if git("-C", str(src), "merge-base", "--is-ancestor", f"refs/tags/{newest}",
                          "refs/remotes/origin/main").returncode == 0 else f"{newest} is not an ancestor of main")
         why = why or verify_sums(src)
@@ -460,6 +572,7 @@ def run(target: Path) -> int:
                 f"{((r.stderr or r.stdout).strip().splitlines() or ['?'])[-1]}")
             return 1
         log(target, f"updated {marker['version']} -> {newest} (backups: .claude/settings.local.json.bak.*, skill-backups/)")
+        announce_rules(src, target)
         pr_step(target)
         return 0
 
@@ -473,10 +586,18 @@ def main(argv: list) -> int:
         except (OSError, subprocess.TimeoutExpired) as e:
             log(target, f"failed: {type(e).__name__}: {e}")
             return 1
+    targets = [target]
     try:
-        hook(target)
-    except OSError:
-        pass  # a hook must never break session start
+        home = Path.home().resolve()  # resolved like target, so a symlinked home still compares equal
+        if home != target and (home / ".claude/.perun-install.json").is_file() and enabled(target):  # a project opt-out covers ~ too
+            targets.append(home)  # a user-global install is its own target, with its own stamp
+    except (OSError, RuntimeError):
+        pass  # no resolvable home: project target only
+    for t in targets:
+        try:
+            hook(t)
+        except OSError:
+            pass  # a hook must never break session start
     return 0
 
 

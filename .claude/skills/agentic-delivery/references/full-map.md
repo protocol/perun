@@ -22,6 +22,7 @@ chat may be terse.
 | Task | Open |
 |---|---|
 | Land PRs as a train | `scripts/merge_train.py`, `scripts/train_land.sh`; depth `references/merge-queue-worktrees.md` |
+| Issue-dedupe hook, per-fix fitness check, flow alarms, stop-starting, freeze | `references/flow-guards.md` |
 | Fix a red gate or union | `references/gate-epistemology.md`, `references/red-gate-triage.md`; repeat flake: `scripts/flake_ledger.py` |
 | Start a lane | `templates/lane-preamble.md`: paste into every lane brief |
 | Isolate a lane's worktree | `references/worktree-isolation.md` |
@@ -246,7 +247,8 @@ paths or generated files; else drain green PRs back-to-back (`train_land.sh`).
   collision*).
 - **A forked lane with a narrower brief than its inherited context** (research-only, "change nothing"): prefer a fresh unit; verify from effects — `references/verification-handback.md` **A context-inheriting fork is not a blank slate**.
 - **Inventory the repo's own scripts before spawning a lane for a repeatable step.** On start, read `scripts/` and the README; if a tick, train, bisect, land, or release script exists, run it instead of having an LLM lane do the step (or hand-resolve a generated-file conflict) by judgment.
-- **New script?** `python3 scripts/wired_check.py <base> HEAD`: a WARN means no caller (own test excluded); wire it.
+- **New script?** `python3 scripts/wired_check.py <base> HEAD`: a WARN means no caller (own test excluded); wire it. A script named only on an orphan/unused allowlist added in the same PR is `merged-not-wired`, never wired.
+- **Hand-back / reruns / drift?** `wired_check.py <base> HEAD --strict --runs <log>` fails a new script with no caller or no observed-run line; `stage_run.py --run-dir <fresh dir> -- CMD` refuses a reused run dir; `python3 .claude/skills/agentic-delivery/scripts/lkg.py verdict <receipt.json>` fails (rerun) when its `sha` is not HEAD; `python3 .claude/skills/agentic-delivery/scripts/vendor_drift.py <target-repo>` exits 1 listing vendored skill files that differ from canonical (sha256).
 - **P0 count inflated / "what next?":** read when many open issues are P0. Don't relabel; rank a top-N in PRIORITIES.md, tag the rest `p0:unranked`; `scripts/queue_guard.py` prints the next pull and flags inflation.
 - Serialize shared-state edits, migrations, generated files, and the
   integration branch — lanes sharing a host: `scripts/serial_gate.py`.
@@ -270,7 +272,7 @@ procedure** (read it before sizing any fan-out); CI-offload:
 `references/merge-queue-worktrees.md`.
 
 - **Act-on predicate:** spawn another heavy lane only while free RAM >15% AND swap is not climbing; CPU idle is secondary, `load1` never decides — why: `references/fanout-host-sizing.md` **Gate on free RAM and the swap trend**. Mechanized: `scripts/host_probe.py --lane-type {cpu,io,light} [--canary CMD --baseline-file F]` prints `SPAWN`/`HOLD <reason>`/`COULD_NOT_CHECK <what>`.
-- **Auto-wired by `--apply-operating-layer`:** `scripts/heavy_gate.py` (PreToolUse Bash) denies tests/builds while `host_probe` HOLDs or heavy leases are full; fails open. `scripts/session_brief.py` (SessionStart): ≤3 report-only lines.
+- **Auto-wired by `--apply-operating-layer`:** `scripts/heavy_gate.py` (PreToolUse Bash) denies tests/builds/scans/JS installs while `host_probe` HOLDs or heavy leases are full; fails open. `scripts/session_brief.py` (SessionStart): ≤3 report-only lines.
 
 ## Local environment (own it)
 

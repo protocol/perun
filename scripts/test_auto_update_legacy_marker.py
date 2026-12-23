@@ -23,11 +23,24 @@ def legacy_install(base: Path, front: str = FRONT, flags: bool = True) -> Path:
     return t
 
 
+
+def _nodelay() -> str:
+    """A policy file with the update cooldown off, so these tests apply a tag at once."""
+    import tempfile as _t
+    f = Path(_t.mkdtemp()) / "policy.json"
+    f.write_text('{"auto_update_delay_h": 0}')
+    return str(f)
+
+
 class LegacyMarkerTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         os.environ["XDG_CACHE_HOME"] = str(self.tmp / "cache")
         os.environ.pop("PERUN_POLICY", None)
+        self.delay = 0  # cooldown off unless a test sets it
+        dp = mock.patch.object(au, "delay_h", lambda t: self.delay)
+        dp.start()
+        self.addCleanup(dp.stop)
         self.remote = fake_remote(self.tmp)
         self.addCleanup(shutil.rmtree, self.tmp, True)
         p = mock.patch.object(au, "CANONICAL_REMOTE", str(self.remote))
@@ -108,10 +121,12 @@ class InstallRemoteFallbackTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, True)
         src = tmp / "src"  # a copy with no .git: the tarball/plugin case
-        shutil.copytree(ROOT, src, ignore=shutil.ignore_patterns(".git", "worktrees", "__pycache__"))
+        # docs/bench is ~90k files / ~400 MB (the copy alone took ~5 min); install.sh never reads it
+        skip = lambda d, names: {n for n in names if n in (".git", "worktrees", "__pycache__") or (n == "bench" and Path(d) == ROOT / "docs")}
+        shutil.copytree(ROOT, src, ignore=skip)
         repo = tmp / "repo"
         repo.mkdir()
-        env = {k: v for k, v in os.environ.items() if k != "PERUN_REMOTE"}
+        env = {k: v for k, v in os.environ.items() if k != "PERUN_REMOTE"} | {"DCR_NO_PROBE": "1"}  # no sandbox probe: it calls github.com
         p = subprocess.run(["bash", str(src / "install.sh"), str(repo)], capture_output=True, text=True, env=env)
         self.assertEqual(p.returncode, 0, p.stderr)
         m = json.loads((repo / ".claude/.perun-install.json").read_text())

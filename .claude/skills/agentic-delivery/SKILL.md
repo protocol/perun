@@ -8,7 +8,7 @@ description: >-
 license: MIT
 metadata:
   author: deep-code-review contributors
-  version: "1.604.0"
+  version: "1.698.0"
 ---
 
 # Agentic delivery
@@ -19,12 +19,14 @@ Gated-delivery **pattern**, not a runtime or standing swarm. Does not replace `d
 
 | Task | Open (bare `*.md` = `references/`) |
 |---|---|
-| Land PRs as a train; red gate or union | `scripts/merge_train.py`, `scripts/train_land.sh`, `merge-queue-worktrees.md`; `gate-epistemology.md`, `red-gate-triage.md` |
+| Land PRs as a train; red gate or union | `scripts/merge_train.py`, `scripts/train_land.sh`, `merge-queue-worktrees.md`; `gate-epistemology.md`, `red-gate-triage.md`; `flow-guards.md` (dedupe hook, fitness check, flow alarms, freeze) |
+| File an issue (agent-filed) | run `scripts/issue_gate.py file`: dedupe, 3/day cap, no low/nit; a raw `gh issue create` is blocked |
 | Start a lane; isolate its worktree | `templates/lane-preamble.md` in every brief; `worktree-isolation.md`, `roles.md`; `templates/loops/` |
 | Verify or relay a result; slow pipeline | `verification-handback.md`; `pipeline-optimizer.md` |
 | Long session, compaction, new session, memory or docs bloat | `references/focus-kit.md`: update `.claude/handoff.md` (`scripts/focus_kit.py handoff set`) at each gate, before a context-heavy step, before handback |
 | New machine or fleet | `operating-discipline.md` |
-| PR state; hand off; changelog | `scripts/pr_state.py <n>`; `scripts/premise_check.py <n>...`; `scripts/ci-gates.sh fragments` |
+| Audit a repo's GitHub settings (branch protection, Actions token, deploy keys, webhooks) | run `python3 scripts/repo_settings_audit.py OWNER/NAME... [--repos-file FILE] [--json]`: read-only, a 403 or 404 is `not checked`; admin token for the full set |
+| PR state; hand off; changelog | `scripts/pr_state.py <n>`; `scripts/land_ready.py` (open PRs ready to land, or why not); `scripts/land_pr.py N` (rebase once if only behind, merge pinned to head, noreply author, fails closed); `scripts/review_status.py --sha S --red N` (post `perun/review`); `scripts/premise_check.py <n>...`; `scripts/ci-gates.sh fragments` |
 | Cost cut, lane cap; "enforced" claim, CI cost | `cost-quality-guardrails.md`; `host-enforcement.md` |
 | Fan-out size, host probe | `fanout-host-sizing.md`, `fast-agentic-delivery.md` |
 | Dev server, local stack | `dev-env-ownership.md` |
@@ -54,10 +56,10 @@ Use when a change spans build plus QA or security, writers would collide, or the
 | G3 Design | ADRs / contracts: interfaces, NFR budgets, data/security decisions explicit. Shape `references/template-adr.md` |
 | G4 Implement | Tests before or with the change |
 | G5 Verify | Local = affected tests; CI on the exact SHA is the receipt; UI needs headed-browser evidence |
-| G6 Review | Independent of builder; Blocker/Critical block, High needs a named owner |
+| G6 Review | Independent of builder; Blocker/Critical block, High needs a named owner; with hold labels run `preflight.py --check-held <base>` before approving |
 | G7 Integrate | One owner; CI on the exact final SHA |
 | G8 Release | Rollback proven; **owner approves** outward/production action |
-| G9 Prod verify | Served SLOs; rollback on breach |
+| G9 Prod verify | Served SLOs; rollback on breach (`scripts/post_deploy_check.py`) |
 | G10 Learn | Escaped gap becomes a regression test; strip third-party identifiers |
 
 **Missing evidence is `UNVERIFIED`, never pass. Missing price is `UNPRICED`, never zero. Missing spend cap is `BLOCKED`, never unlimited.** A lane's completion is G7; G8 is separate and owner-gated.

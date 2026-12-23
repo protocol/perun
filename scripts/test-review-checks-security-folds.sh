@@ -8,6 +8,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RC="${REVIEW_CHECKS:-$ROOT/.claude/skills/deep-code-review/scripts/review_checks.sh}"
 T=$(mktemp -d "${TMPDIR:-/tmp}/dcr-test-rcfolds.XXXXXX"); trap 'rm -rf "$T"' EXIT
+export PERUN_HEAVY_DIR="$T/heavy" REVIEW_LEASE_WAIT=0 # isolate from the real machine-wide lease dir
 fail=0
 ok() { printf 'ok   %s\n' "$1"; }
 bad() { printf 'FAIL %s\n' "$1"; fail=1; }
@@ -21,6 +22,7 @@ if [ -n "${SG_OUT:-}" ]; then echo "$SG_OUT"; else echo '{"results":[]}'; fi
 S
 cat >"$T/stub/gitleaks" <<'S'
 #!/usr/bin/env bash
+[ "${1:-}" = version ] && exit 0 # version probe: not a scan call
 echo "gitleaks $*" >>"$GL_LOG"
 while [ $# -gt 0 ]; do [ "$1" = -r ] && rep=$2; shift; done
 [ -z "${GL_EXIT:-}" ] || exit "$GL_EXIT"
@@ -61,7 +63,7 @@ echo "rules: []" >"$REVIEW_SEMGREP_CONFIG"
 : >"$SG_LOG"; : >"$GL_LOG"; : >"$OSV_LOG"; : >"$TOOL_LOG"
 run() { PATH="$T/stub:$PATH" REVIEW_OSV=1 bash "$RC" --base base "$@" 2>"$T/err" >"$T/out"; }
 errhas() { grep -qF -- "$1" "$T/err"; }
-findings() { jq --arg t "$1" '[.[] | select(.tool==$t)] | length' "$T/out"; }
+findings() { jq --arg t "$1" '[.[] | select(.tool==$t and .rule!="not-checked")] | length' "$T/out"; }  # a skipped tool's not-checked row is not a finding
 
 # Dash filenames: bash -n and jq would read them as options; every tool gets ./ or --.
 run && ok "exit 0" || bad "exit 0"
@@ -69,8 +71,9 @@ jq -e 'any(.[]; .tool=="bash-n" or .tool=="jq")' "$T/out" >/dev/null && bad "das
 grep -q -- '-s ./-v.sh' "$GL_LOG" && ok "gitleaks gets ./ path" || bad "gitleaks gets ./ path"
 grep -q -- '-L ./package-lock.json' "$OSV_LOG" && ok "osv-scanner gets ./ path" || bad "osv-scanner gets ./ path"
 grep -q 'shellcheck .* ./-v.sh' "$TOOL_LOG" && grep -q 'ruff .* ./-p.py' "$TOOL_LOG" && grep -q 'node --check ./-n.js' "$TOOL_LOG" && ok "linters get ./ path" || bad "linters get ./ path"
-# One semgrep call for the changed files, targets after --.
-[ "$(wc -l <"$SG_LOG")" -eq 1 ] && grep -q -- ' -- .*a.txt' "$SG_LOG" && grep -q -- 'b.txt' "$SG_LOG" && ok "semgrep batched once" || bad "semgrep batched once"
+# One semgrep call for the changed files, targets after --. Count only the hub's own call: a real njsscan on PATH adds
+# `semgrep scan ... njsscan/rules` lines through this stub, so a whole-log line count is not the hub's call count.
+[ "$(grep -cF "semgrep --config $REVIEW_SEMGREP_CONFIG" "$SG_LOG")" -eq 1 ] && grep -q -- ' -- .*a.txt' "$SG_LOG" && grep -q -- 'b.txt' "$SG_LOG" && ok "semgrep batched once" || bad "semgrep batched once"
 
 # Malformed scanner output: not-run line, no findings, still exit 0.
 SG_OUT='not json' GL_OUT='not json' OSV_OUT='not json' run && ok "bad json exit 0" || bad "bad json exit 0"
@@ -92,7 +95,7 @@ rm -f "$T/gl-first"
 
 # semgrep `errors` => partial-scan line, findings still reported.
 SG_OUT='{"results":[{"check_id":"r","path":"a.txt","start":{"line":1},"extra":{"message":"m"}}],"errors":[{"message":"boom"}]}' run
-errhas 'not run: semgrep (partial scan' && [ "$(findings semgrep)" = 1 ] && ok "semgrep errors surfaced" || bad "semgrep errors surfaced"
+errhas 'partial: semgrep ran' && [ "$(findings semgrep)" = 1 ] && ok "semgrep errors surfaced" || bad "semgrep errors surfaced"
 
 # Crash codes surfaced; osv exit 1 (vulnerabilities found) is not a crash.
 SG_EXIT=3 run && ok "crash exit 0" || bad "crash exit 0"

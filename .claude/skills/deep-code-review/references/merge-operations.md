@@ -90,6 +90,10 @@ mergeable PRs as false conflicts (issue #1139). `merge_train.py`
 (agentic-delivery's `scripts/`) runs this section: plan, one union verify, bisection, `#N +D marker=…`
 lines, flaky retry with bounded backoff, and a dry-run merge that halts on a moved base and never pushes.
 `--apply` still needs the integration owner or a recorded standing grant.
+A one-order union sees only the conflicts that order meets; `conflict_graph.py` (same `scripts/`) merges every pair of heads that share a changed file, reports each conflicting pair, and
+suggests batches outside a greedy vertex cover. It chain-checks batch 1 as objects only, since pairwise clean is not union clean (issue #2559).
+A list several changes edit (names in a shell or config array, an allowlist, an import list) is kept one entry per line, sorted where order has no meaning (two additions in one gap still conflict); never tell contributors to append at the end. Where order matters or additions are frequent, use per-entry fragment files (`lane_guard.py hotfiles` flags a file many open PRs touch and recommends them).
+When a change adds an entry to a long single-line list, ask for a format-only reformat first, after checking the parsed value is unchanged: a space-separated string matched by a pattern such as `*" $name "*` stops matching when spaces become newlines, so it needs a real array, a behaviour change reviewed as one. Land it when no other open change edits the list, or accept one base merge per open change.
 
 ### Bisect by single-PR merge and the narrowest failing spec set — never a full train re-run per guess
 
@@ -152,6 +156,13 @@ batch.
   `node_modules`/vendor dirs in a tree another live process reads.
 - **A wait loop built on `pgrep -f <pattern>` can match itself** when its own command text contains the
   pattern, so it waits to its timeout. Anchor to the target's argv0 (`^bash /path/script.sh`) or track PIDs.
+  A substring match can also end the wait early on a fork of the awaited process's parent: a shell's fork
+  keeps the parent's whole command line until it execs, so the wait stops and the test asserts on state that
+  is not there yet. Filtering to the parent's children does not help, since the fork is one of them. Match
+  the whole command line (an exact-match option, or a pattern anchored at both ends) or wait on the pid the
+  start returned. The regression test forces the window: a step of about 1 s in the parent before the
+  awaited event, inside a subshell with a second command so it does not exec the sleep directly. A substring
+  match that only feeds a broader scan or confirms a known pid is safe; one that ends a wait is not.
 
 ### Committed generated docs plus a freshness check don't survive a merge train — generate at build time or serve on demand
 
@@ -805,6 +816,7 @@ A release went red on deploy day with 40 real browser failures after about 260 m
 - **Trains run the affected browser specs plus a smoke set on the union before landing** (`BROWSER_CMD` in `train_land.sh`). Skipping is an explicit opt-out (`BROWSER_CMD=skip`) that warns loudly; an unset hook warns too. The full suite is not per PR: cheap gates (type check, ratchets, touched specs) run first.
 - **A nightly full browser suite runs on the integration branch's HEAD**, on the least-loaded machine, never the coordinating one (heavy QA there starves the coordinator and turns the signal into noise). A red run is a P0 within the hour and **feature merges pause until it is green**.
 - **Cut the release a day before deploy**, with a full QA receipt by end of that day. Deploy day is fixes-only: no branch refresh that restarts QA.
+- **Data or config files that feed rendered pages are UI-affecting.** List them in `UI_DATA_GLOBS` so such a change never skips the browser gate, and run the full suite for it until specs are selected by data dependency.
 - **Check:** count PRs merged since the last green browser run; a nonzero count with no train or nightly that ran browser specs means the gate was skipped.
 
 ### Run the merge preflight from the PR's own worktree and assert HEAD equals the PR head — cheap gates first
@@ -815,9 +827,12 @@ A merge preflight (receipt, changelog, clean tree) reads the current working dir
 
 Three scripts in agentic-delivery's `scripts/` (paths and refs come only from args or env) package the loop;
 `merge_train.py` stays the verifier and the scripts wrap what comes after it. Read each script's header for its env.
-- `train_land.sh <tag> <pr> <pr>…` union-verifies via `VERIFY_CMD`, then lands only if the verdict is `GREEN`.
-  It refuses a **single-PR train** (one PR takes the normal merge path; a train's cost is amortized only over a batch)
-  and a RED union lands nothing.
+- `train_land.sh <tag> <pr> [pr…]` union-verifies via `VERIFY_CMD`, then lands only if the verdict is `GREEN`;
+  a RED union lands nothing. It accepts a **one-PR train**: any batch-size floor is the launcher's wait policy (wait a
+  few minutes for a second PR whose checks are about to finish, then launch with what is ready), never a lander
+  refusal that idles the queue. Under the default `TRAIN_UNION=auto`, PRs on pairwise-disjoint paths skip the union
+  proof and `VERIFY_CMD` (CI on each exact head is their gate); one PR always qualifies when its file list and the
+  generated-file list can be read. `TRAIN_UNION=always` forces the proof.
 - `land_train.sh <base-sha> <union-sha>` lands each member **pinned to the head SHA the union proved**
   (`gh pr merge --match-head-commit`). A member whose head moved is skipped, never merged unproven; it waits out
   `mergeable=UNKNOWN` instead of treating it as a conflict; it readies a draft; and a PR with no changelog fragment

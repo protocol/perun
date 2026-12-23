@@ -23,6 +23,7 @@ scores every rule and prints the exact fix per failure (exit 1 = below the bar).
 | `status` | 150 | 14 | numbers, ask, markers, vocab, timezone |
 | `leadership` | 220 | 24 | numbers, ask, structure, timezone |
 | `pr` | 200 | 28 | numbers, askif, verified |
+| `audit-pr` | 1200 | 160 | numbers, verified, sections |
 | `release` | 120 | 14 | numbers, ask, vocab |
 | `decision` | 200 | 22 | numbers, ask |
 | `incident` | 220 | 24 | numbers, ask, vocab, timezone |
@@ -36,6 +37,14 @@ numbers, verified, timezone. Nothing demands what the input lacks: `ask` (and `a
 only with `--source` and only when the source has an ask, and flags a missing owner or date only if the source gives one. `status` with four
 or more of the seven leadership labels is checked as `leadership`. Bodies under 60 words skip numbers, ask, markers,
 verified and command. Fenced code does not count toward the budget.
+
+`audit-pr` is the body of an audit, security or hardening PR. `sections` fails, at any length, when a required heading
+(every heading of the template below except `Dependency upgrades`) is missing, `What changes for reviewers and users` is
+empty (items, or `None`), or `Not fixed` carries a file:line, route, URL or file path (counts only). A closing footer
+(`---` or `🤖 Generated`, then only blank, `Generated with` and `Co-Authored-By:` lines, any of them in `<sub>`, `<sup>`,
+`<small>`, `*` or `_` markup) is not checked; other text after a `---` is. With `--range BASE..HEAD` it also fails when a changed file is not named under `Changes by area`, by full path
+or by a containing directory with a trailing slash. The 1200-word, 160-line budget counts everything outside `Changes by area`, where an area may be a bullet or a `### <Area>` heading; each `### ` area fails above 200 words and the whole body above 3000 words. The guard hook picks this kind when the `gh pr create|edit` title says audit, security
+or harden, and for `create` passes the diff against `--base` (default `origin/HEAD`).
 
 ## Templates
 
@@ -58,6 +67,23 @@ A leadership update for non-technical readers uses the seven labelled sections i
     **Risk and rollback:** <blast radius>; <exact rollback>.
     **Verified:** ✅ <check → result>  ⏳ <not verified; owner, date>
     <Reviewer>, please <approve or decide> by <date, if given>.   |   (no ask: omit the line)
+
+**audit-pr** (an audit, security or hardening PR, picked by its title: reviewers see what changes before they open the diff; heading names are `AUDIT_SECTIONS` in `comms_lint.py`)
+
+    ## Summary
+    <What this PR does and the one review ask, 2-3 sentences; the first sentence 35 words or fewer.>
+    ## What changes for reviewers and users
+    - <Each noticeable change in plain words: a route that now needs sign-in, a new limit or timeout, an upgraded dependency, a changed dev workflow, a new config or env var, a changed error message.>   |   None
+    ## Changes by area
+    - **<Area>:** <what changed>. Why: <the risk in plain words, no exploit steps>. Files: `<path>` or `<dir>/`. Test: <the test that covers it>.
+    ## Dependency upgrades
+    - <Package: old → new>: <why>; <breaking notes>.   |   (nothing upgraded: omit the section)
+    ## How to verify
+    ✅ <check → result with counts, run on this exact head>  ⏳ NOT RUN: <what and why; what the reviewer should run>
+    ## Not fixed
+    <Counts by severity only, tracked privately: `2 high, 5 medium`. No file:line, route or exploit detail.>
+
+Every changed file appears under `Changes by area`, itself or its directory. Claim in `How to verify` only what a log or commit backs.
 
 **release** (release note, changelog entry, customer announcement)
 
@@ -104,3 +130,17 @@ finding and option trade-off that changes what the reader does; the rest stays b
 - Open items are rows of the existing table, never bullets above it; each row asks one question; status goes in Notes.
 - Before listing an item as open, search for a later decision. A decided item says `Decided:` and links the work, with no old-plan history.
 - The DRI is never blank: `DRI: not set`. Every issue or PR number and tracker key is a link.
+- Put each reply draft where the reader answers it: an in-thread draft reply, a review comment on the line it is about, a pending reply to the email, never one bundled message. Check the tool's limits first (one chat API allows a single unsent draft per channel, so draft the first reply, then the second after it is sent). Report the list of destinations drafted, not the draft text.
+
+## Plan for a busy decider
+
+A pattern to try, not a proven result: one instance, outcome unmeasured. Read this when a plan or message puts several asks to one busy decision-maker. Sort each ask into one of four kinds before sending.
+
+1. A decision the team can make and reverse. It qualifies only if it can be undone within the objection window at low cost and touches no security, access, spend, legal terms, people decision (roles, hiring, performance) or anyone outside the team; unsure means it is not kind 1. Rewrite it "Proceeding with X; object by <date> to change it" and send it to the decider directly (a message, or the agenda of a meeting they attend) with the date in the first line; a line inside a long document does not count. Give each such item a stop rule, a number and a date that send it back as undecided ("fewer than 3 teams using it by the 18th sends this back to the decider as undecided").
+2. A number the agent computed: publish it labelled "AI-recommended, not agreed", with its source, instead of asking for sign-off first.
+3. A test or review the decider would run: the team runs it and shows the outcome (the measures and what users said), unless the decider's own sign-off is required (safety, compliance review).
+4. A decision only they can make, or anything failing the kind-1 test: batch into one dated ask, placed after the work that informs it.
+
+If the decider says they never saw a default, move it back to kind 4 and stop treating that person's silence as consent.
+
+Check before sending: count each named person's asks; every "Proceeding with" item must pass the kind-1 test and have a stop rule; an item failing either goes back to kind 4. The ask count can drop while the decider's real load does not, so also track days from plan sent to first work started.

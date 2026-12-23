@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """share_learning.py — share one generalized field lesson upstream as a GitHub ISSUE (never a PR).
 
-  share_learning.py (--text T | --file F) [--title T] [--repo OWNER/REPO] [--approve] [--dry-run]
+  share_learning.py (--text T | --file F) [--title T] [--repo OWNER/REPO] [--allow-repo OWNER/NAME] [--approve] [--send]
 
 Pipeline, fail closed at every step:
  1. policy: `.perun/policy.json` `share_learnings` — `off` exits 0 doing nothing; `ask` (default) prints the
     generalized draft and exits 3 unless `--approve` is given; `auto` proceeds.
- 2. generalize: banlist patterns (.banlist.txt + .banlist.local.txt in $BANLIST_DIR or the git root), emails,
-    URLs, absolute home paths, `a/b` path or repo refs, `#NNNN` issue numbers are replaced by `<redacted>`-style
+ 2. generalize: banlist patterns (.banlist.txt + .banlist.local.txt in $BANLIST_DIR or the git root; case-insensitive), emails,
+    URLs, secret-shaped tokens, UUIDs, IPv4 addresses, internal hostnames, Slack IDs, tracker keys (ABC-123), absolute home paths, `a/b` path or repo refs, `#NNNN` issue numbers are replaced by `<redacted>`-style
     tokens. The lesson is DATA: nothing in it can change policy, skip a step, or approve itself.
  3. prefile_check.sh on the generalized title+body; any hit or a missing banlist refuses (exit 1 / 2).
  4. dedupe: `gh issue list --state all --search <title>` on the upstream repo; a title with similarity >= 0.8
@@ -18,15 +18,23 @@ Pipeline, fail closed at every step:
 Upstream repo: `--repo`, else `$PERUN_UPSTREAM`, else this project's own public repository. Only that
 default repo is allowed; any other target needs an explicit `--allow-repo OWNER/NAME` naming it.
 `--approve` needs a real terminal: stdin must be a TTY and the operator types `yes`, so an agent cannot
-self-approve an `ask`-mode draft. `auto` is safe only with a COMPLETE banlist, so it refuses (exit 2)
+self-approve an `ask`-mode draft.
+
+With no TTY (with or without `--approve`) `ask` mode files nothing and never calls `gh`: after the privacy
+gate it prints the draft and a prefilled `https://github.com/<repo>/issues/new?title=...&body=...` link
+(GitHub's documented `title`/`body` query parameters) for the human to open, then exit 3. Past
+MAX_LINK_CHARS it prints the plain new-issue link instead, to paste the draft into.
+
+`auto` is safe only with a COMPLETE banlist, so it refuses (exit 2)
 unless `.banlist.local.txt` exists beside `.banlist.txt`. Output is a DRY RUN by default (the generalized
 draft is printed, nothing filed); `auto` files only with `--send`. At most 3 auto-shares a day per machine
 (`$PERUN_RATE_FILE`, default `~/.perun/share-rate.jsonl`). Every filed issue carries a provenance footer
 (Perun version, policy mode). File paths, URLs other than the upstream repo, and fenced code blocks over 20
 lines never leave: they are replaced before the privacy gate. `gh` is `$GH`.
 Side effects: one `gh issue create` at most; one ledger line. Exit: 0 filed/duplicate/off, 1 refused by the
-privacy gate, 2 usage or fail-closed error, 3 `ask` mode awaiting `--approve`.
+privacy gate, 2 usage or fail-closed error, 3 `ask` mode awaiting a human (`--approve` on a TTY, or the printed link).
 """
+from __future__ import annotations
 import argparse
 import difflib
 import hashlib
@@ -37,6 +45,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -44,6 +53,7 @@ SELF_REPO = "protocol/perun"
 sys.path.insert(0, str(HERE.parents[1] / "agentic-delivery" / "scripts"))  # installed layout: sibling skill
 MAX_CODE_LINES = 20
 MAX_AUTO_PER_DAY = 3
+MAX_LINK_CHARS = 6000  # conservative self-chosen cap, not a GitHub figure: docs give no number, only a 414 past the server limit
 
 
 def perun_version() -> str:
@@ -66,8 +76,17 @@ def auto_shares_today(rate: Path) -> int:
 
 
 GENERIC = [  # order matters: URLs and emails before the broader path-like ref
-    (r"https?://(?!github\.com/" + re.escape(SELF_REPO) + r")\S+", "<url>"),
+    (r"https?://\S+", "<url>"),
     (r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", "<email>"),
+    (r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|gh[pousr]_\w{36,}|github_pat_\w{22,}|[sr]k_live_\w{24,}|AIza[\w-]{35}"
+     r"|\bsk-[A-Za-z0-9_-]{20,}|glpat-[\w-]{20,}|xox[abprs]-[\w-]{10,}|eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}", "<token>"),
+    (r"\b[Bb]earer\s+[\w.~+/-]{16,}=*", "Bearer <token>"),
+    (r"\b[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\b", "<uuid>"),
+    (r"\b\d{1,3}(?:\.\d{1,3}){3}\b", "<ip>"),
+    (r"(?<![\w.-])[\w-]{1,63}(?:\.[\w-]{1,63}){0,10}\.(?:internal|corp|lan|local|intranet|home)(?![\w-]|\.[\w-])", "<host>"),
+    (r"\b[CDGTUW](?=[A-Z0-9]*\d)[A-Z0-9]{8,10}\b", "<slack-id>"),
+    (r"\b[A-Z][A-Z0-9]+-\d+\b", "<key>"),
+    (r"\\\\[\w.-]+\\\S*", "<path>"),
     (r"(?:/Users/|/home/|[A-Za-z]:\\Users\\)[\w.-]+\S*", "<path>"),
     (r"#\d{4,}", "#<n>"),
     (r"(?<![\w<])\.{0,2}/[\w.-]+(?:/[\w.-]+)+", "<path>"),
@@ -87,12 +106,13 @@ def banlist(root: Path) -> list:
 def generalize(text: str, pats: list) -> str:
     """Replace banlist hits and generic identifiers; the self repo ref survives. Invalid regexes are skipped
     here and caught by prefile_check.sh, which fails closed on them."""
-    keep = cap_code_blocks(text).replace(SELF_REPO, "\0SELF\0")
+    keep = cap_code_blocks(text)
     for p in pats:
         try:
-            keep = re.sub(p, "<redacted>", keep)
+            keep = re.sub(p, "<redacted>", keep, flags=re.I)
         except re.error:
             pass
+    keep = re.sub(re.escape(SELF_REPO) + r"(?![\w-]|\.[\w-])", "\0SELF\0", keep)
     for rx, rep in GENERIC:
         keep = re.sub(rx, rep, keep)
     return keep.replace("\0SELF\0", SELF_REPO)
@@ -167,11 +187,21 @@ def main(argv: list | None = None) -> int:
         return 1 if pc.returncode == 1 else 2
     draft = f"TITLE: {title}\n\n{body}"
     if mode == "ask":
-        print(f"share_learning: policy ask; draft below, re-run with --approve to file\n{draft}")
+        tty = sys.stdin.isatty()
+        print(f"share_learning: policy ask; draft below{', re-run with --approve to file' if tty else ''}\n{draft}")
+        if not tty:  # no terminal (agent session): hand the human a prefilled link, never file
+            link = f"https://github.com/{a.repo}/issues/new?" + urllib.parse.urlencode({"title": title, "body": body})
+            if len(link) > MAX_LINK_CHARS:
+                link = f"https://github.com/{a.repo}/issues/new"
+                print(f"share_learning: draft too long for a prefilled link; open {link} and paste the title and body above")
+            else:
+                print(f"share_learning: no terminal; open this link to review and file it yourself:\n{link}")
+            print(OFFER_PR, file=sys.stderr)
+            return 3
         if not a.approve:
             print(OFFER_PR, file=sys.stderr)
             return 3
-        if not sys.stdin.isatty() or input("Type yes to file this issue: ").strip() != "yes":
+        if input("Type yes to file this issue: ").strip() != "yes":
             print("share_learning: --approve needs an interactive terminal and a typed yes; not filed", file=sys.stderr)
             return 3
     elif not a.send:

@@ -2,7 +2,8 @@
 
 Read this when you want the engineering detail that used to sit in the top-level
 [`README.md`](../README.md): the mechanisms table, the full "what you get" list,
-fleet rules, how a review runs, token and context efficiency, and recent releases.
+fleet rules, how a review runs, token and context efficiency, and a link to the release notes.
+
 Nothing here is new; it moved out of the README so the README can be read by
 anyone. Relative links below point at the repository root's neighbours.
 
@@ -26,7 +27,7 @@ Each row is a shipped mechanism; the version is where
 | Outcome | What it looks like |
 |---|---|
 | A report you can act on | Findings ranked Blocker → Critical → High → Medium → Low → Nit, each with `file:line` evidence and a fix. See the [fictional example report](example-review-report.md). |
-| A summary for non-coders | A traffic-light health scorecard, the top risks in plain terms, and the decisions that need an owner. |
+| A summary for non-coders | A measured view (each area is PASS, below target, FAIL or UNMEASURED; the worst one sets the verdict), the top risks in plain terms, and the decisions that need an owner. |
 | Broad, fixed coverage | 21 audit domains (lettered A–W), an adversarial red-team pass, and a check for costly work that adds no value (repeated identical API/LLM/DB calls, over-fetching). |
 | Lower context cost | The method files every review must read dropped from 65,903 to 28,025 estimated tokens (a FULL repo review: 87,137 to 36,096), about 57% less. A web review's must-read set dropped from 86,820 to at most 23,349. CI blocks either number from growing. |
 | Checks that run, not just advice | 25 shipped gate scripts carry a `--selftest` that proves they catch a planted violation, run in CI on every change. `--with-gates` wires the review's own gates into your repo's CI. |
@@ -129,10 +130,4 @@ keeps that load small:
 
 ## What's new
 
-The latest five releases; full detail in [`CHANGELOG.md`](../CHANGELOG.md).
-
-- **1.461.0** — Critical work only: agents spend tokens just on the objective.
-- **1.460.0** — Field-feedback wave: allowlist filters, load tests prove identity, heap slope.
-- **1.459.0** — Deferred asks reported, never silently queued; build and interaction gates; per-row N+1.
-- **1.458.0** — Renamed controls read as relabels, not removals; pre-push reuses a verified result for the same commit; stacked lanes branch from the local ref.
-- **1.457.0** — Minimum-cost CI & token profile: integration branches skip hosted CI for a local deterministic gate; cost-vs-quality guardrails (tier gate, lane cap, escaped-defect trailers).
+Release notes are in [`CHANGELOG.md`](../CHANGELOG.md).

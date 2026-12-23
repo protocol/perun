@@ -1,6 +1,8 @@
 # Pipeline optimizer: map the repeated runs, measure, then tune
 
-Read this when a delivery pipeline is slow (a commit or push hook over about a minute, CI over about ten minutes, a long wait to merge), when someone proposes tuning one stage (faster runners, parallel test workers, caching, affected-test selection), or when you are asked to "make CI faster". `scripts/pipeline_profile.py` is the mechanism; this file is the procedure.
+Read this when a delivery pipeline is slow (a commit or push hook over about a minute, CI over about ten minutes, a long wait to merge, a gate that forces a second full run, a pre-merge pool that starts batches of 1 or 2), when someone proposes tuning one stage (faster runners, parallel test workers, caching, affected-test selection), or when you are asked to "make CI faster". `scripts/pipeline_profile.py` is the mechanism; this file is the procedure.
+
+**First read:** `scripts/pipeline_hub.py` prints per-workflow p50/p90, the slowest jobs, jobs that run the same check twice, per-job re-run and flake counts and PR lead time, each recommendation naming its job. It takes the job table from the `gh-workflow-stats` extension when installed and from `gh api` otherwise. Run it first, then use this procedure on the job it names.
 
 ## BLUF
 
@@ -34,6 +36,8 @@ This agrees with `host-enforcement.md` *Cost discipline* (run every gate locally
 3. **Report the measured delta at every step**, in one line: `fix=<id> metric=<m> before=<x> after=<y> n=<runs> surface=<local|CI> verdict=<KEEP|REVERT|UNVERIFIED>`. A step with no number is not progress.
 4. **Escalate a blocker once.** A permission, sandbox, branch-protection or secret gap goes to the owner as ONE batched ask with the exact commands to run. Then continue with the next row that needs none of it. Do not retry the blocked step or route around the control (`SKILL.md` *Human gates*).
 5. **A data gap is not a stop.** `profile` records an API rate limit and keeps what it has; resume with the same `--data` file, or measure locally (`time`, `suites --run`, `hooks --run`).
+6. **A watchdog or budget is shorter than the hard timeout it pre-empts.** Equal or longer never fires first; `scripts/test_budget_below_timeout.py` asserts it for the CI step, job and lease timeouts.
+7. **Deletion budget.** Each pipeline fix removes at least one knob or code path, or says in its report line why none could go.
 
 ## Step 1: map (mandatory)
 
@@ -69,6 +73,15 @@ Then the ranked bottleneck table: seconds per cycle, seconds per merged PR (time
 When one step dominates (the profile prints `DOMINANT STEP`), a step is a suite of suites: time its internals before choosing a fix. Print a timestamp at each section of the script, pass the section seconds with `profile --sections FILE` (`{"<step>": {"<section>": seconds}}`, any one unit), and look for the same command repeated inside it. The stage map cannot show a repeat inside one script; the section timings can.
 
 Data comes from the GitHub REST API (`/actions/runs`, `/actions/runs/{id}/jobs`, `/pulls`). Unauthenticated calls are capped at 60 an hour (`gh-rate-limit`); set `GH_TOKEN` or `GITHUB_TOKEN`. The token is sent as an unredirected header and never forwarded. Lead time here is first push to merge, a proxy for the first leg of the DORA change lead time (`dora`), which ends at production.
+
+## Gate cost, feeder order and ready-PR age
+
+- **Per-test cost first.** Before tuning batch size or worker count, run `pipeline_profile.py tests --run` (default `--glob scripts/ci-tests.d/*.sh`, `--workers N`). It times each script once, ranks them, and prints the floor `max(longest, total/W)`: more workers cannot beat the longest script, and a batch cannot beat the total divided by its workers. Tune only what the ranking shows; a local number is a local surface.
+- **Fix before feature.** `feeder_order.py --ledger FILE < items.json` puts a fix whose failure class is recurring in the ledger (default 2 or more occurrences) ahead of other fixes, and those ahead of features (`--max-run`, default 3, promotes a waiting feature after that many fixes in a row). A recurring class costs every later train; features wait.
+- **Ready-PR age.** `landing_watchdog.py` (policy `ready_age_p50_h`, `ready_age_p90_h`, hours, 0 = off) warns when the p50 or p90 age of green waiting PRs (since their last check finished) passes its limit; the stall line only fires on zero merges, the age line catches a slow queue that still lands something.
+- **Train yield and receipt order.** `train_land.sh` logs each started train (`train_yield.py`); `landing_watchdog.py` warns when fewer than half the recent trains landed a PR or one PR re-rode 5 or more trains, which points at infra (timebox or load), not the PR. `land_ready.py` logs the `feeder_order.py` order it would sweep in (shadow, default); `PERUN_PRECHECK_ORDER=on` applies it so a fix is not starved of its receipt check.
+- **A rerun merges into the receipt, it never replaces it.** A hook that re-runs only the failing tests after a red run and records the rerun's own count (3/3 for 3 failures in a 200-test suite) as the tree's test receipt makes the next full-count gate, one that requires the full `Tests: X/X`, refuse the commit and force a second full run, the kind of duplicate this file ranks first. Keep the original run's full count and replace each failure with its rerun result, both runs on the same tree (a rerun after a fix commit is another tree: run the full suite again): all 3 pass, 200/200; one fails again, 199/200 and the receipt stays red. Keep both runs' raw count strings beside the merged count (`197/200 then rerun 3/3 = 200/200`): a bare `200/200` hides the rerun from the watch on reruns that go green in `red-gate-triage.md` and is not the runner's exact string that `verification-handback.md` wants pasted. Whether a rerun may stand at all is `red-gate-triage.md`'s call; this only says how its result is recorded. **🚩** a receipt whose total is below the suite's size, or a merged count with no raw run strings beside it.
+- **A zero-worker pool fails silently.** A pre-merge check pool configured with 0 workers raises no error: the queue is fed by hand and batches start with 1 or 2 items instead of the configured size, which reads as a slow queue, not a dead pool. Alarm on the pair, worker count 0 while ready work waits (0 with nothing waiting is idle, not stalled), and name the pool and the waiting count. The ready-PR age alarm above sees only the symptom, and late. No shipped script reads a pool's worker count, so this alarm is doctrine only; `landing_watchdog.py`, which already holds the ready-age alarms above, is its natural home. **🚩** batches that start at 1 or 2 items under a larger configured batch size.
 
 ## Step 3: the catalogue (every saving computed from the profile)
 

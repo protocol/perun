@@ -1,9 +1,0 @@
-Subject: Warehouse migration at 14/22 tables; revenue report slowed to 4.8s; need your call on indexing scope
-
-Head of Analytics,
-
-We have migrated 14 of 22 fact tables. The daily revenue report now takes 4.8 seconds, which is 2.3 seconds slower than the old setup, due to a full scan on the orders or line_items join. Data quality checks passed for all moved tables, but row-count comparisons for the last 3 days are pending due to a scheduling conflict.
-
-You need to decide the scope of the new indexing strategy. Applying it to all 8 remaining tables ensures consistency but increases total build time. Limiting it to the two problematic tables reduces immediate build time but may require rework if other partitions slow down later. You also need to decide if we must backfill the missing row-count comparisons before proceeding.
-
-I recommend applying the index to all 8 tables now to avoid fragmented performance patterns, provided the build window allows it. Please confirm the indexing scope and whether to prioritize the row-count backfill.

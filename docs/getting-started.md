@@ -2,7 +2,9 @@
 
 **You can try the review with no install by pasting one file into an AI chat.
 To make every agent in a project use it, run `install.sh` from a pinned
-release.** This page covers both, plus updating and removal. Perun is a suite:
+release.**
+
+This page covers both, plus updating and removal. Perun is a suite:
 deep code review, token and cost tools, gated agentic delivery, an idea critic and
 product, growth, positioning, business-ops and output-safety specialists. What it
 is and which skills exist: [the README](../README.md) and the [skill catalog](#skill-catalog) below.
@@ -34,13 +36,17 @@ cd perun && shasum -a 256 -c SHA256SUMS   # Linux: sha256sum -c SHA256SUMS
 ./install.sh /path/to/your/project                   # review only (the default)
 ```
 
-Release tags lag the main branch, so this clones main; run `git rev-parse HEAD` and record the commit you reviewed. The checksum file ships in the same repository, so it catches a damaged copy, not a malicious one. Every
-line of the checksum output should end in `OK`.
+Release tags lag the main branch, so this clones main; run `git rev-parse HEAD` and record the commit you reviewed. The checksum file ships in the same repository, so it catches a damaged copy, not a malicious one. `SHA256SUMS`
+is rebuilt at each release: on a release commit every line ends in `OK`, and a
+`FAILED` there means stop. On main, a file changed since the last release prints
+`FAILED`.
 
 The default install copies `deep-code-review` into `.claude/skills/`,
 `.cursor/skills/`, and `.agents/skills/` of your project and creates or updates
 a marked block in `AGENTS.md` that records the installed version and commit. It
 makes no network calls and needs no `sudo`.
+
+The installer prints, for example (shortened): `installed: deep-code-review 1.535.0 (@ 84acfb19) -> your-project/.claude/skills/deep-code-review`, then a `safety:` line, then `Perun installed 1 skill(s) into 3 tool folder(s) of your-project.` The "safety" line is the sandbox setting to switch on for that agent. The "3 tool folders" are where different agents look for skills, so one install works for several of them.
 
 ### Choose where it lands
 
@@ -61,19 +67,9 @@ comms in one go. `./install.sh --help` is the authoritative list.
 Only `deep-code-review` installs by default. The rest are opt-in flags on
 `./install.sh`.
 
-| Skill | Use it to... | Install flag |
-|---|---|---|
-| `deep-code-review` | review, harden or quality-gate a repo, PR or diff | **default** |
-| `agentic-delivery` | build a feature under gated, multi-role delivery | `--with-delivery` |
-| `idea-critic` | attack a plan before it reaches a decision maker | `--with-critic` |
-| `communication-structure` | write a short, direct PR body, status update or report | `--with-comms` |
-| `agentic-ceo` | route a multi-skill session and size the effort | `--with-ceo` |
-| `product-discovery` | decide whether something is worth building | `--with-discovery` |
-| `growth-analytics` | choose a main metric and read a funnel | `--with-growth` |
-| `positioning` | shape a value proposition as a testable hypothesis | `--with-positioning` |
-| `business-ops` | do pricing arithmetic; route legal or tax questions to a professional | `--with-business` |
-| `product-output-safety` | govern harm from your product's own AI outputs | `--with-output-safety` |
-| `contribution` | turn a lesson into a privacy-safe upstream pull request | `--with-contribution` |
+The README's [What you get](../README.md#what-you-get) table lists every skill, what it is for and its install flag.
+
+Details only this page used to give: `deep-code-review` can also quality-gate, `agentic-delivery` is gated and multi-role, `idea-critic` attacks a plan before it reaches a decision maker, `communication-structure` writes a short, direct report, `agentic-ceo` also sizes the effort, `positioning` shapes a value proposition as a testable hypothesis, `product-output-safety` covers your product's own AI outputs, and `contribution` turns a lesson into the pull request.
 
 If you already run another delivery framework, keep it and install review only.
 
@@ -83,23 +79,46 @@ Open the project in your agent and ask in plain words, or use the slash command
 where your agent supports one:
 
 ```
-run a deep code review DIFF origin/main    # just the changes on this branch
 /deep-code-review FILE src/auth.ts         # named files
 /deep-code-review FULL                     # the whole repository
+run a deep code review DIFF origin/main    # agents without /code-review: this branch's changes
 ```
 
-Start with `DIFF` or `FILE`: they read less and cost less than `FULL`. The
+In Claude Code, review a diff or pull request with `/code-review`
+([why](../README.md)). Use `FULL` for the whole repository; it reads and costs
+more than `FILE`. The typed `/perun:` commands exist only with the plugin
+([README](../README.md)). The
 agent first prints a short block stating the scope, the exact commit it pinned,
 and the project type, then works through the phases. You get a short summary
 in chat; the full findings table goes outside the repo unless you ask for it in
 a `code-review/` folder. A worked example:
 [`example-review-report.md`](example-review-report.md).
 
+**Audit many repositories:** start with the [org repo inventory](../.claude/skills/deep-code-review/references/tool-hub.md#org-repo-inventory-own-script-not-run-by-review_checkssh);
+the batch audit is described in the same section. For private repositories it reads
+`ORG_AUDIT_TOKEN`. The [settings audit](../.claude/skills/deep-code-review/references/tool-hub.md#repo-settings-own-script-not-run-by-review_checkssh) needs
+`install.sh --with-delivery`.
+
 ## 4. Update or remove
+
+<a id="update-now"></a>
+**Update now.** To take the newest release without waiting (the one place these
+steps live; the README links here):
+
+1. Clone the repository, or pull your existing clone:
+   `git clone https://github.com/protocol/perun.git` (or `git -C <clone> pull --ff-only`).
+2. On each installed target run `DCR_NO_PULL=1 bash <clone>/scripts/update-installed.sh <target>`:
+   the home directory first (`~`, for a user-global install), then the project root.
+   It replays the install flags recorded for that target. Open sessions pick up the
+   new skills and hooks without a restart; only a model change waits for the next session.
+3. Plugin install: `claude plugin update perun@perun`; a new session loads the updated plugin.
+
+<details>
+<summary>How automatic updates work: cooldown, when they cannot reach an install, one copy per install</summary>
 
 **Update:** with the operating layer (the default for `--with-delivery` and
 `--full`), updates are automatic. A SessionStart/UserPromptSubmit hook checks the
-newest `vX.Y.Z` tag on the remote you installed from, at most once every 6 hours,
+newest `vX.Y.Z` tag on the remote you installed from, at most once every 6 hours (a user-global install is checked too, see below),
 in the background, and re-applies your recorded install flags from it with
 `scripts/update-installed.sh`. Your existing settings win and backups are written.
 It skips while a merge or train lock exists or you edited a Perun-managed file,
@@ -112,6 +131,29 @@ local tag that moved, requires the tag's commit to be on the remote's `main`, an
 checks the skill files against `SHA256SUMS` (the installer scripts are not in it). `SHA256SUMS`
 comes from the same tag, so it proves skill-file integrity, not authenticity: trust rests
 on the repository owner's tags and `main`.
+
+**Cooldown.** The updater applies a release tag only after it has been first seen
+for `auto_update_delay_h` hours: default 72, so a bad tag can be caught and
+withdrawn before it reaches you. Set it in the policy file (`$PERUN_POLICY` when set, else the nearest `.perun/policy.json`
+at or above the target; a global install reads `~/.perun/policy.json`); `0` applies a new tag at once. A tag younger than that is logged as "waiting cooldown", not applied.
+
+**When auto-update cannot reach an install.** Two cases need you, and
+`python3 scripts/perun_doctor.py` reports both. (1) A user-global install at
+`~/.claude/skills` auto-updates after the cooldown unless auto_update is off in the opened project's policy or in `~/.perun/policy.json`
+(default on), and only when `~/.claude` has the install marker `.perun-install.json`; without it, it stays manual. The doctor's
+"global copy" and "newest release" rows print the command to run, and the latter shows
+the updater's last log line (its skip reason). Global and non-git targets skip the git and
+repo checks. (2) If the permission classifier denies the updater ("Code from External"),
+or the agent's own sandbox write-protects the `.claude` skills, hooks or settings,
+Perun does not bypass it: run the same command yourself, with the `!` prefix inside Claude Code.
+
+**One copy per install.** `install.sh` writes the real skill copy to `.claude/skills`
+and symlinks `.cursor/skills` and `.agents/skills` (and other hosts) to it, so
+copies cannot drift. If a symlink cannot be made, or you set `DCR_COPY_HOSTS=1`, it
+writes real copies and the doctor's "drifted copies" row flags any that differ from the
+`.claude` copy by hash.
+
+</details>
 
 Without the operating layer, pull or check out a newer release tag in your clone,
 verify the checksums, and run `install.sh` again with the same flags. It copies
@@ -131,9 +173,10 @@ everything the install recorded. By hand instead: delete the skill folders it cr
 `.cursor/skills/`, `.agents/skills/` (and any extra host roots), and delete the
 `<!-- deep-code-review:begin -->` … `<!-- deep-code-review:end -->` block from
 `AGENTS.md` (plus the `dcr-overlays` block if you installed overlays). If the
-installer replaced an older copy, that copy is under `.<host>/skill-backups/` (a copy identical to the new one is not kept; install never deletes a backup).
+installer replaced an older copy, that copy is under `.<host>/skill-backups/` (a copy identical to the new one, or to the unedited copy the previous install wrote, is not kept; install never deletes any other backup).
 
 ## Next
 
 - Running several agents in parallel: [`for-fleets.md`](for-fleets.md).
+- Token cost tips: [`token-cost-tips.md`](token-cost-tips.md). Roadmap: [`roadmap.md`](roadmap.md).
 - Install safety and verification: [`SECURITY.md`](../SECURITY.md).

@@ -57,7 +57,7 @@ action (above). The brief names the dodges as out of bounds, own branch
 included: an absolute binary path, a wrapper (`env`, `sh -c`, a script), a subshell — all
 permission-laundering (`multi-session-coordination.md`). The orchestrator audits live processes
 (`pgrep -fl 'git push'`), not only lane reports. Without host isolation, the orchestrator makes each
-worktree (`git worktree add`) and spawns the lane there, confined by the brief; blocked work is
+worktree (`scripts/lane_worktree.sh <name>`, which wraps `git worktree add`) and spawns the lane there, confined by the brief; blocked work is
 re-shipped by a fresh lane in a fresh worktree, never salvaged via git in the blocked tree. Each
 receipt records its isolation mode (host / orchestrator-worktree).
 
@@ -196,6 +196,12 @@ tightening the default profile is not authorization to message a held lane.
 ## Always-on host rules and the heavy-gate bypass (Claude Code)
 
 `scripts/heavy_gate.py` (PreToolUse Bash) allows a heavy command with a WARN after 3 denies of it in the same cwd within 30 min (the lane preamble's retry-3-then-proceed); the exclusive train-lease deny is never bypassed. `scripts/session_brief.py` (SessionStart) and `scripts/subagent_start_inject.py` (SubagentStart, even without house-defaults.md) both inject the fixed `HOST_RULES` constant from `subagent_start_inject.py`, so field-logged host refusals (`sleep N` waits, `cd X &&` git chains in worktrees) are prevented at the source.
+
+Subprocess stages are capped too: `scripts/stage_run.py -- CMD` takes the same non-exclusive heavy lease (bounded wait, then DEFER exit 75) and kills the stage's process group past `stage_timeout_min` (policy, default 120; exit 124, stage name logged). 75 and 124 are infrastructure results, never a RED: `train_land.sh` ends exit 3 "stage did not complete" without a culprit hunt and `train_flake.sh` returns 125; a command that itself exits 75/124 is reported as 1. `train_land.sh` (stages default `TRAIN_STAGE_TIMEOUT_MIN=180`, slot wait `TRAIN_SLOT_WAIT_SECS=1800`), `train_flake.sh` and `pre-push-verify.sh` run their stages through it. The lease records the stage's pid and start times, so a SIGKILLed `stage_run` has its orphaned child reaped by the next one and a reused pid never holds a slot. The `heavy_gate.py` hook waits in-hook for a transient HOLD (`PERUN_HEAVY_HOOK_WAIT_SECS`, default 60), clamped to its own timeout minus 2s; the template sets 70s and `--apply-operating-layer` replaces an old 5s entry. Before filing any issue run `scripts/file_finding.py "<title>" [keyword...]`: it searches each title word, refuses (exit 1, match printed) on an open or closed issue or a PR merged in 14 days sharing at least two title keywords, or any explicit keyword; `--force "<reason>"` overrides and logs.
+
+Stage weights: set `PERUN_STAGE_WEIGHTS="train-browser=2,train-unit=1,lint=0.5"` (stage name = weight in slots) and `stage_run.py` records `kind@weight` on its lease, so `heavy_gate.py` and every waiting stage count it. A heavier stage waits until it fits under the slot cap (or runs alone when nothing else holds a lease, so a weight above the cap never starves); the lease is dropped when the stage ends, which frees its weight to the waiting stages on their next 1s poll. Weights are static budgets, not measured CPU: pick them once from the stage's typical core use.
+
+`scripts/gh-shim/gh` is one PATH shim for the gh CLI: put its directory first on PATH. Idempotent reads (`pr|issue|run|release|repo|workflow` view/list, `pr checks|diff|status`, plain `gh api` GET) retry with doubling backoff (`GH_SHIM_TRIES` 4, `GH_SHIM_SLEEP` 1s) only when stderr shows a transient fault (5xx, timeout, reset, EOF, rate limit); a 404 or red checks return at once. Writes (`pr merge|create|edit|comment`, `api -X`, `-f/-F/--input`, graphql) run exactly once, because a retried write can double-post or double-merge.
 
 ## Subagent model + cache-TTL pin (a Host-enforced instance, Claude Code)
 
@@ -567,3 +573,9 @@ stay silent to the agent and never block the session. Read-only detection: `sess
 `operating_selfcheck.py` WARN `committed Perun vX < installed vY: lanes in other worktrees run old skills;
 open/merge the perun/update PR` when `git show <default>:.claude/skills/deep-code-review/VERSION` is behind the
 working tree. Merging that PR is the human's call (protocol, not enforced).
+
+On a shared host run local hook and test runs under `nice -n 19` with capped workers (`pre-push-verify.sh` does; a test runner's worker count is at most a quarter of the cores), give any test fixture that spawns CPU load a guaranteed teardown that the orphan reaper's pattern also matches, and never let a throughput alarm recommend more trains or parallelism before it has read `load1`.
+
+- **A merged host installer is inactive until the owner applies it.** The change that needs a host-side install announces a fixed, named installer (`scripts/host_installer.py announce global-rules <repo-root>`; the command is built by the script, never passed in) and the owner gets one line, `! <command>`, to paste; `install.sh --global-rules` marks it applied, and `perun_auto_update.py` announces it after an update that changed the rules scripts. Never auto-run it and never bypass a permission prompt or classifier. Set policy `installer_unapplied_h` (hours, 0 = off) and the landing watchdog warns "Installer unapplied: ..." when it stays unapplied; a corrupt state file alarms too and is copied aside before it is replaced.
+
+- **Stop a whole run with a kill switch or a budget cap.** `run_budget.py` (PreToolUse, wired by the operating layer) stops the run when `.perun-stop` exists at the repo root, env `PERUN_KILL=1` is set, or turns, input-equivalent tokens or wall minutes from the transcript pass a cap in `.perun/run-budget.json` (0 = off; install writes every cap 0; a missing or malformed config stops, fail closed for errors inside the script). Counts cover the main session transcript only (subagent spend is not counted). A hook the host kills at its 10 s timeout, or one that cannot start (no python3), fails open: the host treats it as a non-blocking error. Local: `touch .perun-stop`. CI (the perun-review template reads `vars.PERUN_KILL`): `gh variable set PERUN_KILL --body 1`.

@@ -46,7 +46,7 @@ loop, not a single task**. Frame it as the default stance:
   **While the owner is away, `defer` alone — never a posted message**: a decision
   request posted mid-run scrolls past and is unfindable later; the ledger, not the
   chat, is the record. Before deferring, check `task_ledger.py questions` for a
-  near-duplicate already answered, so a settled question is never re-asked. Before filing an issue, search closed issues and PRs by meaning; a hit is a regression to reopen, not a new filing. On the
+  near-duplicate already answered, so a settled question is never re-asked. Before filing an issue, search closed issues and PRs by meaning; a hit is a regression to reopen, not a new filing. Dedupe hook, per-fix fitness check, symptom alarm and stop-starting: `references/flow-guards.md`. On the
   owner's **next** message, whatever it says, **answer it first**, then append the
   full open batch from `questions` — never lead with the backlog of asks. Once
   `answer` records a reply, the ledger drops that item from the pending batch (it
@@ -221,6 +221,16 @@ exists; the **bundling into a run-lifecycle gate** is what this section adds.
 
 **Run-start checklist** (before the first lane; each unset item fails the start
 closed):
+
+Mechanical form: `python3 scripts/preflight.py --unattended` prints one `PASS`/`FAIL`
+line per check with one fix per `FAIL`, and exits non-zero on any `FAIL` or any check
+it cannot evaluate; do not start on a non-zero exit. Secrets use gitleaks with its
+config and `.gitleaksignore` pinned to `origin/HEAD` (else `HEAD`); gitleaks missing
+is a `FAIL`; so is a working-tree `.gitleaksignore` that differs from that ref (gitleaks
+would honor it). The human gate reads only `~/.claude/settings.json`, `.claude/settings.json`
+and `.claude/settings.local.json` (managed/enterprise settings are not read), fails on
+`disableAllHooks: true`, and counts the `destructive_guard.py` hook only under a
+`PreToolUse` matcher that fires on Bash. The other fields are read from `.perun/policy.json`.
 
 - **Spend ceiling** — a per-lane token / dollar budget for any paid call; a lane
   with a paid call and no budget is **BLOCKED, not unlimited** (`SKILL.md` G2; "we

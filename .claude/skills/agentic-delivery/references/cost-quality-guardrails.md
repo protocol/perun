@@ -64,7 +64,8 @@ range gate in CI as advisory, and its release squash commits carry both
 trailers.
 
 - **A terse-commit convention caps prose, never the required trailers.** This skill puts several **required**
-  trailer lines on a commit — `Tests: X/X` (`roles.md`), `Regression-Of:` / `Severity:` / `Cost-Cut:` (the
+  trailer lines on a commit — `Tests: X/X` from a run on the staged tree or `Tests: none (<where they run>)`
+  (`roles.md`), `Regression-Of:` / `Severity:` / `Cost-Cut:` (the
   escaped-defects section below), and the tier trailers this section gates (`Model:`, `Reviewed-By:`). A
   separate, generic terse-commit convention (a fixed line count for the whole body) collides with that
   requirement: one observed run exceeded a 5-line commit-body cap roughly 30% of the time trying to fit the
@@ -99,7 +100,7 @@ pruned. Set caps per lane type at the measured p90 after a week of
 
 ```json
 { "hooks": { "PostToolUse": [ { "hooks": [ { "type": "command",
-    "command": "LANE_TOOL_CAP=250 python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/agentic-delivery/scripts/lane_cap.py\"" } ] } ] } }
+    "command": "LANE_TOOL_CAP=150 python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/agentic-delivery/scripts/lane_cap.py\"" } ] } ] } }
 ```
 
 The enforcing half is at the handback. With `HANDBACK_REQUIRE_STATUS=1`,
@@ -179,6 +180,9 @@ directories.
 - **Two sessions independently building overlapping tooling is itself the signal** the tool belongs in the repo:
   hand-synced copies drift from each other, and drift here is drift in the thing everyone trusted to say "safe to
   ship."
+- **A new or changed admission/throughput gate ships log-only for 2 runs before it enforces** (read what it would
+  have blocked, then flip it; a replay of the new gate against past logs that shows the decisions it would have made counts as the two runs); security/correctness gates and owner-mandated rules enforce at once, and an existing
+  gate is never retro-relaxed to make a run pass.
 
 ## 6. Critical work only — spend tokens on the objective
 

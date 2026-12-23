@@ -1,4 +1,4 @@
-Read this when the review is FILE or FULL scope, a DIFF over 300 changed lines or with a blast-radius flag, or anything the SKILL.md fast path does not cover. It is the core of the full map: scope modes, the first-response block, hard rules, the phase and domain routing. Principles 4-6, 10, 11 and the Project stage model are in `full-map-principles.md`; the Findings report and Definition of done (a) are in `full-map-report.md`. References that cite `SKILL.md` principles, Project stage, Severity rubric or Definition of done mean those sections, wherever they now live.
+Read this when the review is FILE/FULL scope, a DIFF over 300 lines or with a blast-radius flag, or anything past the SKILL.md fast path. Full map core: scope modes, first-response block, hard rules, phase/domain routing. Principles 4-6, 10, 11 and Project stage: `full-map-principles.md`; Findings report and Definition of done (a): `full-map-report.md`. References citing `SKILL.md` principles, Project stage, Severity rubric or Definition of done mean those sections wherever they live.
 
 # Deep Code Review
 
@@ -42,7 +42,7 @@ non-file-capable model also paste the `references/*.md` for the archetype.
 - `FILE <paths>` — named files.
 
 **DIFF quick-path** — diff ≤300 changed lines (`git diff --shortstat`) and no
-blast-radius 🚩: method = `compact-mode.md` only. Read no other reference or `INDEX.md`; run
+🚩 or high stakes: method=`compact-mode.md` only. Read no other reference or `INDEX.md`; run
 affected tests only (import graph), full suite once before land; batch all reads in one turn. Any 🚩 or
 >300 lines → full DIFF method (`method.md`).
 
@@ -55,6 +55,7 @@ affected tests only (import graph), full suite once before land; batch all reads
 | api / service | A B E F I J | `security-appsec.md`, `security-api.md`, `api-contracts.md` |
 | data / ETL | A D E F G J | `data-quality.md`, `performance-db-cost.md` |
 | agent / LLM / MCP | A B C E F J | `security-ai-agents.md`, `security-agent-skills.md`, `security-appsec.md` |
+| desktop / native | A B E F K | `desktop-native-appsec.md`, `security-appsec.md` |
 | IaC / platform | B K L N | `infra-iac-containers.md` |
 | lib / SDK | A H I J K | `api-contracts.md`, `dependency-currency-and-upgrades.md` |
 
@@ -135,7 +136,7 @@ Principles 4-6, 10 and 11 (do no harm, respect the existing design, rank, outcom
 Work phases in order. Skip only when it provably does not apply, and say so.
 **Full procedure:** `method.md` — **read it when** executing a
 review after the first-response block.
-Lazy phase files, read only on their trigger: `method-diff.md` on a `DIFF` or `FILE`; `method-lenses.md` when a call site may bypass or re-derive a shared helper or predicate, or a changed unit has no covering test.
+Lazy phase files: `method-diff.md` on `DIFF`/`FILE`; `method-lenses.md` when a call site may bypass/re-derive a shared helper/predicate, or no test covers a changed unit.
 
 | Phase | Does | Load |
 |---|---|---|
@@ -146,6 +147,8 @@ Lazy phase files, read only on their trigger: `method-diff.md` on a `DIFF` or `F
 | 4 Synthesize | Dedup, compounds, snippet-or-drop at `START_SHA`, fail-open vs fail-closed, **anti-slop** | `method.md` |
 | 5 Report | Chat BLUF ≤30 lines + full table out-of-tree; in-repo `code-review/` only on confirmation | `method-report.md`, `report-format.md`, `example-review-report.md` |
 | 6 Imprint | Opt-in `AGENTS.md` + gates; detect-and-stop if present; pair each standard with a gate | `docs-and-dx.md` |
+
+Scanners: `tool-hub.md`; NOT RUN: `scripts/provision_tools.sh`.
 
 Phase 6 imprints **this project's review bar**, never delivery (an overlay
 below, on the owner's yes).
@@ -183,8 +186,10 @@ applicable domains. Language footguns:
 | Q | Privacy, compliance, licensing | `domain-q.md`, `privacy-compliance.md` (code layer), `privacy-by-design.md` (pre-code product artifacts) |
 | R | i18n, encoding, localization | `domain-r.md`, `i18n-l10n.md` (bidi/RTL, Unicode normalization, CLDR plurals) |
 | S | Branches, merges, open-work triage | `domain-s.md`, `branch-and-merge-hygiene.md`; `merge-operations.md` (landing, acting on triage) |
-| T | Multi-tenancy & isolation | `domain-t.md` (when one deployment serves multiple tenants) |
+| T | Multi-tenancy & isolation | `domain-t.md` (multi-tenant; Prisma: `tenant_scope_check`) |
 | W | Workflows, jobs & scheduling | `domain-w.md` (when the target runs cron, queues, or multi-step workflows) |
+
+Also: `app-pentest.md` (live), `supply-chain-check.md` (advisories, Actions), `dynamic-probe.md`; `standards-coverage.md` (OWASP/CWE class).
 
 ---
 
@@ -212,13 +217,13 @@ Google eng-practices: approve once the change **definitely improves overall
 code health** — never wave a Blocker/Critical, never approve a regression on
 another axis (principle 4).
 
-Findings report templates (`report-format.md`, `machine-report.md`, `example-review-report.md`): `full-map-report.md` — **read it when** writing Phase 5.
+Report templates (also `machine-report.md`, `whole-project-report.md`): `full-map-report.md`: **read** at Phase 5.
 
 ---
 
 ## Project stage (calibrates urgency, not severity)
 
-Stage never relaxes the next rule. Model, table and guardrails 1 and 3: `full-map-principles.md` — **read it when** setting or reading `STAGE`.
+Stage never relaxes the next rule. Model, table, guardrails 1, 3: `full-map-principles.md`, **read** when setting/reading `STAGE`.
 
 2. **Security, secret-exposure, and data-loss/integrity findings never relax** (nor safety) — a
    `prototype` with an exposed credential is still Critical. These have no "relax"
@@ -230,7 +235,7 @@ Stage never relaxes the next rule. Model, table and guardrails 1 and 3: `full-ma
 
 Two checklists; they fail independently.
 
-(a) Review method complete: `full-map-report.md` — **read it when** closing a review.
+(a) Review method complete: `full-map-report.md`, **read** when closing.
 
 **(b) Target ship-ready**
 - Builds and runs with the documented one-command setup.

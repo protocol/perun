@@ -118,8 +118,8 @@ USAGE
   task_ledger.py [--file PATH] unblock --id T-###
   task_ledger.py [--file PATH] drop    --id T-### --quote "<owner words>"
   task_ledger.py [--file PATH] reopen  --id T-###
-  task_ledger.py [--file PATH] next [--check]
-  task_ledger.py [--file PATH] status
+  task_ledger.py [--file PATH] next [--check] [--resolved N[,N...]]
+  task_ledger.py [--file PATH] status [--resolved N[,N...]]
   task_ledger.py [--file PATH] reconcile --transcript-asks FILE
   task_ledger.py [--file PATH] defer   --id T-### --question "<q>" (--default "<choice taken>" | --park)
   task_ledger.py [--file PATH] questions
@@ -137,6 +137,10 @@ and otherwise falls back to the oldest open row.
 `next --check` is the loop's drain test: same output, but exit 3 (DRAINED) when no
 non-gated row is left (only done, dropped or blocked/parked rows remain), else 0.
 A self-paced loop ends only on exit 3; a parked item never keeps it alive.
+After each merge, pass the merged numbers: `next --check --resolved 12,13` (also on
+`status`) prints `<id> blocked on #12, which is resolved: re-check` for a blocked row
+whose evidence names `#12` or `PR 12` as a whole word, and returns 0 instead of 3 so
+that row is re-read before the loop stops. Offline: the caller supplies the numbers.
 Exit 3 does NOT mean the owner has nothing outstanding: blocked rows and pending
 deferred questions are still printed, so a caller reports them on drain.
 `defer` records a question for an absent owner in `QUESTIONS.jsonl` (same
@@ -584,6 +588,31 @@ def status_summary(rows: list):
     return (OK if not unresolved else WARN), lines
 
 
+def resolved_blocks(rows: list, resolved: list) -> list:
+    """Re-check lines for blocked rows whose evidence names a resolved number. Pure.
+
+    `resolved` holds tracker numbers the caller already has (merged pull
+    requests, closed issues). A match is `#N` or `PR N` as a whole word, so
+    `#120` never matches 12. Offline: the ledger never asks a tracker.
+    """
+    out = []
+    for r in rows:
+        if r["status"] != "blocked":
+            continue
+        for n in resolved:
+            if re.search(rf"(?<!\w)(?:#|PR\s+#?){n}(?!\w)", r["evidence"], re.I):
+                out.append(f"{r['id']} blocked on #{n}, which is resolved: re-check")
+                break
+    return out
+
+
+def _numbers(text: str) -> list:
+    try:
+        return [int(x) for x in text.split(",") if x.strip()]
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"--resolved wants numbers like 12,13, got {text!r}")
+
+
 def reconcile_missing(rows: list, asks: list) -> list:
     """Owner asks with no near-duplicate row in the ledger (any status). Pure."""
     return [ask for ask in asks if find_duplicate(rows, ask) is None]
@@ -838,7 +867,11 @@ def main(argv: list = None) -> int:
 
     p_next = sub.add_parser("next", help="print the single next row: doing first, then priority, then oldest open")
     p_next.add_argument("--check", action="store_true", help="exit 3 when drained (no doing/open row)")
-    sub.add_parser("status", help="print counts + unresolved rows")
+    p_next.add_argument("--resolved", type=_numbers, default=[], metavar="N[,N...]",
+                        help="merged PR / closed issue numbers: blocked rows citing them are re-checked, not drained")
+    p_status = sub.add_parser("status", help="print counts + unresolved rows")
+    p_status.add_argument("--resolved", type=_numbers, default=[], metavar="N[,N...]",
+                          help="merged PR / closed issue numbers: print blocked rows citing them")
     p = sub.add_parser("defer", help="record a question for an absent owner; keep working (default) or park the item")
     p.add_argument("--id", required=True)
     p.add_argument("--question", required=True)
@@ -907,7 +940,10 @@ def main(argv: list = None) -> int:
                 print(f"created: {row['created']} source: {row['source']}")
             if pending:
                 print(f"questions pending: {len(pending)} (batch for the owner: `questions`)")
-            return DRAINED if args.check and row is None else OK
+            recheck = resolved_blocks(rows, args.resolved)
+            for line in recheck:
+                print(line)
+            return DRAINED if args.check and row is None and not recheck else OK
 
         if args.cmd == "defer":
             with _locked(path, exclusive=True):
@@ -954,7 +990,7 @@ def main(argv: list = None) -> int:
             with _locked(path, exclusive=False):
                 rows = _read_rows(path)
             code, lines = status_summary(rows)
-            for line in lines:
+            for line in lines + resolved_blocks(rows, args.resolved):
                 print(line)
             return code
 
@@ -1265,6 +1301,27 @@ def _selftest() -> int:
             main(["--file", f_path, "done", "--id", "T-001", "--evidence", "#1"])
             rc_done = main(["--file", f_path, "next", "--check"])
         check("next-check-drained-when-only-done", rc_done == DRAINED, str(rc_done))
+
+        # -- I/O: `--resolved N` re-opens the drain test for a block citing a landed item.
+        for tag, ev in (("hash", "waits on #12"), ("pr", "waits on PR 12"), ("big", "waits on #120")):
+            os.mkdir(os.path.join(tmpdir, "r" + tag))
+            r_path = os.path.join(tmpdir, "r" + tag, "R.md")
+            outs = []
+            with contextlib.redirect_stdout(io.StringIO()):
+                main(["--file", r_path, "add", "--ask", "Ship the thing"])
+                main(["--file", r_path, "block", "--id", "T-001", "--party", "Vendor", "--evidence", ev])
+            for argv in (["next", "--check", "--resolved", "12"], ["next", "--check", "--resolved", "13"],
+                         ["next", "--check"], ["status", "--resolved", "12"]):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc_r = main(["--file", r_path] + argv)
+                outs.append((rc_r, buf.getvalue()))
+            line = "T-001 blocked on #12, which is resolved: re-check"
+            hit = tag != "big"
+            check(f"resolved-hit[{tag}]", (outs[0][0] == OK and line in outs[0][1]) == hit and (hit or outs[0][0] == DRAINED), str(outs[0]))
+            check(f"resolved-miss[{tag}]", outs[1][0] == DRAINED and "resolved" not in outs[1][1], str(outs[1]))
+            check(f"resolved-flag-absent-unchanged[{tag}]", outs[2][0] == DRAINED and "resolved" not in outs[2][1], str(outs[2]))
+            check(f"resolved-status-line[{tag}]", (line in outs[3][1]) == hit, str(outs[3]))
 
         # -- I/O: defer --park via the CLI writes both files; `next` skips the
         #    parked item and reports the pending count; `questions` exits 1.

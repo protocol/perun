@@ -31,8 +31,18 @@ RULES (own set; each is a heuristic over source text, not a rendered-page check)
   zoom-blocked       viewport meta with user-scalable=no or maximum-scale=1
   html-lang          <html> with no lang attribute
   input-label        form control with no id, aria-label, aria-labelledby, title or wrapping label
-  no-reduced-motion  @keyframes/animation with no prefers-reduced-motion query in the file
+  no-reduced-motion  @keyframes/animation (.css/.html) with no literal "prefers-reduced-motion" in the file; or CSS
+                     scroll-behavior: smooth, JS behavior: 'smooth' or .animate( with no case-insensitive
+                     reduced-?motion anywhere in the file
   dead-link          <a href="#"> or javascript:void(0)
+  emoji-icon         first text of a <button> or <h1>-<h6> is an emoji (U+1F300-1FAFF, U+2728) and the element has no
+                     aria-label or aria-labelledby (an emoji inside <span aria-hidden="true"> is not first text)
+  transition-all     transition-all/`transition: all` where the same class string or CSS rule also draws a focus ring
+  live-figure        literal number beside now/online/active/editing/viewing, or a static "as of"/"last updated" date,
+                     in JSX/HTML text only (never {expr}); skips *.stories.*, *.test.*, *.spec.*, __mocks__/, fixtures/
+
+`--hook` reports only the rules that existed before emoji-icon, transition-all, live-figure and the widened
+no-reduced-motion symptoms, until a precision sample on real repos clears the new ones.
 
 TOKENS. `--tokens FILE` (any text file; every hex in it is allowed), else the nearest tokens.css,
 tokens.json or design-tokens.json found walking up from each linted file (stops at the nearest .git; with
@@ -194,8 +204,18 @@ def ring_bases(text):
     return out
 
 
-def lint_text(text, ext, tokens=None):
-    """Findings [(line, rule, message)] for one file's text; tokens is a set of normalised hexes or None."""
+EMOJI = re.compile("[\U0001F300-\U0001FAFF\u2728]")
+SMOOTH = re.compile(r"scroll-behavior\s*:\s*smooth|behavior\s*:\s*['\"]smooth['\"]|\.animate\(", re.I)
+STR = re.compile(r"\"[^\"\n]*\"|'[^'\n]*'|`[^`]*`")
+FOCUS_FX = re.compile(r"(?<![\w-])focus(?:-visible|-within)?:(?:[\w-]+:)*(?:ring(?!-0\b)|shadow(?!-none\b)|outline-(?!none\b|hidden\b|0\b|offset|dashed|dotted|double)[\w./\[\]#-]+)")
+LIVE = re.compile(r"\b\d[\d,.]*\+?\s*(?:\w+\s+)?(?:now|online|active|editing|viewing)\b|\b(?:now|online|active|editing|viewing)\s*:?\s*\d"
+                  r"|\b(?:as of|last updated)\b[^<>]{0,20}?(?:\d{4}|\d{1,2}[/-]\d{1,2}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d)", re.I)
+LIVE_SKIP = re.compile(r"\.(?:stories|test|spec)\.|(?:^|/)(?:__mocks__|fixtures)/")
+
+
+def lint_text(text, ext, tokens=None, path="", new=True):
+    """Findings [(line, rule, message)] for one file's text; tokens is a set of normalised hexes or None.
+    new=False drops emoji-icon, transition-all, live-figure and the widened no-reduced-motion symptoms (--hook)."""
     text = blank(text)
     line_of = line_finder(text)
     f = []
@@ -230,18 +250,39 @@ def lint_text(text, ext, tokens=None):
             for m in HEX.finditer(v):
                 if norm(m.group(1)) not in tokens:
                     f.append((line, "off-token-hex", f"#{m.group(1)} is not in the tokens file"))
+        fx = d.get("box-shadow", "none") != "none" or d.get("outline", "none") not in ("none", "0", "0px")
+        if new and ":focus" in sel and fx and re.search(r"(?<![\w-])all(?![\w-])", d.get("transition", d.get("transition-property", ""))):
+            f.append((line, "transition-all", "transition: all also animates the focus ring; list the properties"))
+    if new and ext != ".css":
+        for m in STR.finditer(text):
+            if re.search(r"(?<![\w-])transition-all(?![\w-])", m.group(0)) and FOCUS_FX.search(m.group(0)):
+                f.append((line_of(m.start()), "transition-all", "transition-all also animates the focus ring; list the properties"))
     for i, l in enumerate(text.split("\n"), 1):
         if "bg-clip-text" in l and "bg-gradient" in l:
             f.append((i, "gradient-text", "gradient fill clipped to text hurts legibility; use a solid colour"))
     m = first_motion(text) if ext in (".css", ".html", ".htm") else None
     if m and "prefers-reduced-motion" not in text:
         f.append((line_of(m.start()), "no-reduced-motion", "animation with no prefers-reduced-motion fallback"))
+    elif new and not re.search(r"reduced-?motion", text, re.I) and (m := SMOOTH.search(text)):
+        f.append((line_of(m.start()), "no-reduced-motion", "smooth scroll or animation with no reduced-motion fallback"))
+    if new and ext != ".css" and not LIVE_SKIP.search(path.replace("\\", "/")):
+        jt = text
+        while (n := re.sub(r"\{[^{}]*\}", lambda x: re.sub(r"[^\n]", " ", x.group(0)), jt)) != jt:
+            jt = n
+        for m in re.finditer(r">([^<>]+)<", jt):
+            if (k := LIVE.search(m.group(1))):
+                f.append((line_of(m.start(1) + k.start()), "live-figure", "hard-coded live figure: confirm a data source"))
     prev = labels = 0
     for m in TAG.finditer(text):
         closing, name, a = m.group(1), m.group(2), m.group(3)
         if jsx and name != name.lower():
             continue
         name, line = name.lower(), line_of(m.start())
+        if new and (name == "button" or re.fullmatch(r"h[1-6]", name)) and not closing and not re.search(r"(?<![\w-])aria-label(?:ledby)?\s*=", a):
+            e = text.find("<", m.end())
+            first = text[m.end():e if e >= 0 else len(text)].lstrip()[:1]
+            if first and EMOJI.match(first):
+                f.append((line, "emoji-icon", "emoji as icon: screen readers announce it; wrap the emoji in <span aria-hidden=\"true\"> and keep a text label"))
         if name == "label":
             labels += -1 if closing else 1
         if closing:
@@ -285,7 +326,7 @@ def files(paths):
             raise FileNotFoundError(p)
 
 
-def lint_paths(paths, tokens_file=None):
+def lint_paths(paths, tokens_file=None, new=True):
     out, cache = [], {}
     for p in files(paths):
         tf = Path(tokens_file) if tokens_file else find_tokens(p.resolve())
@@ -293,7 +334,7 @@ def lint_paths(paths, tokens_file=None):
             continue
         if tf is not None and tf not in cache:
             cache[tf] = hexset(tf)
-        for line, rule, msg in lint_text(p.read_text(errors="replace"), p.suffix, cache.get(tf)):
+        for line, rule, msg in lint_text(p.read_text(errors="replace"), p.suffix, cache.get(tf), p.as_posix(), new):
             out.append({"path": str(p), "line": line, "rule": rule, "message": msg})
     return out
 
@@ -323,7 +364,7 @@ def main(argv):
         elif not paths:
             print("usage: lint_ui_slop.py [--json] [--tokens FILE] PATH... | --hook", file=sys.stderr)
             return 1
-        found = lint_paths(paths, tokens)
+        found = lint_paths(paths, tokens, not hook)
     except (OSError, ValueError) as e:
         print(f"lint_ui_slop: {e}", file=sys.stderr)
         return 1

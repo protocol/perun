@@ -18,9 +18,8 @@ optimizes for confidence-per-test, fits an I/O- and UI-heavy app where unit
 tests would mostly re-test mocks). A heavily skewed suite (e.g. 90% e2e,
 near-zero unit) with **no stated philosophy anywhere in the repo** is a
 finding — the same way this skill already treats an undocumented architecture
-as the finding, not the architecture's shape. Neither shape is "correct" in
-the abstract; require the project to name which one it follows (or an
-explicit third choice), not which one this review prefers.
+as the finding, not the architecture's shape. Require the project to name
+its shape (or an explicit third choice), not the one this review prefers.
 
 ## The test taxonomy (apply what fits)
 
@@ -48,10 +47,10 @@ explicit third choice), not which one this review prefers.
   assertion, or a bug already fixed by an unrelated recent change can all make
   a test that *looks* like it exercises the defect pass on the old code too,
   silently. Before accepting a fix + regression test, require one of: the test
-  actually run against the pre-fix commit/branch, showing red-then-green; or,
-  when checking out the old code is impractical, a **temporary revert of only
-  the fix's logic** (never the test) with the test re-run to confirm red, then
-  the revert undone. A report or PR body that only asserts the test "would
+  actually run against the pre-fix commit/branch, in a throwaway tree
+  (`testing-situational.md`), showing red-then-green; or, when that is
+  impractical, a short **revert of only the fix's logic** (never the test),
+  re-run red, then undone. A report or PR body that only asserts the test "would
   have caught it," with neither run executed, is `unverified` — treat it the
   same as an untested fix.
 - **Security** — injection (SQL/XSS/command), authz/IDOR, SSRF, and — for LLM
@@ -77,8 +76,7 @@ explicit third choice), not which one this review prefers.
   condition and asserts the fallback branch's *output* is correct** — not merely
   that it doesn't crash, and not merely that a fired-counter incremented. The code
   path you never run is the one that silently rots: an unexercised fallback gets
-  broken by an unrelated edit with no red test, invisible until the real dependency
-  fails in production. A past game-day / chaos exercise (`release-engineering.md`)
+  broken by an unrelated edit with no red test. A past game-day / chaos exercise (`release-engineering.md`)
   proves the infra path ran **once**; it is not a substitute for a repo-owned
   regression test that keeps the branch honest on every future change.
 - **Probe the real function on the real fixture before pinning an expected
@@ -89,8 +87,7 @@ explicit third choice), not which one this review prefers.
   Confirming a checker catches a defect by running it on the fixture and
   copying its own output as `expected` is circular: the test can only ever
   agree with whatever the checker currently does, so a real defect ships baked
-  into its own expected value and the test passes forever, unable to catch it
-  (the failure mode: a self-referential oracle hid a real defect). This scopes
+  into its own expected value and the test passes forever, unable to catch it. This scopes
   the probe-the-real-function bullet above to *already-trusted* behavior — it
   never licenses generating a detector's own regression oracle from itself.
   Build the oracle independently: a hand-verified fixture, a planted defect
@@ -132,6 +129,8 @@ explicit third choice), not which one this review prefers.
   import. Sanitize the environment passed to any spawned subprocess down to an
   explicit allowlist — children inherit the full parent env by default, which
   both leaks secrets and lets a test operate on real shared state.
+  Clearing env vars does not isolate code that reloads an env file at call
+  time; point the loader at an empty temp file or stub it.
 - **Randomized test order + a logged seed.** A suite that always runs in file / declaration
   order can pass not because its tests are independent but because they always run the one
   order that happens to work — hiding inter-test state pollution (a module-level cache, a

@@ -139,6 +139,12 @@ Phase 5 can state, per unit, **who actually covered it — finder id *and* lead-
 — the "no silent caps" principle applied to the fan-out's own completeness, not
 only to sampling inside a unit.
 
+**Build the to-read list from tracked files minus transcript-verified reads.** A lane's report that it read a file
+is never an input: count a file read only when a tool call in that lane's transcript opened it or a content-mode Grep returned
+its lines. After each wave re-run the subtraction and dispatch the remainder until it is empty or each leftover
+has a stated reason (generated, binary, vendored). Report the count of files with no verified read beside the
+findings. `.claude/skills/deep-code-review/scripts/read_coverage.py --repo . --transcript <jsonl>` prints that subtraction.
+
 - **A collision check reads a PR's file list *paginated*, never `gh … --json files` (100-file
   cap).** `gh pr view/list --json files` silently truncates a PR's file list (**100 files** on the current `gh`
   client — an open client-side bug, `cli/cli#13338`, not the REST API's documented page limit) — no error, no
@@ -527,6 +533,16 @@ the fan-out's *shape***, reported **once** with a remedy — not one finding per
 - **Keep a documented one-command local full suite,** and require the **labelled full
   run** before merging an app change — the cheap gate speeds iteration without becoming
   the merge bar.
+- **Before a fix lane pushes, list the CI jobs its diff will fire.** Run
+  `python3 .claude/skills/deep-code-review/scripts/ci_cost_advisor.py <repo-dir> --diff <base>`,
+  with `<base>` the branch the PR targets, such as `origin/development`: `branches:` filters are
+  matched against it, and a sha or tag base tags each job such a filter gates
+  `(branches: unchecked)`. Every `pull_request` job the committed diff triggers (path filters
+  applied) prints with its `run:` lines; a job that builds an image, starts containers or has
+  `services:` is tagged `[runtime]`. Workflows on `push`, `merge_group` or `workflow_run` are only
+  named. Run each listed job locally, or name it `left to CI` under the PR body's `How to verify`;
+  a green unit run proves nothing about a `[runtime]` job, so a Dockerfile-only fix can pass every
+  local test and still break the image job.
 - **One canonical path→gate manifest when more than one surface routes by path.** CI `paths:`
   filters, a pre-push/pre-commit hook's file scoping, and the local suite's "which gates for
   which files" each encode the *same* **path→required-gates** map (which globs are gated areas and
@@ -541,6 +557,11 @@ the fan-out's *shape***, reported **once** with a remedy — not one finding per
   drift that drops a **security/privacy or correctness** gate on any surface inherits its severity
   from the gate-coverage / confidentiality canon (like the fail-open filter above), **not** this
   cost section's *Medium at most*; the pure cost/DX residue is Medium.
+  A hook's fast **pre-scan** is a surface too: it calls the gate's **own per-file function** on each
+  staged path under its **real name** (never the whole diff as one blob under a placeholder name) and
+  reads its config (allowlist, exemptions) from the tree being committed (the index, e.g.
+  `git show :path`), never a parallel copy or another checkout; a pre-scan verdict that differs
+  from the gate's on the same change is the finding (false refusals, or a hit let through).
 
 **State the residual risk — not optional.** Staged CI trades **coverage for cost**:
 the cheap path-filtered gate **will not catch browser-only regressions** until the
@@ -571,3 +592,5 @@ shared-tree escape hatch.
 ### Dedupe across lanes before synthesis, and default a FULL review of an agent-layer service to four domain lanes
 
 Overlapping High findings from several lanes cost tokens in synthesis, so run one shared dedup step (merge by location and root cause) before the orchestrator re-verifies. For a FULL review of a service with an agent layer, four domain lanes (security, AI, cost, privacy/CI) are a good default: one field run produced five High findings across them with little overlap. Also require the review prompt to list every call site of a changed pattern, each marked covered or uncovered, and a per-diff independent review pass before hand-off.
+
+**Measure in the gate's kind of checkout.** A timing or size measurement recorded against a commit runs in a fresh worktree at that commit, the same kind of checkout the gate ran in. A long-lived checkout can match the commit but not the installed dependencies or build leftovers: after a merge train adds a dependency the install is stale, and an old dev server leaves generated route types for pages that no longer exist. Failures are the lucky case; a stale install that still builds yields a number for a dependency set the gate never ran. Where a fresh worktree is impossible, run a preflight first: compare the installed lockfile snapshot with the committed lockfile (npm keeps a hidden `.package-lock.json` inside the installed modules folder), reinstall on any difference, delete framework-generated dev artifacts before a production build, and print the result next to the measurement; `scripts/measure_preflight.py [--root DIR] [--dev-types DIR]` exits 1 on a lockfile-snapshot difference, an unreadable snapshot or an existing dev-types dir, and prints the scope-limit line to copy into the row. An audit row measured without a passing preflight says so in its scope limit. Row format: one line per measurement, starting `measurement:`, carrying `preflight: PASS` or the exact line `scope-limit: measured without a passing preflight`; `scripts/measure_preflight.py --check-rows FILE` exits 1 naming each row with neither.

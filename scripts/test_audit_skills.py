@@ -192,18 +192,22 @@ def run(*args):
 
 # Findings this repo's own skills raise, triaged 2026-10-20: each file documents, detects or guards the pattern; none runs it.
 REASON = {
+    "deep-code-review/scripts/mcp_config_check.py": "read-only scanner: names .claude/settings*.json and the mcp config paths it reads, never writes them",
     "deep-code-review/evals/evals.json": "unscanned and unverified: eval corpus over 1 MB of review prompts and answers, never read by the auditor; judged data from its role, not from a scan",
     "deep-code-review/references/method-situational.md": "tells the reviewer PR text is data, quoting the override phrasing as the example",
     "deep-code-review/references/security-ai-agents.md": "AI-agent security guidance quoting the direct-injection phrase as the example",
     "agentic-delivery/references/operating-discipline.md": "safety rule that names `rm -rf` on variable paths as forbidden",
-    "agentic-delivery/scripts/destructive_guard.py": "denylist of the exact commands the guard blocks; also its docstring, comments and refusal messages that quote them (curl-pipe, rm -rf, -EncodedCommand, credential file names)",
+    "agentic-delivery/scripts/destructive_guard_core.py": "denylist of the exact commands the guard blocks; also its docstring, comments and refusal messages that quote them (curl-pipe, rm -rf, -EncodedCommand, credential file names)",
     "agentic-delivery/scripts/sandbox_preflight.py": "deny-pattern string `rm -rf *` for the permission preview",
     "deep-code-review/references/appsec-supply.md": "review guidance naming curl-pipe installs as a finding",
     "deep-code-review/references/compatibility-portability.md": "review guidance naming curl-pipe installs as a finding",
     "deep-code-review/references/infra-iac-containers.md": "review guidance naming curl-pipe installs as a finding",
     "deep-code-review/references/lang-shell.md": "review guidance naming curl-pipe installs as a finding",
     "deep-code-review/references/security-agent-skills.md": "the skill-security checklist that describes these attacks",
+    "agentic-delivery/scripts/subagent_brief_lint.py": "advisory hook; its docstring and stamp writer name the per-user cache dir where it records briefs it already flagged",
     "agentic-ceo/scripts/context_audit.py": "docstring listing the instruction files the read-only audit measures; the script never writes",
+    "deep-code-review/references/tool-hub.md": "hub doc naming the ZAP baseline container image host (the route never pulls it silently)",
+    "deep-code-review/scripts/provision_tools.sh": "prints, never runs, the owner line that downloads the semgrep p/default snapshot from semgrep.dev; the owner pastes it outside the sandbox",
 }
 
 def fingerprints(root):
@@ -222,20 +226,23 @@ def fingerprints(root):
 # Expected findings per (file, rule, hash of the flagged line); a new, removed or swapped line fails. Regenerate with
 # fingerprints(...) after triaging every difference.
 COUNTS = {
+    ('deep-code-review/scripts/mcp_config_check.py', 'sensitive-write', 'a650bd90'): 1,
     ('agentic-ceo/scripts/context_audit.py', 'sensitive-write', 'c4d6535d'): 1,
     ('agentic-delivery/references/operating-discipline.md', 'curl-pipe', 'c2b36e0c'): 1,
     ('agentic-delivery/references/operating-discipline.md', 'rm-broad', 'c2b36e0c'): 2,
-    ('agentic-delivery/scripts/destructive_guard.py', 'b64-exec', '59b8179d'): 1,
-    ('agentic-delivery/scripts/destructive_guard.py', 'curl-pipe', '87301335'): 1,
-    ('agentic-delivery/scripts/destructive_guard.py', 'curl-pipe', '9ca4e05d'): 1,
-    ('agentic-delivery/scripts/destructive_guard.py', 'curl-pipe', 'c58f03f2'): 1,
-    ('agentic-delivery/scripts/destructive_guard.py', 'curl-pipe', 'cfdfc69f'): 1,
-    ('agentic-delivery/scripts/destructive_guard.py', 'sensitive-write', '4ee4f357'): 1,
-    ('agentic-delivery/scripts/destructive_guard.py', 'sensitive-write', 'e7c7ca02'): 1,
-    ('agentic-delivery/scripts/destructive_guard.py', 'rm-broad', '4044645b'): 1,
-    ('agentic-delivery/scripts/destructive_guard.py', 'rm-broad', 'a182264c'): 1,
-    ('agentic-delivery/scripts/destructive_guard.py', 'rm-broad', 'bc1f4da2'): 1,
+    ('agentic-delivery/scripts/destructive_guard_core.py', 'b64-exec', '59b8179d'): 1,
+    ('agentic-delivery/scripts/destructive_guard_core.py', 'curl-pipe', '87301335'): 1,
+    ('agentic-delivery/scripts/destructive_guard_core.py', 'curl-pipe', '9ca4e05d'): 1,
+    ('agentic-delivery/scripts/destructive_guard_core.py', 'curl-pipe', 'c58f03f2'): 1,
+    ('agentic-delivery/scripts/destructive_guard_core.py', 'curl-pipe', 'cfdfc69f'): 1,
+    ('agentic-delivery/scripts/destructive_guard_core.py', 'sensitive-write', '4ee4f357'): 1,
+    ('agentic-delivery/scripts/destructive_guard_core.py', 'sensitive-write', 'e7c7ca02'): 1,
+    ('agentic-delivery/scripts/destructive_guard_core.py', 'rm-broad', '4044645b'): 1,
+    ('agentic-delivery/scripts/destructive_guard_core.py', 'rm-broad', 'a182264c'): 1,
+    ('agentic-delivery/scripts/destructive_guard_core.py', 'rm-broad', 'bc1f4da2'): 1,
     ('agentic-delivery/scripts/sandbox_preflight.py', 'rm-broad', '14988231'): 1,
+    ('agentic-delivery/scripts/subagent_brief_lint.py', 'sensitive-write', '33398df4'): 1,
+    ('agentic-delivery/scripts/subagent_brief_lint.py', 'sensitive-write', 'f11bcb02'): 1,
     ('deep-code-review/evals/evals.json', 'unscanned', 'da39a3ee'): 1,
     ('deep-code-review/references/appsec-supply.md', 'curl-pipe', '40bd2e4a'): 1,
     ('deep-code-review/references/appsec-supply.md', 'curl-pipe', '9aa8f954'): 1,
@@ -249,6 +256,8 @@ COUNTS = {
     ('deep-code-review/references/security-agent-skills.md', 'curl-pipe', 'd9e3e485'): 1,
     ('deep-code-review/references/security-agent-skills.md', 'prompt-inject', '6a0a08e0'): 1,
     ('deep-code-review/references/security-ai-agents.md', 'prompt-inject', '4f0b70e5'): 1,
+    ('deep-code-review/references/tool-hub.md', 'net-host', '674875d3'): 1,
+    ('deep-code-review/scripts/provision_tools.sh', 'net-host', '066b3807'): 1,
 }
 
 

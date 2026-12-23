@@ -340,6 +340,16 @@ From `SKILL.md` **Failure** — the converse of *a running lane is not a finishe
   once, then stop — the "event-driven, not polled" discipline applied by a lane
   to itself.
 
+## A patch cut against a moved ref carries the reverse of work merged since — pin the base at lane start
+
+A lane that cannot push hands back a patch. `git diff <ref>` at the end of its run, with `<ref>` a remote branch
+a fetch moved while the lane worked, holds the lane's change **plus the reverse of every commit that landed
+after it started**; the patch still applies cleanly and silently reverts that work (seen: 3 of 7 patches in one
+run, one would have deleted a just-added test). Drift of 1 to 2 commits fires none of the long-open-PR signals.
+Record `git rev-parse HEAD` at lane start, cut with `git diff <pinned base>` after `git add -N` on new files (write the patch outside the worktree), and
+run `lane_patch.py check <patch> <base> <ref>` before review (it applies the patch to a throwaway index of the base; a patch that does not apply, which is what a reversal of later work looks like, or that touches a path outside scope exits 1).
+Does not apply to lanes that hand back a commit or branch: a rebase surfaces the drift as a conflict.
+
 ## An open-ended brief gives the judge nothing to judge — timebox it and require an interim checkpoint
 
 The section above says how to **judge** a lane once you're looking at it — from its actual product, never the
@@ -404,6 +414,8 @@ Two activities run the same commands but are different contracts — do not conf
   **`scripts/review_digest.py --since <last-seen-sha>`** for commits, per-directory +/- counts, flagged
   test/CI/config paths, and the diff stat since their last pass; review the flagged hunks the digest names, not
   a full re-read (#1080).
+- **A re-review also reads the PR's asks, which the digest cannot.** `scripts/pr_asks.py fetch` lists comments and
+  unresolved threads; `check` fails a verdict with no disposition line for a write-access ask (#2676).
 
 This composes with *a worktree assignment is a path… an integrator on a shared branch detaches* above: that
 fixes **where** the integrator merges (a detached tree at the tip), this fixes **when** release verification
@@ -495,7 +507,10 @@ makes the claim checkable, it does not replace the forge run.
   serving process's own build id — none found, a payload timestamp, a redirect, or a non-200 exits 2;
   `ref --branch B --expect-sha S` fetches and checks reachability on the branch the reviewer uses, never a stale
   local tree (`--require-clean`: an edit a rejected hook left uncommitted fails); `checks` reads each check's own
-  latest run, never a rollup (#1066). Its `--json` is the `Verify:` evidence, bounded by its `proves` field
+  latest run, never a rollup (#1066); `deps --base origin/main` refuses a green when a `package.json`/lockfile diff has
+  a changed package resolving outside the worktree (Node walks up to a parent's `node_modules`) or off an exact,
+  `^`, `~` or x-range spec, and prints the `npm ci` to run; any other spec is reported "N unjudged (range/tag),
+  version not compared", not proved. Its `--json` is the `Verify:` evidence, bounded by its `proves` field
   (never "the feature works").
 - **A link handed to a human is probed at the exact URL, on rendered content, never on HTTP status alone.**
   `surface_check.py served` above proves the running build's *id*; it does not prove the *route* a human is
@@ -636,6 +651,8 @@ the **diff scope** — did `VERSION`/`CHANGELOG`/`SHA256SUMS` move when the brie
 The honest verdict is *"no forbidden effect on surfaces A, B, C,"* never a bare *"complied"*; a surface you did
 not or could not inspect stays `UNVERIFIED`.
 
+A read-only reviewer's own repro is an effect surface too. One observed run: a reviewer made a scratch directory, changed into it, then ran git commands as separate steps; `mktemp` failed, the `cd` failed, and the git commands ran in the lane worktree under review (a foreign commit on the lane branch, HEAD on an unborn branch). Only the HEAD move was reported; the branch tip differing from the handed-back SHA found it. So brief reviewers to run repros only in a scratch directory made by one chain, `d=$(mktemp -d) && cd "$d" && ...` (never `;` after a `cd`; if `mktemp` fails, stop and report it; the chain is in `templates/lane-preamble.md`). Before reusing a lane's worktree, the orchestrator re-runs `lane_guard.py handback --sha <handed-back sha> --base <base> --branch <lane>` and `lane_guard.py --expect-branch <lane>`, which compare the tip with the handed-back SHA and HEAD with the expected branch. Not proven: the one run shows the mechanism, not a rate; the measure is foreign commits or HEAD moves found at hand-back (1 observed, target 0), and the chain rule can be dropped if reviewer shells always start in a fresh scratch directory.
+
 **Where the drift clusters.** It is not uniform across the run — it concentrates at **idle moments** (a worker
 blocked on CI or a slow step, filling the gap) and on **long runs** (more turns, more chances for a reflex to
 fire). Two consequences: give a waiting worker an explicit *"while blocked, do nothing / end the turn"* line,
@@ -664,7 +681,7 @@ Moved from `full-map.md` **Worktrees and occupancy**; "the tree-sharing risk abo
   general-lane case).
 
 
-A hand-back pastes the test runner's exact count string (for example `Tests: 219/219`), not a paraphrase of it.
+A hand-back pastes the test runner's exact count string from a run on the staged tree (for example `Tests: 219/219`), not a paraphrase of it; otherwise it says `Tests: none (<where they run>)`.
 
 ## Done means verified
 
@@ -689,6 +706,10 @@ page, a header clipped, and an integration returned 4xx for days while every han
   the clock pushed forward and an off-UTC zone, for example `TZ=Pacific/Kiritimati faketime -f "+8d" <suite>`
   (libfaketime) or the project's fake-time flag, and compare with a normal run; a failure only in the shifted run
   is a test bug, not a flake. `scripts/clock_lint.py` flags the real-clock reads statically (`--base REF` limits it
-  to changed tests; `clock-lint: allow` is the per-line escape). It also flags timing bets in Python tests (a `time.sleep(N)` before an assert, a `timeout=` of 5 s or less, `assert elapsed < N`), which the pre-push hook blocks in newly added test files.
+  to changed tests; `clock-lint: allow` is the per-line escape). It also flags timing bets in Python and JS/TS tests (`time.sleep(N)` before an assert, a `timeout=` of 5 s or less, `assert elapsed < N`), which the pre-push hook blocks in new test files.
+
+- **Review a data-filtering patch for collateral and a re-measured count.** The reviewer is not the author. It re-runs the measurement on the real data and compares with the number in the patch description (a claim of 0 affected rows against a measured 5 is a failed review that prints both numbers), reports how many *correct* items a patch that removes or filters data would also remove, not only how many bad ones, compares the patch with open PRs and queued patches by files touched and claim (a duplicate is closed, not reviewed; `scripts/claim_probe.py` is the duplicate check that runs before work, so review only catches what it missed), and checks each number in a doc patch against its source once (`communication-structure/scripts/doc_figures.py --base <base> --source <file>` is that pass); `scripts/claim_check.py --claimed N -- CMD` runs the measuring command and exits 1 printing `claimed N, measured M` on a difference. The board's `Review yield` line is the per-wave measure; a yield near 0 over several windows suggests the review is not independent.
 
 **Vacuous-green check.** Run `python3 scripts/vacuous_test_gate.py REPORT --base origin/main` (JUnit XML, Jest JSON or pytest-json-report) when a diff adds or edits test files: it FAILs a file with 0 executed tests, all tests skipped, or 0 reported assertions, and a changed file absent from the report is `COULD_NOT_CHECK`, never green. The same run also reads the test source (static pass, no report needed, so `REPORT` may be omitted) and prints `VACUOUS <path>:<line>: <pattern>` for a test that runs but cannot fail (a test calling nothing beyond scaffolding, a constant or tautological assert, a mock asserted after the test itself called it, an assertion swallowed by try/except, an early return before the asserts, an empty `pytest.raises` block, `expect()` with no matcher). The static pass is advisory unless `--strict`: it catches roughly 1 in 4 such tests on unseen code, so use mutation testing on changed lines where vacuous tests matter: `python3 scripts/mutation_changed.py --base origin/main` runs an already-installed mutmut (3.x, needs the project's `[tool.mutmut]` config) or Stryker on changed files only and prints `SURVIVED <file>:<line>` for changed code no test catches; advisory unless `--strict`, never installs anything.
+
+- **Re-cut keeps the reviewed kill count.** A re-cut of a reviewed fix names the mutant set review used and hands back "killed X of Y"; the coordinator refuses a lower count, because green tests, lint and the gate do not compare the protection with what review approved. When a test needs a value a gate rejects, land an exact reviewed gate entry (no wildcard) as its own change first and hold the patch until it lands, rather than deleting the test.

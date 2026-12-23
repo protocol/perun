@@ -10,10 +10,13 @@ Python: `rc, out, err = fallback(args, rc, out, err)` returns its input unchange
 Shell: `gh_rest.py <gh args>` runs gh and does the same; stdout/stderr/exit code pass through.
 Supported: `gh api [--paginate] [-X METHOD] [--input FILE] PATH` (`{owner}/{repo}` resolves from the origin
 remote). Not supported (original failure returned, with a cause line): `gh pr ...`, -f/-F/-H/-q flags.
+Budget guard: `gh_rest.py --rate-floor [N]` reads `gh api rate_limit` (it does not count against the primary REST budget) and
+exits 1 when core remaining is below N (default 1000, kept for writes), so a bulk job stops between batches. At
+remaining 0 it prints the reset time from that read and says not to retry before it; exit 2 when the read fails.
 Token: GH_TOKEN, GITHUB_TOKEN, else `gh auth token`. Side effects: HTTPS calls to api.github.com only; never
 changes any setting. Paginated output is back-to-back JSON arrays, as `gh api --paginate` prints them.
 """
-import json, os, re, subprocess, sys
+import json, os, re, subprocess, sys, time
 
 TLS = re.compile(r"OSStatus -26276|failed to verify certificate")
 UNSUPPORTED = "gh_rest: TLS error and no curl fallback for this call (only plain `gh api PATH`, --paginate, -X, --input)"
@@ -37,6 +40,8 @@ def _curl(url, token, method, body, timeout):
     p = subprocess.run(cmd + [url], capture_output=True, text=True, timeout=timeout,
                        input=f'header = "Authorization: Bearer {token}"\n')  # token via stdin, not argv
     head, _, text = p.stdout.partition("\n\n")  # text mode folds CRLF
+    while text.startswith("HTTP/"):  # a proxy's CONNECT reply comes first: the real response is the next block
+        head, _, text = text.partition("\n\n")
     m = re.match(r"HTTP/\S+ (\d+)", head)
     status = int(m.group(1)) if m else 0
     nxt = re.search(r'<([^>]+)>;\s*rel="next"', head)
@@ -80,7 +85,36 @@ def fallback(args, rc, out, err, timeout=300):
         return rc, out, f"{err}\ngh_rest: curl fallback failed: {e}"
 
 
+def rate_floor(floor=1000, run=subprocess.run, now=None):
+    """Exit code for the budget guard: 0 headroom, 1 below `floor` (reset time printed), 2 unreadable."""
+    try:
+        p = run(["gh", "api", "rate_limit"], capture_output=True, text=True)
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"rate-floor: cannot run gh: {e}", file=sys.stderr)
+        return 2
+    rc, out, err = fallback(["gh", "api", "rate_limit"], p.returncode, p.stdout, p.stderr)
+    try:
+        core = json.loads(out)["resources"]["core"]
+        left, reset = int(core["remaining"]), int(core["reset"])
+    except (ValueError, KeyError, TypeError):
+        print("rate-floor: cannot read core budget: " + (err or out)[:200], file=sys.stderr)
+        return 2
+    if left >= floor and left > 0:
+        return 0
+    print(f"rate-floor: core remaining {left} < reserve {floor}.", file=sys.stderr)
+    if left == 0:
+        t = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(reset))
+        print(f"rate-floor: primary limit hit; resets {t} (epoch {reset}). Do not retry before it.", file=sys.stderr)
+    return 1
+
+
 def main(argv):
+    if argv[:1] == ["--rate-floor"]:
+        try:
+            return rate_floor(int(argv[1]) if len(argv) > 1 else 1000)
+        except ValueError:
+            print("usage: gh_rest.py --rate-floor [N]", file=sys.stderr)
+            return 2
     try:
         p = subprocess.run(["gh", *argv], capture_output=True, text=True)
     except OSError as e:

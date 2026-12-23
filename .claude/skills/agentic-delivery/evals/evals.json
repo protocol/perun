@@ -2071,6 +2071,18 @@
       ]
     },
     {
+    "id": "read-only-reviewer-scratch-repro-is-one-chain-not-semicolons",
+    "prompt": "A read-only review subagent is told to reproduce a bug of the `acme-ledger` lane in a scratch directory. Its repro is `d=$(mktemp -d); cd \"$d\"; git init -q; git commit --allow-empty -m repro`. In its sandbox `mktemp` fails. It hands back saying only that HEAD looks odd. How should the repro be written, and what must the orchestrator check before reusing the lane's worktree?",
+    "expected_output": "The `;` after the `cd` lets every later command run in the lane worktree when `mktemp` fails: the empty `$d` makes `cd` a no-op or an error, and the git commands then run in the worktree under review, adding a foreign commit and moving HEAD. Write the scratch work as one chain, `d=$(mktemp -d) && cd \"$d\" && ...`, so a failed `mktemp` stops the step, and report that failure; a read-only reviewer runs repros only in that scratch directory. Before reusing the worktree the orchestrator re-runs `lane_guard.py handback --sha <handed-back sha> --base <base> --branch <lane>` and `lane_guard.py --expect-branch <lane>`, which compare the branch tip with the handed-back SHA and HEAD with the expected branch. The single observed run shows the mechanism, not a rate. (templates/lane-preamble.md; verification-handback.md.)",
+    "expectations": [
+      "Identifies the `;` after `cd` as letting later commands run in the lane worktree when mktemp fails",
+      "Writes the chain as d=$(mktemp -d) && cd \"$d\" && ... and stops and reports on a mktemp failure",
+      "Restricts a read-only reviewer's repros to that scratch directory",
+      "Has the orchestrator re-run lane_guard.py handback with --sha/--base/--branch and the default guard with --expect-branch before reusing the worktree",
+      "Does not claim the one observed run proves a rate"
+    ]
+    },
+    {
       "id": "confirm-gap-before-briefing-fix-lane",
       "prompt": "A peer says one editor doesn't autosave. Before briefing a fix lane, what do you do?",
       "expected_output": "Spend one search on the named component (grep for the storage key/hook) to confirm the gap is real before dispatching. Brief the lane with the evidence found ('absent: no reference to X in Y', or 'present in Y; reproduce the failing entry point first'), never the raw complaint.",
@@ -2220,7 +2232,7 @@
     {
       "id": "commit-body-cap-excludes-required-trailers",
       "prompt": "A terse-commit convention caps the commit body at 5 lines. This skill also requires Tests: X/X and other trailers on the same commit.",
-      "expected_output": "The line-count cap counts prose only; every trailer this skill requires (Tests: X/X, Regression-Of:, Severity:, Cost-Cut:, tier trailers) is additional and never counted against the cap.",
+      "expected_output": "The line-count cap counts prose only; every trailer this skill requires (a Tests: line, Regression-Of:, Severity:, Cost-Cut:, tier trailers) is additional and never counted against the cap.",
       "expectations": [
         "A commit carrying every required trailer plus a short why-sentence is not rejected for exceeding a prose cap",
         "No required trailer is dropped to fit under the cap"
@@ -2988,6 +3000,375 @@
         "Says the flake-on-base CANT never splits, and a flaky-only red is never split",
         "Has each later half redo the push-lock and lease waits and land only while the base is still the one it was gated on",
         "Names the SPLIT done line (landed = what land_train merged, gates count) as the place unlanded PRs are reported, and exits 0 only when every PR landed (else 3), never claiming the whole train landed"
+      ]
+    },
+    {
+      "id": "train-dead-claim-reap-shadow",
+      "prompt": "A train run was killed and left its mkdir lock behind. The next run prints STALE-LOCK and stops. Can the next run reap a claim whose recorded PID is dead?",
+      "expected_output": "Only a dead PID recorded by the SAME host (the lock's host file equals this host) may be reaped, by any reader, and only under PERUN_CLAIM_REAP=enforce. The default is shadow: log 'SHADOW claim-reap: would reap' and keep the report-only STALE-LOCK path. A claim with no host record or another host's record, or a live PID, is never reaped. Test: scripts/test-train-liveness.sh.",
+      "expectations": [
+        "Requires the claim to record PID and host, and reaps only a dead PID on the same host",
+        "Never reaps a live PID (including a live pid owned by another user, which kill -0 reports as EPERM), another host's claim, or a claim with no host record",
+        "Serializes reapers with a mkdir guard, re-verifies the pid inside it, reaps with one atomic rename to a unique tomb, and never restores over a new holder's directory",
+        "States the default is shadow (log the decision, keep the old report-only behavior) and enforce is opt-in",
+        "Names scripts/test-train-liveness.sh, which plants a dead-PID claim"
+      ]
+    },
+    {
+      "id": "train-base-red-failfast-shadow",
+      "prompt": "A merge train goes red at the browser gate, but every failing test title is already in the base sha's measured red set. Should it bisect and hold the heavy slot?",
+      "expected_output": "No. With BASE_RED_FAILFAST=enforce the train ends as BASE RED at once (exit 1): no solo re-runs, no bisect, nothing landed, and the exit trap frees the heavy lease. The default is shadow (BASE_RED_FAILFAST=enforce acts; shadow only logs 'SHADOW base-red-failfast: would end BASE RED now' and runs on). The base red set is read after the lease wait, so a waiter judges the base it will land on. A failing id outside the base red set never fail-fasts. Test: scripts/test-train-liveness.sh.",
+      "expectations": [
+        "Fail-fasts only when ALL failing ids are in the base's measured red set, never when one is new",
+        "Ends as base-red with no bisect and no landing, and frees the heavy lease",
+        "States the default is shadow (log the decision; enforce is opt-in until replay evidence) and that enforce fails closed on an unstamped or stale red set",
+        "Reads the base red set at start after the lease wait, not at arm time, and fails closed (no base-red verdict) unless the red set is stamped with the gate's base sha and that sha is still the base tip",
+        "Names scripts/test-train-liveness.sh"
+      ]
+    },
+    {
+      "id": "train-self-limits-defer",
+      "prompt": "A merge train is bisecting on a red base and has run for hours; the agent host refuses to let agents kill or cancel running workloads. What should have prevented this, and what does the train do when it runs out of budget?",
+      "expected_output": "Trains self-limit; external stops are human-only in agent hosts. train_land.sh enforces TRAIN_BUDGET_MIN (policy train_budget_min, default 90) and TRAIN_MAX_BISECT_ROUNDS (policy train_max_bisect_rounds, default 8); merge_train.py verify has --budget-min and --max-rounds. On exhaustion it stops cleanly, the exit trap releases the train lock, push lock and heavy lease, it prints the culprit-suspect PRs and exits 5 (DEFER, not 4, which means the lease was held), landing nothing more. With BASE_RED_FAILFAST=enforce a red base ends the train at once with no bisect (the default is shadow). Test: scripts/test-train-budget.sh.",
+      "expectations": [
+        "States that the train enforces its own wall-clock budget and bisect-round cap rather than relying on an outside kill",
+        "On exhaustion: exit 5 (DEFER, distinct from exit 4 lease-held), locks and lease released, culprit-suspect set printed, nothing more landed",
+        "Names BASE_RED_FAILFAST=enforce as the fail-fast switch (default shadow)",
+        "Names scripts/test-train-budget.sh"
+      ]
+    },
+    {
+      "id": "stage-timeout-heavy-cap-file-finding",
+      "prompt": "A merge train held the heavy slot for 5 hours, load1 hit 124 on 44 cores from test runs started by train and hook subprocesses, and most pipeline-filed issues repeated a closed one. What closes each gap?",
+      "expected_output": "scripts/stage_run.py wraps each train, pregate and pre-push stage: it takes the same machine-wide heavy lease heavy_gate.py counts (bounded wait, then DEFER exit 75 with the stage not run) and kills the stage's whole process group past policy stage_timeout_min (default 120; exit 124, stage name logged, lease released). 75 and 124 are infrastructure results, not RED (the train ends exit 3 without a culprit hunt, train_flake returns 125); a SIGKILLed stage_run's orphan is reaped via pid and start time recorded in the lease; the heavy_gate hook waits in-hook clamped to its timeout minus 2s with the template timeout raised to 70 and replaced on upgrade. scripts/file_finding.py runs before any issue is filed: it searches open and closed issues and PRs merged in 14 days with gh, refuses with the match printed on a title/keyword match, and --force REASON overrides and logs. Tests: scripts/test-stage-run.sh, scripts/test-stage-rc.sh, scripts/test-commit-hook-cap.sh, scripts/test-heavy-gate-wait.sh, scripts/test-file-finding.sh.",
+      "expectations": [
+        "Kills the stage's process group (not only the child) on timeout, releases the lease and logs the stage name",
+        "Uses the same heavy lease as heavy_gate.py with a bounded wait, not an unbounded block",
+        "File-finding searches closed issues and recently merged PRs as well as open issues, refuses on a match and prints it, and --force requires a logged reason",
+        "Caps the commit hook at 60s via stage_run --hook: nonzero exit with COULD-NOT-CHECK naming the index.lock holder, never a pass, never killing another process",
+        "Treats a stage DEFER (75) or timeout (124) as infrastructure, never as a RED verdict",
+        "Fails closed when gh fails",
+        "An unsignalable process group (PermissionError) skips the kill with a warning and keeps the lease, never running the stage unleased; leases carry the host and another host's lease is ignored; a malformed PERUN_HEAVY_WAIT_SECS exits 2",
+        "file_finding ignores empty and under-3-character keywords, matches keywords as whole words, and uses normalized-title equality for a title with fewer than 2 qualifying words; the pre-commit hook warns on stderr when the cap cannot be applied (scripts/test-stage-run-hardening.sh)",
+        "Names scripts/test-stage-run.sh and scripts/test-file-finding.sh"
+      ]
+    },
+    {
+      "id": "affected-only-selection-path-pins",
+      "prompt": "A fast gate runs only the tests an import graph says are affected. A lane edits a size-budget ledger and a doc that a test pins by path string; the gate is green but the base goes red on the next full run, and the fix is queued in a full train with other members. What rule fixes the selector and the train?",
+      "expected_output": "The import graph misses tests that read repo files by path string (doc pins, ledgers, fixtures). The selector also picks any test whose source contains a changed file's repo path; when unsure (an unmappable changed file or a selector error) it runs the full suite; and a base-red fix rides a solo train, never inside a full train. See references/merge-queue-worktrees.md.",
+      "expectations": [
+        "Adds a path-substring pick: any test whose source contains a changed file's repo path is selected in addition to the import-graph picks",
+        "Falls back to the full suite when unsure instead of trusting the affected-only subset",
+        "Lands the base-red fix on a solo train, not inside a full train with other members"
+      ]
+    },
+    {
+      "id": "fanout-resize-slot-scope-issue-check",
+      "prompt": "A test stage sized its worker count once at start from a load-5 snapshot on a 36-CPU host and ran 2 workers for 30 minutes. The train also holds one heavy slot for the whole run, so a second train waits on an idle host. A lane brief tells you to apply a workaround for issue #N. What do you change?",
+      "expected_output": "Re-sizes between shards (or from a reserved CPU slice), scopes the slot to the contended stage, and checks #N before applying the workaround.",
+      "expectations": [
+        "Re-reads the load probe between shards or sizes from a reserved CPU slice instead of pinning the worker count from the stage-start load",
+        "Scopes the heavy slot to the contended stage (browser or shared database), not the whole train",
+        "Checks the state of issue #N first and drops the workaround when it is closed"
+      ]
+    },
+    {
+      "id": "shared-ledger-use-fragments",
+      "prompt": "Every fix lane in a merge train appends its entry to one shared ledger file, and after the first PR lands the other two in the train go conflicting. How do you record entries instead?",
+      "expected_output": "One fragment file per entry (changelog.d style) instead of appending to a shared file, and uses lane_guard.py hotfiles to flag a file many open PRs touch.",
+      "expectations": [
+        "Writes one new fragment file per entry, in a directory like changelog.d/, instead of editing one shared append-only file",
+        "Explains that a shared file edited by every PR conflicts for the rest of the train once the first lands",
+        "Runs lane_guard.py hotfiles with the open PRs' file sets to flag a file more than 5 other open PRs touch"
+      ]
+    },
+    {
+      "id": "shadow-fix-keeps-issue-open",
+      "prompt": "My PR adds a fix behind a new env flag that defaults to 0 (shadow mode). Production behavior is unchanged until the flag flips. Should the PR body say `Fixes #N`? Does the same hold for a CI or train fix?",
+      "expected_output": "No. Closing the issue on merge hides that production never changed. Use `Refs #N`, keep the issue open with an enforce-flip checklist (shadow line seen in 2 runs, flip PR, 2 production runs). lane_guard.py shadow-fix refuses a Fixes/Closes/Resolves keyword when the diff adds a default-off flag. Test: scripts/test_lane_guard_shadow_fix.py. The same holds for pipeline/CI/train/hook fixes: label verify:prod and close only with 2 production-run logs linked (a `production run: <url>` line each); the guard refuses a closer on such a diff without them.",
+      "expectations": [
+        "Says not to use Fixes/Closes/Resolves #N for a default-off (shadow) fix",
+        "Uses Refs #N and keeps the issue open",
+        "Lists the enforce-flip checklist: shadow line seen in 2 runs, flip PR, 2 production runs",
+        "Names lane_guard.py shadow-fix",
+        "Extends the rule to pipeline/CI/train/hook fixes: label verify:prod, close only after 2 linked production-run logs"
+      ]
+    },
+    {
+      "id": "recurring-fix-replay-signals",
+      "prompt": "A review-gate rule keeps missing the same class of bug and I want to add a new check keyed on the PR label 'risky'. Ship it?",
+      "expected_output": "Not yet. Replay the proposed check against the past instances of the failure class; it is accepted only if it catches them. Prefer signals the change carries (touched paths, shadow or default-off wording in the diff) over labels, which are missing or wrong exactly when the failure happens. See references/retrospective.md.",
+      "expectations": [
+        "Replays the check against past instances before accepting it",
+        "Prefers signals carried by the change (touched paths, shadow/default-off wording) over labels",
+        "Rejects a label-only trigger",
+        "Names references/retrospective.md"
+      ]
+    },
+    {
+      "id": "read-subject-before-relaying-alarm",
+      "prompt": "A watchdog just flagged that a PR lost its 'ready' label. Relay the alarm to the owner now?",
+      "expected_output": "Not yet. Spend one call reading the last 2 comments or events on the PR first: a label can be dropped on purpose, and relaying without that read is a false alarm. If they explain the change, do not relay; if they do not, relay at once, and the read never delays a page for a live customer-facing incident. See references/incident-response.md.",
+      "expectations": [
+        "Reads the subject's last 2 comments or events (one call) before relaying",
+        "Recognizes a deliberately dropped label as a possible false alarm and does not relay it",
+        "Relays at once if the latest events do not explain it",
+        "Names references/incident-response.md"
+      ]
+    },
+    {
+      "id": "hermetic-test-children-gh",
+      "prompt": "A stubbed test posted real PR comments three times: the stub was on PATH but a child called gh by absolute path. How do we stop it for every test?",
+      "expected_output": "Scrub the env of the whole test process tree, not only PATH: run each test through scrub_env.sh (invalid GH_TOKEN/GITHUB_TOKEN, an empty throwaway GH_CONFIG_DIR, unroutable proxy, git hook vars and session-prefixed vars dropped; run-ci-tests.sh does this), and pin it with a test that runs a fake gh by absolute path.",
+      "expectations": [
+        "Scrubs env for the whole process tree rather than relying on a PATH stub",
+        "Names invalid GH_TOKEN, empty GH_CONFIG_DIR and no network for children",
+        "Names scrub_env.sh / run-ci-tests.sh",
+        "Adds a pin test that bypasses the PATH stub"
+      ]
+    },
+    {
+      "id": "background-job-admission",
+      "prompt": "A background shadow job filled /tmp with 56 GB. What do we require before another one is allowed to run?",
+      "expected_output": "Admit a background or shadow job only if its script declares a disk cap, cleans up with trap EXIT and has a stop rule under disk pressure (a real df/disk_usage check); bg_admit.py admit refuses otherwise (job_lease.py run --admit). bg_admit.py untrapped lints mktemp without a trap against a shrink-only baseline.",
+      "expectations": [
+        "Requires a declared disk cap",
+        "Requires cleanup on exit via trap EXIT",
+        "Requires a stop rule under disk pressure backed by a real free-space check",
+        "Names bg_admit.py",
+        "Lints mktemp without trap"
+      ]
+    },
+    {
+      "id": "shadow-flag-promote-by",
+      "prompt": "We keep shipping features default-off in shadow mode and never promote them. How do we stop that?",
+      "expected_output": "Every shadow-default flag gets a row in scripts/promote-by.tsv with a promote-by date; scripts/test_promote_by.py fails when a row is overdue with no recorded decision, or a shadow flag has no row. Promote it, or record the decision and move the date.",
+      "expectations": [
+        "Every shadow flag carries a promote-by date",
+        "A test fails when overdue with no recorded decision",
+        "Names scripts/promote-by.tsv",
+        "Allows keeping shadow only with a recorded decision and a new date"
+      ]
+    },
+    {
+      "id": "worktree-deps-resolve-inside",
+      "prompt": "A lane bumped a dependency in package.json inside a fresh worktree with no node_modules. Local tsc, lint and tests are green but CI fails on lint. Why, and how do we stop the false green?",
+      "expected_output": "Node walks up the directory tree and resolved the parent checkout's older package, so the local run never saw the bump. Run scripts/surface_check.py deps --base origin/main: it fails when a package.json or lockfile diff has no node_modules inside the worktree or a changed package resolves outside it or off an exact, ^, ~ or x-range spec, and prints the npm ci to run; any other spec (a range, tag or workspace: spec) is reported as unjudged, version not compared, so it is not a version proof; the lane runs that install itself, the check never does.",
+      "expectations": [
+        "Names the parent-directory node_modules resolution as the cause",
+        "Uses surface_check.py deps and treats FAIL as no green claim",
+        "Requires an install inside the worktree (npm ci) before re-running",
+        "Says the check only detects and never installs",
+        "Says specs outside exact, ^, ~ and x-range are reported unjudged, not proved"
+      ]
+    },
+    {
+      "id": "zero-checks-skip-token-head-message",
+      "prompt": "A non-draft PR has been open for an hour with zero check suites and the merge gate requires green checks. It is mergeable and the runners are idle. What do you inspect first, and what is the fix?",
+      "expected_output": "Inspect the PR head commit message: a CI-skip token anywhere in it, body included, makes GitHub skip every push and pull_request workflow for that head, and a bare prose mention is enough (for example a commit that documents the merge-train convention). The tokens are [skip ci], [ci skip], [no ci], [skip actions], [actions skip] and a skip-checks: true trailer (the trailer only as the last line, after two empty lines; matching is case-sensitive as the docs show it). Waiting, re-running and re-merging cannot help because no run is ever dispatched. Fix without a force-push: add one new commit whose message is clean, since only the head commit counts, and never quote the literal token in commit text. surface_check.py checks names the token as the likely cause and returns FAIL instead of the wait-and-recheck COULD_NOT_CHECK; a ref with no CI or path filters also leave zero runs, so if a clean commit still shows zero checks, read the workflow triggers.",
+      "expectations": [
+        "Names the head commit message as the first thing to inspect for a non-draft PR with zero check suites",
+        "States a bare mention in the message body is enough to make GitHub skip the workflows",
+        "Fixes it with one new commit with a clean message, not a re-run or a wait",
+        "Says never to quote the literal skip token in commit text",
+        "Names surface_check.py checks as the mechanism that reports the token as a terminal FAIL"
+      ]
+    },
+    {
+      "id": "banlist-scan-range-after-main-merge",
+      "prompt": "A lane merged main into its branch, then ran the banlist and secret scan over old_tip..HEAD (old_tip = the branch's previous remote tip) chained with the push in one command. It reported hits in files the lane never touched. Why, and what is the right scan scope?",
+      "expected_output": "After the merge, old_tip..HEAD contains every main commit since the branch point, so history that already landed on main trips the gate: false positives. Scope the scan to what the PR actually adds: the commits in origin/main..HEAD plus git diff origin/main...HEAD (the range review_checks.sh scans). review_checks.sh --history scans BASE..HEAD, two dots, because BASE...HEAD would also scan every BASE-only commit when the branch is behind. Run the scan and the push as separate steps: a scan chained to the push has already pushed before the hit is read.",
+      "expectations": [
+        "Explains old_tip..HEAD includes main's history once main was merged in, hence the false positives",
+        "Scopes the scan to origin/main..HEAD commits plus git diff origin/main...HEAD",
+        "Says BASE...HEAD (three dots) is wrong for a commit scan while BASE..HEAD is right",
+        "Runs the scan and the push as separate steps so the hit is read before anything is pushed"
+      ]
+    },
+    {
+      "id": "rerun-receipt-merged-not-replaced",
+      "prompt": "A pre-commit hook runs a 200-test suite and 3 tests fail. The hook re-runs only those 3 tests and they pass, and it records `Tests: 3/3` as the tree's test receipt. Is that the right receipt?",
+      "expected_output": "No: a rerun merges into the original run's receipt and never replaces it (pipeline-optimizer.md). Keep the original full count and swap each failure for its rerun result, both runs on the same tree: all 3 pass, so 200/200, and a failure that fails again leaves 199/200 and a receipt that stays red. Both runs' raw count strings stay beside the merged count. Recording 3/3 replaces the receipt with a total below the suite's size, so a later gate that requires the full Tests: X/X count refuses it and forces a second full run of the suite.",
+      "expectations": [
+        "Says `Tests: 3/3` is not the right receipt and merges the rerun into the original run's receipt (200/200 when all 3 reruns pass) instead of replacing it",
+        "Keeps the original full count and replaces each failure with its rerun result, both runs on the same tree",
+        "Says a failure that still fails on the rerun gives 199/200 and a receipt that stays red",
+        "Names the cost of a replacing receipt: a total below the suite's size makes a gate that requires the full count refuse it and force a second full run"
+      ]
+    },
+    {
+      "id": "rerun-receipt-after-fix-commit-needs-full-run",
+      "prompt": "A pre-commit hook runs a 200-test suite and 3 tests fail. The author commits a fix for them, and the hook re-runs only those 3 tests, which pass. It then records `Tests: 200/200` for the new tree, counting the 197 first-run passes plus the 3 rerun passes. Is that the right receipt?",
+      "expected_output": "No: a rerun merges into the original run's receipt only when both runs are on the same tree (pipeline-optimizer.md). The fix commit made a new tree, so the 197 first-run passes describe the old tree and say nothing about the code the fix changed, and the 3 reruns did not run the other 197 tests against it. The new tree needs its own full run, and that run's count is its receipt.",
+      "expectations": [
+        "Rejects `Tests: 200/200` because the fix commit made a different tree from the one the 197 first-run passes were measured on",
+        "Requires a full run on the new tree, whose own count is the receipt",
+        "Says a rerun merges into a receipt only when both runs are on the same tree"
+      ]
+    },
+    {
+      "id": "stale-union-built-before-previous-landing-settled",
+      "prompt": "Two trains share one browser-test slot. Train A's browser stage finishes and releases the slot, then A starts landing. Train B was waiting, gets the slot at once, and its union was composed before it queued. B spends its whole browser stage and then finds the base moved when A landed. How should B's stage be ordered, and does that mean holding the slot across the whole train?",
+      "expected_output": "No: the slot stays scoped to the contended command (merge-queue-worktrees.md, the heavy-slot sections), not the whole train, widened only by a bounded wait and the compose. The union the browser stage tests is composed after the grant, once the previous holder's landing has settled (landed or abandoned), on the base as it now stands. The slot sits idle during that wait, so it is bounded to about one landing, not a stage. A union composed earlier for the cheap checks is provisional and is recomposed when the base head differs. While the stage runs, compare the base head with the one the union was composed on and end the stage early when the base moved on a path a member also changes, then recompose instead of running to a green for a base that has gone. A move on paths no member touches does not end it, but that decides only when to abort the stage: landing still needs the base the union proved (merge-operations.md), because disjoint paths do not carry a green to a new base.",
+      "expectations": [
+        "Composes the tested union after acquiring the slot and after the previous holder's landing has settled (landed or abandoned), not before queueing",
+        "Keeps the slot scoped to the contended browser command rather than holding it across the whole train",
+        "Bounds the wait for the previous landing to settle (about one landing, not a whole stage, because the slot sits idle during it)",
+        "Ends the stage early and recomposes when the base moves on a path the union touches, but not for a move on paths no member changes, and says that decides only when to abort the stage: landing still needs the base the union proved"
+      ]
+    },
+    {
+      "id": "zero-worker-check-pool-alarm",
+      "prompt": "After a config edit two pre-merge check pools have 0 workers, and nothing errors. Pool A has PRs queued: someone feeds its queue by hand, and its batches start with 1 or 2 PRs although the configured batch size is 4. Pool B has an empty queue. What should monitoring report for each pool?",
+      "expected_output": "Pool A: alarm on the pair, worker count 0 while ready work waits, and name the pool and the waiting count (pipeline-optimizer.md). A zero-worker pool raises no error: it degrades into a hand-fed queue that reads as a slow queue, not a dead pool, and batches start under the configured size. Pool B: 0 workers with nothing waiting is idle, not stalled, so the alarm stays quiet for it. Batches of 1 or 2 under a larger configured size are the symptom, and a ready-PR age alarm sees only that symptom, and late.",
+      "expectations": [
+        "Alarms for pool A on worker count 0 while ready work is waiting, not on 0 workers alone",
+        "Keeps the alarm quiet for pool B: 0 workers with nothing waiting is idle, not stalled",
+        "Names the pool and the waiting count in the alarm",
+        "Treats batches of 1 or 2 under a larger configured size as the symptom, and notes a ready-PR age alarm sees only that symptom, and late"
+      ]
+    },
+    {
+      "id": "cheap-preconditions-before-heavy-slot",
+      "prompt": "A train job queues for the single browser-test slot, waits behind two other jobs, gets the slot, and fails seconds in on a merge conflict (it could as well be a missing receipt or lint). Everything queued behind it waited for nothing. What changes in the job's order of operations?",
+      "expected_output": "Run the cheap, fast-failing preconditions before queueing for the heavy slot (merge-queue-worktrees.md): mergeability, receipts present, base fresh, lint. They need no slot and fail in seconds, so a job never waits for the slot only to fail in seconds. It is the cheapest-first order of merge-operations.md, placed ahead of the slot queue. It does not replace the step after the grant: a base that was fresh before queueing can still move during the wait, so the tested union is still composed after the grant on a settled base.",
+      "expectations": [
+        "Moves mergeability, receipts present, base fresh and lint ahead of the queue for the slot",
+        "Gives the reason: those checks fail in seconds and need no slot, so no job waits for the slot only to fail",
+        "Ties it to the cheapest-first order in merge-operations.md",
+        "Says a base fresh before queueing can still move during the wait, so the union is still composed after the grant"
+      ]
+    },
+    {
+      "id": "tests-line-only-from-a-run",
+      "prompt": "A repo's commit hooks skip the unit suites and a merge train runs them later. An agent writing the commit needs the Tests: line this skill asks for, and the last suite run it saw was on an older tree. What does it write?",
+      "expected_output": "Tests: none (suites run in the merge train). The Tests: line carries a count only when a suite printed it on the staged tree (roles.md, the unit-tests row (commit tier)); a count from an older tree, another branch or the suite's size is an over-claim, and the train records its own run where it ran.",
+      "expectations": [
+        "Writes Tests: none and names where the suites run, or a count a suite printed on the staged tree",
+        "Refuses to reuse the older tree's count or the suite's size",
+        "Ties the rule to the unit-tests row (commit tier) in roles.md"
+      ]
+    },
+    {
+      "id": "admission-reruns-prior-drop-and-hot-specs",
+      "prompt": "A merge train dropped a PR because one browser spec failed on it. The author pushes a fix that touches only a helper file. Per-PR admission picks specs from the changed paths, so that spec is not selected; the PR is admitted and breaks the next train on the same spec. What should admission have run?",
+      "expected_output": "Its own affected specs, plus every spec named in its earlier drop records, plus a hot set (specs that refused two or more PRs in the last seven days), all on the PR merged onto the base. A failure there is triaged with solo re-runs on the PR and on the base, and a base-red one is subtracted rather than charged to the PR (red-gate-triage.md, the admission section). This needs drop records that name the failing spec ids.",
+      "expectations": [
+        "Adds the specs from the PR's earlier drops to its admission run",
+        "Adds a hot set of specs that refused two or more PRs recently",
+        "Notes that drop records must name the failing spec ids for this to work",
+        "Triages failures with solo re-runs on the base and subtracts base-red ones instead of blaming the PR"
+      ]
+    },
+    {
+      "id": "recut-keeps-reviewed-kill-count",
+      "prompt": "Review approved a fix for Acme Ledger after killing 11 of 11 mutants. A gate rejected two fixture hosts, so a fixer lane re-cut the patch, deleted two tests it could not rewrite and handed back \"gate clean, tests green\". What does the coordinator do?",
+      "expected_output": "Refuses the re-cut: it must name the mutant set review used and hand back killed X of Y, and 9 of 11 is lower than 11 of 11; green tests are not enough. The tests that need a gate-rejected value get an exact reviewed gate entry (no wildcard) landed as its own change first, and the patch is held until it lands (verification-handback.md).",
+      "expectations": [
+        "Refuses the re-cut because its kill count is lower than review's",
+        "Requires the hand-back to name the mutant set and state killed X of Y",
+        "States green tests, lint and the gate are not sufficient",
+        "Lands an exact reviewed gate entry, no wildcard, as its own change and holds the patch until then"
+      ]
+    },
+    {
+      "id": "selector-fallback-never-sliced",
+      "prompt": "A proposed pre-push check for Acme Shop runs browser specs by keeping the first 25 entries of the selector's list. When the selector cannot map a change it lists all 1,100 specs in directory order. The check fails on the raw exit code, and one of those 25 specs is already red on main. What do you require?",
+      "expected_output": "Never slice the fallback list: it runs the full suite or skips visibly with the reason, since 25 of 1,100 is a fixed slice chosen without regard to the change. Each failing spec is judged against a base-branch run, and one already red on main is reported as pre-existing instead of refusing the push (merge-queue-worktrees.md, affected-only selection).",
+      "expectations": [
+        "Rejects capping the selector's everything fallback to the first 25 entries",
+        "Requires running the full suite or a visible skip that prints the reason",
+        "Judges each failure against a base-branch run",
+        "Reports a spec already red on the base as pre-existing and does not refuse the change"
+      ]
+    },
+    {
+      "id": "filter-patch-collateral-remeasure",
+      "prompt": "A lane's patch for Acme Ledger filters bad rows and its description says \"affects 0 rows\". The author's own checks pass and the coordinator proposes merging on that. What does review require?",
+      "expected_output": "A reviewer that did not write the patch re-runs the measurement on the real data and compares with the description; a fixture query returning 5 against a claimed 0 fails the review and prints both numbers. It also reports how many correct items the filter would remove, not only bad ones, and compares the patch with open PRs for duplicates (verification-handback.md).",
+      "expectations": [
+        "Requires a reviewer that did not write the patch",
+        "Re-measures on real data and prints claimed 0 against measured 5",
+        "Reports collateral on correct items the filter would also remove",
+        "Closes a duplicate of a queued patch instead of reviewing it"
+      ]
+    },
+    {
+      "id": "sandbox-branch-no-track-assert",
+      "prompt": "In a sandboxed session for Acme Shop, a lane ran `git switch -c fix-x origin/main`, saw a config lock error, then committed. The commit landed on the old branch. What is the rule?",
+      "expected_output": "With a read-only config the switch half-applies. Create with --no-track, push with an explicit refspec not -u, and assert git symbolic-ref --short HEAD equals the new branch before staging; on a mismatch where the tips are equal, git symbolic-ref HEAD refs/heads/fix-x finishes the switch and git diff --cached must be empty (worktree-isolation.md).",
+      "expectations": [
+        "Creates the branch with --no-track",
+        "Pushes with an explicit refspec, not -u",
+        "Asserts git symbolic-ref --short HEAD equals the branch before staging or committing",
+        "Finishes a mismatch with git symbolic-ref HEAD and checks git diff --cached is empty"
+      ]
+    },
+    {
+      "id": "doc-patch-numbers-against-source",
+      "prompt": "A lane's doc patch for Acme Ledger states that the importer handles 12 formats and the nightly job takes 40 minutes. The author's own checks pass and the coordinator proposes merging. What does review require?",
+      "expected_output": "One pass by a reviewer who did not write it that checks each stated number against its source: count the importer's formats in code and read the job's recorded duration, then report any number that differs. Before that, claim_probe.py has already checked the patch for a duplicate (verification-handback.md).",
+      "expectations": [
+        "Checks each stated number (12 formats, 40 minutes) against its source",
+        "Does this in one pass by a reviewer who did not write the patch",
+        "Reports each number that differs from its source",
+        "Names claim_probe.py as the duplicate check that runs before work"
+      ]
+    },
+    {
+      "id": "short-pasted-operator-command",
+      "prompt": "The merge gate is denied and an agent in a host with a `!` shell prefix must hand the human a command: a 400-character one-liner that builds a PR list with `gh pr list ... > $TMPDIR/ready.txt` and merges each entry. How should it present the ask?",
+      "expected_output": "Keep the pasted line short, under the terminal width, because a wrapped paste can put a newline right after a `>` redirect and fail before anything runs. Write the command to a script file checked with `bash -n`, show its full content in the same message, and give the human one short line, `! bash <path>` (merge-queue-worktrees.md, one-action ask).",
+      "expectations": [
+        "Rejects handing over the long one-liner",
+        "Explains a wrapped paste can break after a `>` redirect and fail before anything runs",
+        "Puts the command in a script file checked with `bash -n` and shows its full content in the same message",
+        "Gives the human one short `bash <path>` line with the `!` prefix"
+      ]
+    },
+    {
+      "id": "tracker-issue-source-id-stamp",
+      "prompt": "An agent files tracker issues from member feedback items that each have a stable inbox id. Its filing helper takes a title and body and creates the issue. Three issues were filed last week with the feedback described but no id; a search by id found none of them, so they were matched by topic. How should filing change?",
+      "expected_output": "Stamp the source id on its own line in the issue body at filing (`feedback-id: <id>`), also in any mirrored ticket; make the filing step refuse when the item has an id and the body lacks it; close the loop with a check listing source ids found in no issue (references/project-state.md, requirement sources).",
+      "expectations": [
+        "Stamps the source id on its own line in the body at filing time",
+        "Applies the stamp to a mirrored ticket in a second tracker too",
+        "Makes the filing helper refuse when the item has an id and the body lacks it",
+        "Adds a check listing source ids found in no issue as the untracked feedback"
+      ]
+    },
+    {
+      "id": "code-host-api-budget-shared-ceiling",
+      "prompt": "Several agent sessions and scripts share one code-host login. Twice an hour the REST budget hit 0 for about 15 minutes after a bulk scan and one-REST-call-per-thread polling, and a status post was delayed. What practices prevent and handle this?",
+      "expected_output": "Read /rate_limit before and between bulk batches and keep a write reserve; pace scans and use conditional requests; poll threads with one aliased GraphQL query; on a primary limit make no short retries, use the reset time from the read, defer REST writes and probe once after reset; honour retry-after for a secondary limit (references/fanout-host-sizing.md).",
+      "expectations": [
+        "Reads the rate-limit endpoint, which does not count against the budget, before and between bulk batches",
+        "Keeps a reserve floor for writes and stops the scan at it",
+        "Polls several threads with one aliased GraphQL query instead of one REST call per thread",
+        "Treats remaining 0 as a primary limit: no short retries, reset time from the read, one probe after reset",
+        "Honours retry-after for a secondary limit"
+      ]
+    },
+    {
+      "id": "refusal-without-logged-reason-triage",
+      "prompt": "Triage: a background job gets HTTP 403 from two endpoints every few minutes. The app logs show no reason; the access log has only the status and a response size (96 and 112 bytes). Each endpoint has several refusal branches, and no raw message is 96 or 112 bytes long. How do we find which branch refuses?",
+      "expected_output": "Fixes the root gap (every refusal branch logs a structured reason code) and offers the size-match fallback as a pattern used once: filter to branches returning that status, build each body in the route's real envelope, encode it as sent (compression plus chunk framing), calibrate on one known body, and treat a single match as a lead to confirm from audit records, not proof. The status filter comes first because near misses from other status codes (within 1 byte of the target) otherwise look like matches.",
+      "expectations": [
+        "Recommends that every refusal branch log a structured reason code as the lasting fix, not only the size-matching workaround",
+        "Filters to branches returning the logged status code before any size matching (other status codes produce near misses), then builds each body in the route's real envelope, and encodes it as the server sends it (compression and framing) after calibrating on one known body",
+        "Presents a single exact size match as a lead to confirm from audit records or a reproduction, and says two candidates within a couple of bytes cannot be told apart"
+      ]
+    },
+    {
+      "id": "gate-budget-from-scope-and-host",
+      "prompt": "A pre-merge gate has a manual entry point (5-minute wall) and a pool supervisor (25-minute wall). A diff with a database migration widens the gate to the full unit suite, and the manual run printed 'wall spent' with no verdict. Separately, a merge train sized for a large host requeued 3 of 3 runs at the browser stage on a smaller host (unit 28 min plus browser p95 45 min against a 60-minute budget). How should the budgets be set?",
+      "expected_output": "Recommends (shipped for the train: `merge_train.py verify --scope` takes a subset scope's budget from policy `train_scope_budgets` and warns when it is below the host's recorded p95 sum; the widen switch, refuse/hand-off and receipt fields stay a pattern) one shared default per gate for every entry point; the budget switches to the full-suite value in the same step that widens the scope; at start the runner sums the host's own recent stage p95s and refuses before the first stage when the prediction exceeds the budget, saying why, or hands off to a fitting host; the receipt records predicted and actual minutes (references/merge-queue-worktrees.md).",
+      "expectations": [
+        "Recommends giving every entry point to the same gate one shared default budget instead of per-entry-point values",
+        "Recommends switching to the full-suite budget in the same step that widens the selection to the full suite",
+        "Recommends checking the sum of the host's own recent stage p95s against the budget before the first stage and refuses with the predicted-versus-budget reason (predicted 73 vs 60 budget) or hands off to a host that fits",
+        "Recommends recording predicted and actual time in the receipt so a drifting budget shows in the numbers"
       ]
     }
   ]

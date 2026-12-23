@@ -8,6 +8,7 @@
 #   ./install.sh --with-gates [TARGET_DIR]
 #   ./install.sh --with-delivery --with-operating-layer [TARGET_DIR]
 #   ./install.sh --recommend [TARGET_DIR]
+#   ./install.sh --dry-run [other flags] [TARGET_DIR]   (writes nothing; lists what would be written)
 #
 # Default (agent-agnostic): copies the REVIEW skill into every common skill
 # root the major hosts discover, and writes/refreshes a root AGENTS.md pointer:
@@ -109,6 +110,7 @@ on re-install). Overlay skills are opt-in.
                        ceo_altitude_guard.py hook (an applied install writes policy role=ceo, warn, unless the policy has a role or PERUN_ROLE is set; role=off silences it, ceo-strict blocks), the
                        outcome_claim_guard.py Stop + UserPromptSubmit + PreToolUse hook (unmeasured "fixed/faster" claims; policy outcome_guard), the
                        stall_guard.py Stop hook (one nudge when a turn ends "stopped / waiting on you" with no lane launched; PERUN_STALL_GUARD=off), the
+                       run_budget.py PreToolUse hook (stops the run on .perun-stop, PERUN_KILL=1 or a cap in .perun/run-budget.json; install writes every cap 0 if absent), the
                        landing_watchdog.py UserPromptSubmit + PreToolUse(Agent|Task) hook (nothing merged for an hour while green PRs wait; policy landing_watchdog), the
                        SubagentStart house-default injector, the
                        SubagentStop handback_cap, and the subagent model pin
@@ -133,7 +135,14 @@ on re-install). Overlay skills are opt-in.
                        operating layer's SessionStart/UserPromptSubmit hook checks the newest
                        vX.Y.Z tag at most every 6h in the background and re-applies this
                        install from it (scripts/update-installed.sh; your settings win).
+  --global-rules       Owner rules for EVERY repo: copy reply_cap, decision_gate, handback_cap and
+                       subagent_start_inject to ~/.claude/perun-rules/ and idempotently merge their
+                       hooks into ~/.claude/settings.json (backup first; needs jq). Writes nothing
+                       else and ignores TARGET. Already in a repo's operating layer? Use one or the other.
   --recommend          Inspect TARGET and print a recommended pack; no writes
+  --dry-run            Install into a throwaway empty directory and list the files it would write
+                       (vendored vs generated); TARGET is never touched. Existing files in TARGET would
+                       additionally be backed up or get a .new sibling.
   -h, --help           Show this help
 
 TARGET_DIR defaults to the current working directory.
@@ -168,7 +177,9 @@ WITH_OPERATING_LAYER=0
 APPLY_OPLAYER=0
 NO_OPLAYER=0
 NO_AUTO_UPDATE=0
+GLOBAL_RULES=0
 RECOMMEND_ONLY=0
+DRY_RUN=0
 POSITIONAL=()
 TRACKER_PROJECT=""
 TRACKER="linear"
@@ -206,8 +217,10 @@ for arg in "$@"; do
     --no-sandbox) NO_SANDBOX=1 ;;
     --no-operating-layer) NO_OPLAYER=1 ;;
     --no-auto-update) NO_AUTO_UPDATE=1 ;;
+    --global-rules) GLOBAL_RULES=1 ;;
     --full) WITH_DELIVERY=1; WITH_CRITIC=1; WITH_COMMS=1 ;;
     --recommend) RECOMMEND_ONLY=1 ;;
+    --dry-run) DRY_RUN=1 ;;
     --with-cursor) echo "note: --with-cursor is default now; ignoring." >&2 ;;
     -p|--portable) echo "note: --portable is default; ignoring (use --minimal / --claude-only to narrow)." >&2 ;;
     -h|--help) usage; exit 0 ;;
@@ -222,6 +235,32 @@ if [[ -n "${TRACKER_PROJECT}" && ! "${TRACKER_PROJECT}" =~ ^[A-Za-z0-9._-]+$ ]];
   echo "error: --tracker-project must match [A-Za-z0-9._-]+" >&2; exit 2
 fi
 case "${TRACKER}" in linear|github|jira) ;; *) echo "error: --tracker must be linear, github or jira" >&2; exit 2 ;; esac
+
+# Global owner rules (reply cap, decision gate, subagent narration): scripts to ~/.claude/perun-rules, hooks merged into
+# ~/.claude/settings.json. A template hook is added only when no existing hook of that event already runs a script of the same name.
+if [[ "${GLOBAL_RULES}" -eq 1 ]]; then
+  command -v jq >/dev/null 2>&1 || { echo "error: --global-rules needs jq (fail closed)" >&2; exit 1; }
+  GR_SRC="${SCRIPT_DIR}/.claude/skills/agentic-delivery"
+  GR_DIR="${HOME}/.claude/perun-rules"; GR_SET="${HOME}/.claude/settings.json"
+  mkdir -p "${GR_DIR}"
+  for f in reply_cap decision_gate handback_cap subagent_start_inject lane_liveness; do cp "${GR_SRC}/scripts/${f}.py" "${GR_DIR}/${f}.py"; done
+  [[ -s "${GR_SET}" ]] || echo '{}' > "${GR_SET}"  # missing or 0-byte settings.json = {}
+  GR_NEW="$(mktemp "${TMPDIR:-/tmp}/perun-gr.XXXXXX")"
+  jq --argjson t "$(cat "${GR_SRC}/templates/global-rules.settings.json")" '
+    def nm: .hooks[0].command | capture("(?<n>[a-z_]+\\.py)").n;
+    reduce ($t.hooks | to_entries[]) as $e (.;
+      .hooks[$e.key] = ((.hooks[$e.key] // []) as $a
+        | $a + [$e.value[] | select(nm as $n | [$a[]?.hooks[]?.command // empty | contains($n)] | any | not)]))' \
+    "${GR_SET}" > "${GR_NEW}" || { rm -f "${GR_NEW}"; echo "error: could not merge ${GR_SET} (left unchanged)" >&2; exit 1; }
+  if cmp -s "${GR_NEW}" "${GR_SET}" || [[ "$(jq -S . "${GR_NEW}")" == "$(jq -S . "${GR_SET}")" ]]; then
+    rm -f "${GR_NEW}"; echo "global rules already installed in ${GR_SET}; scripts refreshed in ${GR_DIR}"
+  else
+    cp "${GR_SET}" "${GR_SET}.bak.$(date +%Y%m%d%H%M%S)"; cat "${GR_NEW}" > "${GR_SET}"; rm -f "${GR_NEW}"  # write through: keeps a symlinked settings.json
+    echo "global rules merged into ${GR_SET} (backup saved); restart open sessions to load the hooks"
+  fi
+  python3 "${GR_SRC}/scripts/host_installer.py" applied global-rules >/dev/null 2>&1 || true  # clears the "Installer unapplied" alarm
+  exit 0
+fi
 
 if [[ "${WITH_OPERATING_LAYER}" -eq 1 && "${WITH_DELIVERY}" -eq 0 ]]; then
   echo "error: --with-operating-layer requires --with-delivery (writes an agentic-delivery snippet)" >&2
@@ -279,6 +318,24 @@ if [[ "${RECOMMEND_ONLY}" -eq 1 ]]; then
   exec python3 "${SCRIPT_DIR}/scripts/recommend-overlays.py" "${TARGET_DIR}"
 fi
 
+# Files this run writes are those newer than STAMP; the summary at the end lists them. --dry-run installs into a
+# throwaway empty dir (stdout muted, machine caches redirected into it) so the real TARGET is never touched.
+STAMP="$(mktemp "${TMPDIR:-/tmp}/perun-stamp.XXXXXX")"
+REAL_TARGET="${TARGET_DIR}"
+if [[ "${DRY_RUN}" -eq 1 ]]; then
+  SIM="$(mktemp -d "${TMPDIR:-/tmp}/perun-dry.XXXXXX")"
+  export XDG_CACHE_HOME="${SIM}.cache" DCR_NO_PROBE=1  # the sandbox probe writes under $HOME and calls the network
+  TARGET_DIR="${SIM}"
+  exec 3>&1 1>/dev/null
+fi
+cleanup_dry() {
+  rm -f "${STAMP}"
+  if [[ -n "${SIM:-}" && "${SIM}" == */perun-dry.* ]]; then
+    find "${SIM}" "${SIM}.cache" -depth -delete 2>/dev/null || true
+  fi
+}
+trap cleanup_dry EXIT
+
 SRC_REVIEW="${SCRIPT_DIR}/.claude/skills/${REVIEW_NAME}"
 if [[ ! -f "${SRC_REVIEW}/SKILL.md" ]]; then
   echo "error: cannot find ${SRC_REVIEW}/SKILL.md" >&2
@@ -307,6 +364,14 @@ install_skill_copy() {
     exit 1
   fi
   mkdir -p "$(dirname "${dest}")"
+  # One canonical copy (.claude); every other host symlinks to it so copies cannot drift. DCR_COPY_HOSTS=1 (or a failed ln) falls back to a real copy that perun_doctor.py hash-checks.
+  local canon="${TARGET_DIR}/.claude/skills/${skill_name}" want_link=0 rel="../../.claude/skills/${skill_name}"
+  [[ "${dest}" != "${TARGET_DIR}/.claude/"* && -z "${DCR_COPY_HOSTS:-}" && -d "${canon}" ]] && want_link=1
+  if [[ "${want_link}" -eq 1 && -L "${dest}" && "$(readlink "${dest}")" == "${rel}" ]]; then
+    echo "linked: ${skill_name} (unchanged) -> ${dest}"; return
+  fi
+  # Our own host link is not user data: drop it instead of backing it up (copy mode would otherwise add a backup per re-run).
+  [[ -L "${dest}" && "$(readlink "${dest}")" == "${rel}" ]] && rm -f "${dest}"
   local backup=""
   if [[ -e "${dest}" || -L "${dest}" ]]; then
     # Fail closed: a symlinked backup dir would move the user's skill (or later delete files) outside the target.
@@ -328,11 +393,13 @@ install_skill_copy() {
     echo "note: existing skill found -> backing up to ${backup}"
     mv "${dest}" "${backup}"
   fi
-  cp -R "${src}" "${dest}"
+  local linked=0 cmp_dir="${dest}"
+  if [[ "${want_link}" -eq 1 ]] && ln -s "${rel}" "${dest}" 2>/dev/null; then linked=1; cmp_dir="${canon}"; fi
+  [[ "${linked}" -eq 1 ]] || cp -R "${src}" "${dest}"
   # Never ship local Python bytecode caches (created by running a script selftest).
-  find "${dest}" -name __pycache__ -type d -prune -exec rm -rf {} +
+  [[ "${linked}" -eq 1 ]] || find "${dest}" -name __pycache__ -type d -prune -exec rm -rf {} +
   # Support docs the review skill cites — must resolve after install.
-  if [[ "${skill_name}" == "${REVIEW_NAME}" ]]; then
+  if [[ "${linked}" -eq 0 && "${skill_name}" == "${REVIEW_NAME}" ]]; then
     mkdir -p "${dest}/references"
     if [[ -f "${SCRIPT_DIR}/docs/standards-index.md" ]]; then
       cp "${SCRIPT_DIR}/docs/standards-index.md" "${dest}/references/standards-index.md"
@@ -342,16 +409,17 @@ install_skill_copy() {
     fi
   fi
   if [[ -n "${backup}" ]]; then
-    # A backup byte-identical to the fresh copy is just the shipped files again: drop it so unchanged re-runs add nothing.
-    # Any other backup (an edited copy, an older release, your own copy) is never deleted by install.
-    python3 "${SCRIPT_DIR}/scripts/perun_marker.py" dedupe "${backup_root}" "${backup}" "${dest}"
+    # A backup byte-identical to the fresh copy is just the shipped files again, and one equal to what the marker says the last install wrote
+    # (still the pre-record() marker here) is an earlier release nobody edited: drop either so re-runs and version bumps add nothing.
+    # Any other backup (an edited copy, a pre-Perun copy, your own files) is never deleted by install.
+    python3 "${SCRIPT_DIR}/scripts/perun_marker.py" dedupe "${backup_root}" "${backup}" "${cmp_dir}" "${TARGET_DIR}" "${dest#"${TARGET_DIR}"/}"
     [[ ! -d "${backup}" ]] || BACKUP_DIRS+=("${backup#"${TARGET_DIR}"/}")
   fi
   local skill_ver="unknown"
   if [[ -f "${src}/VERSION" ]]; then
     skill_ver="$(tr -d '[:space:]' < "${src}/VERSION")"
   fi
-  echo "installed: ${skill_name} ${skill_ver} (@ ${INSTALL_SHA}) -> ${dest}"
+  echo "installed: ${skill_name} ${skill_ver} (@ ${INSTALL_SHA}) -> ${dest}$([[ "${linked}" -eq 1 ]] && echo " (symlink to .claude)")"
 }
 
 # Host roots that receive every selected skill.
@@ -408,6 +476,12 @@ for skill in "${SKILLS[@]}"; do
       "${TARGET_DIR}/${host}/skills/${skill}" \
       "${TARGET_DIR}/${host}/skill-backups"
   done
+  # One canonical copy (the first host's); every other host's copy must be byte-identical, else fail naming it.
+  # Guards partial or failed copies (cp interrupted, pre-existing leftovers); later drift is perun_doctor's job.
+  for host in "${HOSTS[@]:1}"; do
+    diff -rq "${TARGET_DIR}/${HOSTS[0]}/skills/${skill}" "${TARGET_DIR}/${host}/skills/${skill}" >/dev/null \
+      || { echo "error: ${TARGET_DIR}/${host}/skills/${skill} differs from ${TARGET_DIR}/${HOSTS[0]}/skills/${skill}; vendored copies drifted" >&2; exit 1; }
+  done
 done
 
 # The generated entry index (one line per skill, command and script): the host rules point agents at it.
@@ -432,32 +506,53 @@ if [[ -f "${HS_TSV}" ]]; then
   done
 fi
 
-# write_gate_file <src> <dest> <executable:0|1> — copy a CI-gates template
-# into the target. NEVER overwrites an existing file at <dest>: if one is
-# already there, writes <dest>.new (or .new-N on a further collision) instead
-# and prints a note so the owner reviews/merges by hand. This is the only
-# writer for --with-gates output; both call sites below share it so the
-# never-overwrite rule cannot drift between the workflow and the runner.
+# write_gate_file <src> <dest> <executable:0|1> — copy a CI-gates template or
+# slash command into the target. NEVER overwrites a file you may have edited: a
+# <dest> that differs gets <dest>.new (or .new-N on a further collision) instead
+# and a note so the owner reviews/merges by hand. Writes nothing when <dest>, or
+# an existing <dest>.new / .new-N, already holds <src>, so a re-run adds no
+# sibling. One exception: a <dest> the install marker recorded (install wrote
+# it) and nobody has edited since is refreshed in place (a release bump, via
+# perun_marker.py refresh). Nothing is deleted: a .new already there stays.
+# GATE_WROTE=1 tells the caller it wrote <dest> itself, fresh or refreshed, so
+# it can record the new sha256. This is the only writer for --with-gates output
+# and slash commands, so the never-overwrite rule cannot drift between them.
+GATE_WROTE=0
 write_gate_file() {
-  local src="$1" dest="$2" make_exec="$3"
+  local src="$1" dest="$2" make_exec="$3" f re='^\.new(-[0-9]+)?$'
+  GATE_WROTE=0
   mkdir -p "$(dirname "${dest}")"
-  if [[ -e "${dest}" ]]; then
-    local newdest="${dest}.new"
-    if [[ -e "${newdest}" ]]; then
-      local n=1
-      while [[ -e "${newdest}-${n}" ]]; do
-        n=$((n + 1))
-      done
-      newdest="${newdest}-${n}"
-    fi
-    cp "${src}" "${newdest}"
-    [[ "${make_exec}" -eq 1 ]] && chmod +x "${newdest}"
-    echo "note: ${dest} already exists -> wrote ${newdest} instead (review and merge by hand)"
-  else
+  if [[ ! -e "${dest}" ]]; then
     cp "${src}" "${dest}"
     [[ "${make_exec}" -eq 1 ]] && chmod +x "${dest}"
+    GATE_WROTE=1
     echo "installed: ${dest}"
+    return 0
   fi
+  cmp -s "${src}" "${dest}" && return 0  # already current
+  if python3 "${SCRIPT_DIR}/scripts/perun_marker.py" refresh "${TARGET_DIR}" "${dest#"${TARGET_DIR}"/}" "${src}"; then
+    [[ "${make_exec}" -eq 1 ]] && chmod +x "${dest}"
+    GATE_WROTE=1
+    echo "updated: ${dest} (unedited since install)"
+    return 0
+  fi
+  for f in "${dest}.new" "${dest}".new-[0-9]*; do
+    if [[ "${f#"${dest}"}" =~ ${re} && -f "${f}" && ! -L "${f}" ]] && cmp -s "${src}" "${f}"; then  # exact .new / .new-N names only
+      echo "note: ${dest} differs from the shipped file; ${f} already holds the shipped one (review and merge by hand)"
+      return 0
+    fi
+  done
+  local newdest="${dest}.new"
+  if [[ -e "${newdest}" ]]; then
+    local n=1
+    while [[ -e "${newdest}-${n}" ]]; do
+      n=$((n + 1))
+    done
+    newdest="${newdest}-${n}"
+  fi
+  cp "${src}" "${newdest}"
+  [[ "${make_exec}" -eq 1 ]] && chmod +x "${newdest}"
+  echo "note: ${dest} already exists -> wrote ${newdest} instead (review and merge by hand)"
 }
 
 if [[ "${WITH_GATES}" -eq 1 ]]; then
@@ -563,6 +658,14 @@ HOUSE
     COMMAND_FILES+=(".claude/house-defaults.md")
     echo "wrote default ${OPLAYER_HOUSE} (edit freely; an existing file is never overwritten)"
   fi
+  # run_budget.py fails closed on a missing config: write the all-0 (never stops) default, only if absent.
+  OPLAYER_BUDGET="${TARGET_DIR}/.perun/run-budget.json"
+  if [[ "${APPLY_OPLAYER}" -eq 1 && ! -e "${OPLAYER_BUDGET}" && ! -L "${OPLAYER_BUDGET}" ]]; then
+    mkdir -p "$(dirname "${OPLAYER_BUDGET}")"
+    printf '{"max_turns": 0, "max_input_equivalent": 0, "max_minutes": 0}\n' > "${OPLAYER_BUDGET}"
+    COMMAND_FILES+=(".perun/run-budget.json")
+    echo "wrote default ${OPLAYER_BUDGET} (every cap 0 = off; an existing file is never overwritten)"
+  fi
   if [[ "${APPLY_OPLAYER}" -eq 1 ]]; then
     OPLAYER_LOCAL="${TARGET_DIR}/.claude/settings.local.json"
     [[ -f "${OPLAYER_LOCAL}" ]] || { echo '{}' > "${OPLAYER_LOCAL}"; OPLAYER_LOCAL_NEW=1; }
@@ -593,10 +696,16 @@ HOUSE
       # Upgrade old relative hook paths in place (cwd-dependent: break outside the repo root), so the union below sees no duplicate.
       def up: sub("python3 (?<p>\\.claude/skills/[A-Za-z0-9_./-]+\\.py)"; "python3 \"$CLAUDE_PROJECT_DIR/\(.p)\"")
               | sub("HOUSE_DEFAULTS_FILE=(?<p>\\.claude/[A-Za-z0-9_./-]+)"; "HOUSE_DEFAULTS_FILE=\"$CLAUDE_PROJECT_DIR/\(.p)\"");
+      # nk: identity of one hook = quote-free command with any path up to `.claude/` dropped (absolute vs project-variable spelling); a hook with no command is identified by its whole object. Timeout and other fields are ignored for command hooks.
+      def nk: if type == "object" and (.command | type) == "string" then "c|" + (.command | gsub("\""; "") | gsub("[^ =]*\\.claude/"; ".claude/")) else "o|" + tojson end;
       (.hooks[]?[]?.hooks[]? | select((.command? | type) == "string") | .command) |= up
+      # The heavy_gate entry carries its own timeout, so an old copy (5s) would sit beside the template one and kill the in-hook wait: drop it unless it equals the template entry, the union below re-adds the current one.
+      | (if (.hooks.PreToolUse? | type) == "array" then .hooks.PreToolUse |= map(select((([.hooks[]?.command? // ""] | any(contains("heavy_gate.py"))) | not) or (. as $x | ($t.hooks.PreToolUse // []) | index([$x])))) else . end)
       | reduce ($t.hooks | keys[]) as $e (.;
           (.hooks[$e] // []) as $a
-          | .hooks[$e] = $a + ($t.hooks[$e] | map(select(. as $x | $a | index([$x]) | not))))
+          | .hooks[$e] = $a + ($t.hooks[$e] | map(. as $x | ($x.matcher // "") as $m
+              | ([$a[]? | objects | select((.matcher // "") == $m) | (.hooks | arrays)[] | nk]) as $have
+              | $x | .hooks |= map(select(nk as $k | $have | index($k) | not)) | select((.hooks | length) > 0))))
       | .env = ($t.env + (.env // {}))
       | (if $t.sandbox then .sandbox = dm($t.sandbox; .sandbox // {}) else . end)
       | (if $t.permissions then .permissions = dm($t.permissions; .permissions // {}) else . end)
@@ -649,7 +758,8 @@ fi
 # Slash commands: copy commands/*.md into .claude/commands/, but only those whose skill is installed.
 # review, deliver always; cost-retro, perun, perun-run need agentic-ceo/agentic-delivery;
 # critic, council need idea-critic; idea needs idea-critic and agentic-delivery.
-# Never overwrites (write_gate_file writes <dest>.new); only files written fresh go in the uninstall record.
+# Never overwrites a file you edited (write_gate_file writes <dest>.new); a file this install wrote and you left alone is refreshed in place.
+# Only files write_gate_file wrote itself (fresh or refreshed) go in the uninstall record, so a refresh updates the recorded sha256.
 if [[ -d "${SCRIPT_DIR}/commands" ]]; then
   for cmd in "${SCRIPT_DIR}"/commands/*.md; do
     name="$(basename "${cmd}" .md)"
@@ -661,10 +771,8 @@ if [[ -d "${SCRIPT_DIR}/commands" ]]; then
       *) continue ;;
     esac
     dest="${TARGET_DIR}/.claude/commands/${name}.md"
-    [[ -e "${dest}" ]] && cmp -s "${cmd}" "${dest}" && continue  # re-install: already current
-    existed=0; [[ -e "${dest}" ]] && existed=1
     write_gate_file "${cmd}" "${dest}" 0
-    [[ "${existed}" -eq 1 ]] || COMMAND_FILES+=(".claude/commands/${name}.md")
+    [[ "${GATE_WROTE}" -eq 0 ]] || COMMAND_FILES+=(".claude/commands/${name}.md")
   done
 fi
 
@@ -697,7 +805,7 @@ if [[ "${WITH_OPERATING_LAYER}" -eq 1 && "${APPLY_OPLAYER}" -eq 1 ]]; then
 
 What changed in ${TARGET_DIR}:
   1. Skills copied to .claude/skills (+ .cursor, .agents); any existing copy moved to <host>/skill-backups/.
-  2. .claude/settings.local.json: operating-layer hooks (PreToolUse incl. heavy_gate.py + lane_resume_nudge.py + landing_watchdog.py + ceo_altitude_guard.py + outcome_claim_guard.py, PostToolUse lane_cap.py, Stop outcome_claim_guard.py + stall_guard.py, SessionStart session_brief.py + handoff_inject.py + auto-update, UserPromptSubmit context_nudge.py + auto-update + ceo_altitude_guard.py + outcome_claim_guard.py + landing_watchdog.py, SubagentStart, SubagentStop), env (incl. LANE_TOOL_CAP=250), the model pin ${OPLAYER_MODEL_NOTE}, autoCompactWindow=200000 (only if no settings file sets it; policy auto_compact=off skips) and a cost statusLine (cost_statusline.py; only if no settings file sets one; policy statusline=off skips) merged in; previous file saved as .bak.<timestamp>.
+  2. .claude/settings.local.json: operating-layer hooks (PreToolUse incl. run_budget.py + heavy_gate.py + lane_resume_nudge.py + landing_watchdog.py + ceo_altitude_guard.py + outcome_claim_guard.py, PostToolUse lane_cap.py, Stop outcome_claim_guard.py + stall_guard.py, SessionStart session_brief.py + handoff_inject.py + auto-update, UserPromptSubmit context_nudge.py + auto-update + ceo_altitude_guard.py + outcome_claim_guard.py + landing_watchdog.py, SubagentStart, SubagentStop), env (incl. LANE_TOOL_CAP=150), the model pin ${OPLAYER_MODEL_NOTE}, autoCompactWindow=200000 (only if no settings file sets it; policy auto_compact=off skips) and a cost statusLine (cost_statusline.py; only if no settings file sets one; policy statusline=off skips) merged in; previous file saved as .bak.<timestamp>.
      Skills and permissions apply to open sessions without a restart; a hook change (new entries, or old relative paths upgraded to "\$CLAUDE_PROJECT_DIR" paths) and a model change reach already-running sessions only after a restart.
      Auto-update: that hook runs release code from the Perun remote in the background (newest vX.Y.Z tag, at most every 6h).
      Opt out: re-run install.sh with --no-auto-update, or set "auto_update": "off" in .perun/policy.json.
@@ -728,16 +836,23 @@ LOCAL_FLAGS="${TARGET_DIR}/.claude/.dcr-install-flags.local"
 for a in "$@"; do
   case "${a}" in --with-operating-layer|--apply-operating-layer|--no-sandbox) printf '%s\n' "${a}" ;; esac
 done > "${LOCAL_FLAGS}"
-if [[ -s "${LOCAL_FLAGS}" ]]; then  # keep the local record out of git without touching a tracked .gitignore
+# Machine-local state never shows up as untracked in the target's git status: added to .git/info/exclude (idempotent),
+# never to a tracked .gitignore. Backups of settings.local.json, the uninstall record and .perun/ are per machine.
+git_exclude() {
+  local _ex _pre _pat
+  [[ "${DRY_RUN}" -eq 0 ]] || return 0  # the throwaway dir may sit inside some other repo: never touch its exclude file
   _ex="$(git -C "${TARGET_DIR}" rev-parse --git-path info/exclude 2>/dev/null || true)"
   [[ -z "${_ex}" || "${_ex}" == /* ]] || _ex="${TARGET_DIR}/${_ex}"
-  _pat="/$(git -C "${TARGET_DIR}" rev-parse --show-prefix 2>/dev/null || true).claude/.dcr-install-flags.local"
-  if [[ -n "${_ex}" ]] && ! grep -qxF "${_pat}" "${_ex}" 2>/dev/null; then
-    { mkdir -p "$(dirname "${_ex}")" && printf '%s\n' "${_pat}" >> "${_ex}"; } 2>/dev/null || true
-  fi
-else
-  rm -f "${LOCAL_FLAGS}"
-fi
+  _pre="/$(git -C "${TARGET_DIR}" rev-parse --show-prefix 2>/dev/null || true)"
+  for _pat in "$@"; do
+    _pat="${_pre}${_pat}"
+    if [[ -n "${_ex}" ]] && ! grep -qxF "${_pat}" "${_ex}" 2>/dev/null; then
+      { mkdir -p "$(dirname "${_ex}")" && printf '%s\n' "${_pat}" >> "${_ex}"; } 2>/dev/null || true
+    fi
+  done
+}
+git_exclude .claude/settings.local.json.bak.\* .claude/.perun-install.json .perun/
+if [[ -s "${LOCAL_FLAGS}" ]]; then git_exclude .claude/.dcr-install-flags.local; else rm -f "${LOCAL_FLAGS}"; fi
 # session_brief.py compares the installed version to this checkout's origin/main (machine-local, never committed).
 if [[ "${APPLY_OPLAYER}" -eq 1 ]]; then
   { mkdir -p "${XDG_CACHE_HOME:-${HOME}/.cache}/perun" && printf '%s\n' "${SCRIPT_DIR}" > "${XDG_CACHE_HOME:-${HOME}/.cache}/perun/source"; } 2>/dev/null || true
@@ -924,6 +1039,39 @@ if [[ "${WITH_OPERATING_LAYER}" -eq 1 && "${APPLY_OPLAYER}" -eq 1 && -z "${PERUN
 fi
 if [[ -f "${PERUN_POLICY_FILE}" ]]; then POLICY_LINE="$(PERUN_POLICY="${PERUN_POLICY_FILE}" python3 "${POLICY_PY}" show)" || exit 2
 else POLICY_LINE="defaults (no .perun/policy.json)"; fi
+
+# Summary: every file this run wrote, split into vendored (copied verbatim from Perun) and generated (created for this repo).
+# The scan roots are only the subpaths install itself writes, never a whole host dir: under a home target .claude/ also holds
+# files other processes write during the run (session transcripts, todos). The globs add the .new and .bak siblings.
+# ponytail: .claude/commands is scanned whole and install owns settings.local.json, so another process's mid-run write to either still lists; exact per-file record if that matters.
+perun_summary() (
+  cd "${TARGET_DIR}" || return 0
+  shopt -s nullglob
+  local roots=() r
+  for r in "${HOSTS[@]}"; do roots+=("${r}/skills/INDEX.md"); done
+  roots+=("${INSTALLED_DIRS[@]}" .claude/commands .claude/agents/delivery-lane.md .claude/house-defaults.md .claude/.perun-install.json
+    .claude/.dcr-install-flags* .claude/settings.local.json* .claude/settings.*.json.new* .github/workflows/dcr-gates.yml*
+    scripts/dcr-gates.sh* scripts/integrator-gate.sh* .githooks/pre-push* .perun/policy.json .perun/run-budget.json AGENTS.md)
+  local list
+  list="$({ find "${roots[@]}" -type f -newer "${STAMP}" 2>/dev/null || true; } | LC_ALL=C sort -u | awk -F/ '
+    $2 == "skills" && NF >= 4 { c[$1 "/skills/" $3 "/"]++; next }
+    $2 == "skills" || /^(\.github\/workflows\/dcr-gates\.yml|scripts\/(dcr-gates|integrator-gate)\.sh|\.githooks\/pre-push)$/ { print "V  " $0; next }
+    { print "G  " $0 }
+    END { for (k in c) printf "V  %s (%d files)\n", k, c[k] }' | LC_ALL=C sort)"
+  echo
+  echo "Vendored (copied verbatim from Perun; commit them if you want the team to share them):"
+  printf '%s\n' "${list}" | grep '^V ' | cut -c4- | sed 's/^/  /' || true
+  echo "Generated (created for this repo; machine-local ones are in .git/info/exclude):"
+  printf '%s\n' "${list}" | grep '^G ' | cut -c4- | sed 's/^/  /' || true
+)
+
+if [[ "${DRY_RUN}" -eq 1 ]]; then
+  exec 1>&3
+  echo "DRY RUN: nothing was written to ${REAL_TARGET}. Simulated against an empty directory; files already in the target would be backed up or get a .new sibling."
+  perun_summary
+  exit 0
+fi
+perun_summary
 
 # Last three lines, plain English: what changed, the one next command, how to undo.
 echo "Policy: ${POLICY_LINE}"

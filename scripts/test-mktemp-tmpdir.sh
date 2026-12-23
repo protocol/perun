@@ -6,7 +6,7 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # Bare = mktemp, optional flags, then end of command (no template argument follows).
-BARE='mktemp( -[dqu]+)*[[:space:]]*($|[);|&}`])'
+BARE='mktemp( -[dqu]+)*[[:space:]]*($|[);|&}`])'  # bash4-ok: regex char class, not a pipe-ampersand redirect
 fail=0
 ok() { printf 'ok   %s\n' "$1"; }
 bad() { printf 'FAIL %s\n' "$1"; fail=1; }
@@ -23,7 +23,7 @@ fi
 
 hits=$(cd "$ROOT" && grep -rEn --include='*.sh' --include='*.py' "$BARE" .claude/skills scripts \
   | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' \
-  | grep -vE '^(\.claude/skills/agentic-delivery/scripts/destructive_guard\.py|scripts/test_security_gates[^:]*\.py):' || true)
+  | grep -vE '^(\.claude/skills/agentic-delivery/scripts/destructive_guard(_core)?\.py|scripts/test_security_gates[^:]*\.py):' || true)
 if [ -z "$hits" ]; then
   ok "no bare mktemp in shipped scripts"
 else

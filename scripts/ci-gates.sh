@@ -18,11 +18,17 @@
 #   size --config <file> <root>          every shipped SKILL.md/references/*.md is within its frozen size-budgets.tsv byte budget
 #   size-ratchet --base <ref> --config <file> <root>
 #                                        no size-budgets.tsv row may increase vs <ref> without a `size-budget-raise:` marker (fail closed on unresolvable base)
+#   bench-size --config <file> <root>    tracked files and bytes of the raw benchmark folder and of docs stay at or under the baseline unless a dated acknowledgement row raises it
 #   fragments [--config <file>] <dir>    every <dir>/*.md changelog fragment: its `size-budget-raise:` lines are the exact marker size-ratchet greps (path a row of <file>), no "## " heading
 #   binaries <root>                    no git-tracked file at a banned image/media/archive/build-output extension (allowlist: scripts/binaries-allowlist.tsv)
 #   mustload --config <file> <root>      every SKILL.md load-map archetype's MUST-LOAD token-est total is within its frozen mustload-budgets.tsv ceiling; the Phase 0-2 floor equals its pin exactly, and every " when " ref is a pinned phase-conditional row
 #   rules --baseline <file> [--base <ref>] [--list] <root>
 #                                        every MUST/NEVER/ALWAYS (or bold "Never") rule line in a SKILL.md must sit in a paragraph that names a mechanism (scripts/, ci-gates, evals, hook) or says "advisory"; unenforced rules not in the baseline FAIL (ratchet); --base: baseline rows added vs <ref> need a `rule-baseline-raise:` commit marker
+#   tests-wired --allowlist <file> <root>
+#                                        every scripts/test_*.py and scripts/test-*.sh is run by CI (named in scripts/ci-tests.d/*.sh, .github/workflows/*.yml or a test they run) or listed in <file> with a reason; a stale row FAILS
+#   rails [--audit] <root>               every guard/hook script (name ends _guard/_gate/_cap/_hook, or a hook template wires it) carries `# rail: owner=..., why=..., review=YYYY-MM-DD`; a missing or empty field or a bad date FAILS; --audit lists rails past their review date (never removes one)
+#   guard-registry --registry <file> [--report [--days N]] <root>
+#                                        every hook a shipped template runs or install.sh writes under .githooks/, and every subcommand here, has one row (owner role, reason, review-by date) in <file>; a missing row, an empty reason, a bad date or a row for a guard that is gone FAILS; --report (read-only) lists rows past review-by and guards with no fire in N days, `unknown` where there is no fire log
 #
 set -euo pipefail
 
@@ -75,9 +81,13 @@ Usage:
   ci-gates.sh enumeration <root>
   ci-gates.sh size --config <file> <root>
   ci-gates.sh size-ratchet --base <ref> --config <file> <root>
+  ci-gates.sh bench-size --config <file> <root>
   ci-gates.sh fragments [--config <file>] <dir>
   ci-gates.sh binaries <root>
   ci-gates.sh mustload --config <file> <root>
+  ci-gates.sh tests-wired --allowlist <file> <root>
+  ci-gates.sh rails [--audit] <root>
+  ci-gates.sh guard-registry --registry <file> [--report [--days N]] <root>
 EOF
 }
 
@@ -188,8 +198,26 @@ cmd_privacy() {
     done < <(scan_files "$t")
   done
 
+  # Prefilter: ONE pass of `grep -f` over every pattern at once (same flags and 1000-file batches as the per-pattern greps below)
+  # lists the only files any pattern can match, so a clean tree is read once, not once per pattern. Every pattern already passed
+  # the ERE probe above, so the list holds only valid EREs. Same status rule as below: 0 = candidates, 1 = none, anything else
+  # = gate error, which fails closed (a failed prefilter must never read as "no candidates"). The list is newline-delimited, so a
+  # path holding a newline cannot round-trip (a hit would read as the clean files named after its pieces): such a tree skips the
+  # prefilter and every file goes to the per-pattern scan below, as before.
+  local i out cs nl_path=0
+  local -a cand=()
+  [ "${#scan[@]}" -eq 0 ] || case "${scan[*]}" in *$'\n'*) nl_path=1; cand=("${scan[@]}") ;; esac
+  for ((i = 0; nl_path == 0 && i < ${#scan[@]}; i += 1000)); do
+    out="$(grep -IlE -D skip -f <(printf '%s\n' "${patterns[@]}") -- "${scan[@]:i:1000}" 2>/dev/null)" && cs=0 || cs=$?
+    case "$cs" in
+      0) while IFS= read -r f; do cand+=("$f"); done <<<"$out" ;;
+      1) : ;;
+      *) die "privacy: grep failed while prefiltering (exit $cs); failing closed" ;;
+    esac
+  done
+
   local hit=0 files status
-  [ "${#scan[@]}" -eq 0 ] || for pat in "${patterns[@]}"; do
+  [ "${#cand[@]}" -eq 0 ] || for pat in "${patterns[@]}"; do
     # -l: report file names only. -I: skip binaries. -D skip: never open a
     # FIFO/device (a stray named pipe blocks the scan forever). `--` guards dash-leading
     # target paths from being read as options. Capture grep's exit status
@@ -199,9 +227,8 @@ cmd_privacy() {
     # (macOS fails at ~15K files with exit 126). Merge per-chunk statuses so a
     # match anywhere wins over clean and any error still fails closed.
     files="" status=1
-    local i out cs
-    for ((i = 0; i < ${#scan[@]}; i += 1000)); do
-      out="$(grep -IlE -D skip -e "$pat" -- "${scan[@]:i:1000}" 2>/dev/null)" && cs=0 || cs=$?
+    for ((i = 0; i < ${#cand[@]}; i += 1000)); do
+      out="$(grep -IlE -D skip -e "$pat" -- "${cand[@]:i:1000}" 2>/dev/null)" && cs=0 || cs=$?
       case "$cs" in
         0) files+="${files:+$'\n'}$out"; [ "$status" -gt 1 ] || status=0 ;;
         1) : ;;
@@ -230,7 +257,7 @@ cmd_privacy() {
   # Fail closed: python3 missing or the scanner erroring blocks, never passes.
   if [ "${#scan[@]}" -gt 0 ]; then
     local sstatus=0 sout
-    sout="$(printf '%s\0' "${scan[@]}" | xargs -0 -n 1000 -P 8 python3 -I "$(dirname "${BASH_SOURCE[0]}")/secret_scan.py")" || sstatus=$?
+    sout="$(printf '%s\0' "${scan[@]}" | xargs -0 -n 1000 -P "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 8)" python3 -I "$(dirname "${BASH_SOURCE[0]}")/secret_scan.py")" || sstatus=$?
     if [ "$sstatus" -eq 0 ]; then :
     elif [ -n "$sout" ]; then printf 'BLOCK: a gitleaks rule matched (content withheld); files:\n%s\n' "$sout" >&2; hit=1
     else die "privacy: secret_scan.py failed (exit $sstatus); failing closed"
@@ -895,7 +922,7 @@ cmd_size_ratchet() {
   added_log="$(git -C "$root" diff --no-color --no-ext-diff -U0 "$base" -- CHANGELOG.md changelog.d 2>/dev/null \
     | grep -E '^\+' | grep -vE '^\+\+\+ ' | sed 's/^+//' || true)"
 
-  local fail=0 i j p new_b old_b found marker base_sz
+  local fail=0 i j p new_b old_b found marker base_sz msum n
   for i in "${!new_paths[@]}"; do
     p="${new_paths[$i]}"
     new_b="${new_budgets[$i]}"
@@ -917,10 +944,21 @@ cmd_size_ratchet() {
     [[ "$p" =~ ^\.claude/skills/(INDEX|[^/]+/INDEX(-scripts)?)\.md$ ]] && continue
 
     marker="size-budget-raise: $p ${old_b}→${new_b}"
+    # Several changes merged into one union each raise the same row from the same old value, so no single marker
+    # names the sum: accept when the markers sharing <path> and <old> add up (new-old) exactly.
+    msum=0
+    for n in $( { printf '%s\n' "$range_msgs"; printf '%s\n' "$added_log"; } \
+        | grep -F -- "size-budget-raise: $p ${old_b}→" | sed -n "s/.*${old_b}→\([0-9][0-9]*\).*/\1/p" | sort -u); do
+      # a marker only in the base's CHANGELOG (re-worded or re-added) never counts, as above
+      grep -qF -- "size-budget-raise: $p ${old_b}→${n}" <<<"$range_msgs" \
+        || ! grep -qF -- "size-budget-raise: $p ${old_b}→${n}" <<<"$base_log" || continue
+      [ "$n" -gt "$old_b" ] && msum=$((msum + n - old_b))
+    done
     # here-strings, not `printf | grep -q`: under pipefail grep -q's early exit SIGPIPEs printf (141) on a big log
     if grep -qF -- "$marker" <<<"$range_msgs" \
        || { grep -qF -- "$marker" <<<"$added_log" \
-            && ! grep -qF -- "$marker" <<<"$base_log"; }; then
+            && ! grep -qF -- "$marker" <<<"$base_log"; } \
+       || [ "$msum" -eq $((new_b - old_b)) ]; then
       printf 'size-ratchet: %s raised %s->%s with a documented marker (ok)\n' "$p" "$old_b" "$new_b"
     else
       printf 'RATCHET FAIL: %s raised %s->%s bytes with no "%s <reason>" line in the %s..HEAD commit range or among CHANGELOG.md / changelog.d lines added since base\n' \
@@ -999,6 +1037,12 @@ cmd_fragments() {
         fail=1
       fi
     done < <(LC_ALL=C sed -nE 's/^[-*+>[:space:]]*(size-budget-raise:.*[0-9].*)$/\1/p' "$f")
+    while IFS= read -r line; do
+      grep -qE '^scorecard-row-drop: [a-z0-9]+(-[a-z0-9]+)* [^[:space:]]' <<<"$line" || {
+        printf 'FRAGMENT FAIL: %s: want "scorecard-row-drop: <id> <reason>", got: %s\n' "${f##*/}" "${line:0:100}" >&2
+        fail=1
+      }
+    done < <(LC_ALL=C sed -nE 's/^[-*+>[:space:]]*(scorecard-row-drop:.*)$/\1/p' "$f")
   done
   [ "$fail" -eq 0 ] || die "fragments: fix the fragment(s) above; the release would fail on them"
   printf 'fragments: ok (%d checked)\n' "$n"
@@ -1561,7 +1605,8 @@ cmd_rules() {
   cur="$(rules_scan "$root")"
   if [ "$list" -eq 1 ]; then printf '%s\n' "$cur"; return 0; fi
   [ -n "$baseline" ] && [ -f "$baseline" ] || die "rules: --baseline <file> is required and must exist (fail closed)"
-  new="$(comm -23 <(printf '%s\n' "$cur") <(LC_ALL=C sort -u "$baseline"))"
+  # comm in the C locale like the sorts that feed it: a UTF-8 collation orders these rows differently and comm then sees unsorted input
+  new="$(LC_ALL=C comm -23 <(printf '%s\n' "$cur") <(LC_ALL=C sort -u "$baseline"))"
   if [ -n "$new" ]; then
     printf 'RULE UNENFORCED (new): name a mechanism (scripts/, ci-gates, evals, hook) in the same paragraph or mark it advisory:\n%s\n' "$new" >&2
     die "rules: new hard rule(s) without a named mechanism"
@@ -1572,7 +1617,7 @@ cmd_rules() {
     local rel grown
     rel="$(cd "$(dirname "$baseline")" && pwd)/$(basename "$baseline")"; rel="${rel#"$(cd "$root" && pwd)"/}"
     if git -C "$root" cat-file -e "${base}:${rel}" 2>/dev/null; then
-      grown="$(comm -13 <(git -C "$root" show "${base}:${rel}" | LC_ALL=C sort -u) <(LC_ALL=C sort -u "$baseline"))"
+      grown="$(LC_ALL=C comm -13 <(git -C "$root" show "${base}:${rel}" | LC_ALL=C sort -u) <(LC_ALL=C sort -u "$baseline"))"
       range_log="$(git -C "$root" log --format=%B "${base}..HEAD")"  # capture first: `git log | grep -q` SIGPIPEs under pipefail
       if [ -n "$grown" ] && ! grep -q '^rule-baseline-raise: .\+' <<<"$range_log"; then
         printf '%s\n' "$grown" >&2
@@ -1582,6 +1627,376 @@ cmd_rules() {
   fi
   printf 'rules: ok (%d hard rule(s) without a named mechanism, all baselined; none new)\n' \
     "$(printf '%s\n' "$cur" | grep -c . || true)"
+}
+
+# ---------------------------------------------------------------------------
+# tests-wired — every scripts/test_*.py and scripts/test-*.sh is run by CI.
+#
+# A per-feature test that no CI step runs never fails a build (the #1592 audit found dozens). A test counts as run
+# when its basename is named on a non-comment line of a scripts/ci-tests.d/*.sh registration or a
+# .github/workflows/*.yml, or of a test that is itself run (scripts/test-ci-gates.sh runs many per-feature files one
+# level down); or when <allowlist> has a `<name><TAB><reason>` row for it (reason required; `#` comments and blank
+# lines ignored). A row naming no test, or a test CI already runs, FAILS too, so the list only shrinks.
+# Limit: matches the basename; a name inside a string counts as run, and a path built by string concatenation is
+# missed (a false orphan: name the file whole). The reachability walk is one awk program: the regression
+# test is scripts/test-tests-wired.sh (planted orphan, stale row, missing reason).
+# ---------------------------------------------------------------------------
+cmd_tests_wired() {
+  local allow="" root="" all run allowed orphans stale gone total listed bad=0 name reason
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --allowlist) allow="${2:-}"; shift 2 ;;
+      -*) die "tests-wired: unknown option: $1" ;;
+      *) [ -z "$root" ] || die "tests-wired: unexpected extra argument: $1"; root="$1"; shift ;;
+    esac
+  done
+  [ -n "$allow" ] && [ -n "$root" ] || die "tests-wired: --allowlist <file> and <root> are required"
+  [ -f "$allow" ] || die "tests-wired: allowlist not found: $allow (fail closed)"
+  [ -d "$root/scripts/ci-tests.d" ] || die "tests-wired: $root/scripts/ci-tests.d not found (fail closed)"
+  all="$(cd "$root/scripts" && shopt -s nullglob && printf '%s\n' test_*.py test-*.sh | LC_ALL=C sort -u)"
+  [ -n "$all" ] || die "tests-wired: no scripts/test_*.py or scripts/test-*.sh under $root (fail closed)"
+  # Roots are the registration files and workflows; every other file read is a test, whose named tests join the run set.
+  # shellcheck disable=SC2016  # awk program, not shell
+  run="$(cd "$root" && shopt -s nullglob && awk '
+    { sub(/(^|[ \t])#.*/, "") }
+    { n = split($0, w, "[^A-Za-z0-9_./-]+")
+      for (i = 1; i <= n; i++) {
+        t = w[i]; sub(/.*\//, "", t)
+        if (t !~ /^test[_-].*\.(py|sh)$/) continue
+        b = FILENAME; sub(/.*\//, "", b)
+        if (FILENAME ~ /^(scripts\/ci-tests\.d|\.github\/workflows)\//) b = "."
+        refs[b] = refs[b] " " t } }
+    END { n = split(refs["."], q, " ")
+      for (h = 1; h <= n; h++) {
+        t = q[h]; if (t in seen) continue
+        seen[t] = 1; print t
+        m = split(refs[t], r, " "); for (j = 1; j <= m; j++) q[++n] = r[j] } }
+  ' scripts/ci-tests.d/*.sh .github/workflows/*.yml scripts/test_*.py scripts/test-*.sh /dev/null | LC_ALL=C sort -u)" || die "tests-wired: cannot scan $root (fail closed)"
+  allowed=""
+  while IFS=$'\t' read -r name reason || [ -n "$name" ]; do
+    case "$name" in ''|'#'*) continue ;; esac
+    [ -n "$reason" ] || { printf 'tests-wired: FAIL %s: allowlist row has no reason (name<TAB>reason)\n' "$name"; bad=1; }
+    allowed="$allowed$name"$'\n'
+  done <"$allow"
+  allowed="$(printf '%s' "$allowed" | LC_ALL=C sort -u)"
+  # comm in the C locale like the sorts above: a UTF-8 collation orders `_` and `-` differently and comm then sees unsorted input
+  orphans="$(LC_ALL=C comm -23 <(printf '%s\n' "$all") <(printf '%s\n%s\n' "$run" "$allowed" | LC_ALL=C sort -u))"
+  gone="$(LC_ALL=C comm -13 <(printf '%s\n' "$all") <(printf '%s\n' "$allowed"))"
+  stale="$(LC_ALL=C comm -12 <(printf '%s\n' "$run") <(printf '%s\n' "$allowed"))"
+  while IFS= read -r name; do
+    [ -z "$name" ] || { printf 'tests-wired: FAIL scripts/%s is run by no CI step: name it in scripts/ci-tests.d/<slug>.sh (one command line), or add a `name<TAB>reason` row to %s\n' "$name" "$allow"; bad=1; }
+  done <<<"$orphans"
+  while IFS= read -r name; do
+    [ -z "$name" ] || { printf 'tests-wired: FAIL %s: allowlist row names no scripts/test_*.py or scripts/test-*.sh (delete the row)\n' "$name"; bad=1; }
+  done <<<"$gone"
+  while IFS= read -r name; do
+    [ -z "$name" ] || { printf 'tests-wired: FAIL %s: allowlisted but CI already runs it (delete the row)\n' "$name"; bad=1; }
+  done <<<"$stale"
+  [ "$bad" -eq 0 ] || exit 1
+  total="$(printf '%s\n' "$all" | awk 'END { print NR }')"; listed="$(printf '%s' "$allowed" | awk 'NF { n++ } END { print n + 0 }')"
+  printf 'tests-wired: ok (%d tests: %d run by CI, %d allowlisted)\n' "$total" "$((total - listed))" "$listed"
+}
+
+# ---------------------------------------------------------------------------
+# rails — every guard/hook script records an owner, a reason and a review date (#1592).
+#
+# A rail is a script under .claude/skills/*/scripts/ that blocks or warns an agent: its name ends in _guard, _gate, _cap
+# or _hook, or a .claude/skills/*/templates/*.settings.json runs it as a hook command. Each carries one line in its first
+# 10 lines: `# rail: owner=<skill or role>, why=<one clause>, review=YYYY-MM-DD` (a role, never a person). A rail with no
+# such line, an empty or missing field, or a review date that is not a real calendar day FAILS, so a new guard cannot
+# land unowned; any other script that carries the line is checked too. A past review date does NOT fail the gate (that
+# would break every PR on one day): `--audit` lists the rails past it for the owner to confirm (bump review=) or retire,
+# and never removes one. No firing log is shared by the rails (reply_cap, handback_cap and file_finding each keep a
+# private one), so --audit prints no firing counts and calls no rail "never-firing": that needs a shared log first.
+# Limit: a hook wired only in a user's own settings, not a shipped template, is in the set only if it is named like a rail.
+# The regression test is scripts/test-rails.sh.
+# ---------------------------------------------------------------------------
+cmd_rails() {
+  local audit=0 root=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --audit) audit=1; shift ;;
+      -*) die "rails: unknown option: $1" ;;
+      *) [ -z "$root" ] || die "rails: unexpected extra argument: $1"; root="$1"; shift ;;
+    esac
+  done
+  [ -n "$root" ] || die "rails: <root> is required"
+  [ -d "$root/.claude/skills" ] || die "rails: $root/.claude/skills not found (fail closed)"
+  python3 - "$root" "$audit" <<'PY'
+import datetime, glob, itertools, json, os, re, sys
+
+root, audit = sys.argv[1], sys.argv[2] == "1"
+wired = set()  # basenames a shipped hook template runs
+for p in glob.glob(root + "/.claude/skills/*/templates/*.settings.json"):
+    for group in json.load(open(p, encoding="utf-8")).get("hooks", {}).values():
+        for entry in group:
+            for hook in entry.get("hooks", []):
+                wired.update(re.findall(r"[\w.-]+\.(?:py|sh)\b", hook.get("command", "")))
+named = re.compile(r"_(guard|gate|cap|hook)\.(py|sh)$")
+header = re.compile(r"# rail: owner=([^,]*), why=(.*), review=(.*)")
+rails, bad = [], []
+for f in sorted(glob.glob(root + "/.claude/skills/*/scripts/*")):
+    if not os.path.isfile(f):
+        continue
+    with open(f, encoding="utf-8", errors="replace") as fh:
+        lines = [l.rstrip("\n") for l in itertools.islice(fh, 10) if l.startswith("# rail:")]
+    base, rel = os.path.basename(f), os.path.relpath(f, root)
+    if not (lines or named.search(base) or base in wired):
+        continue
+    m = header.fullmatch(lines[0]) if len(lines) == 1 else None
+    if not m:
+        bad.append(f"{rel}: needs exactly one `# rail: owner=<skill or role>, why=<one clause>, review=YYYY-MM-DD` line in its first 10 lines")
+        continue
+    owner, why, review = (g.strip() for g in m.groups())
+    try:
+        due = datetime.date(*map(int, review.split("-"))) if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", review) else None
+    except ValueError:
+        due = None
+    if not owner or not why:
+        bad.append(f"{rel}: owner and why must not be empty")
+    elif due is None:
+        bad.append(f"{rel}: review={review!r} is not a real YYYY-MM-DD date")
+    else:
+        rails.append((rel, owner, why, due))
+if not rails and not bad:
+    bad.append("no guard or hook scripts under .claude/skills (fail closed)")
+for b in bad:
+    print("rails: FAIL " + b)
+if bad:
+    sys.exit(1)
+print(f"rails: ok ({len(rails)} rails)")
+if audit:
+    today = datetime.date.today()
+    late = [r for r in rails if r[3] < today]
+    print(f"rails: audit {today}: {len(late)} of {len(rails)} past their review date")
+    for rel, owner, why, due in late:
+        print(f"  {rel}  owner={owner}  review={due}  why={why}")
+    if late:
+        print("  owner: confirm each (bump review= in its header) or retire it; this audit never removes a rail")
+    print("rails: firing counts: none, no log of rail firings is shared (reply_cap, handback_cap and file_finding keep private ones), so no rail is called never-firing")
+PY
+}
+
+# ---------------------------------------------------------------------------
+# guard-registry — every installed hook and every gate has one row in one TSV (#1592).
+#
+# <file> (scripts/guard-registry.tsv) holds `<id><TAB><owner role><TAB><reason><TAB><review-by YYYY-MM-DD>[<TAB><fire log>]`; `#` comments and
+# blank lines are ignored. A guard is a hook script a shipped .claude/skills/*/templates/*.settings.json runs (id `hook:<skill>/<script>`),
+# a git hook install.sh writes under .githooks/ (id `hook:.githooks/<name>`), or a subcommand of this file (id `gate:<name>`). The gate FAILS on a
+# guard with no row, an empty reason, an owner that is not a lowercase role slug (so an email, a "First Last" or an @handle is refused; a bare
+# username is not caught), a review-by that is not a real calendar day, a duplicate row, or a row for a guard that no longer exists (delete
+# it), so the table stays exactly the set that ships. A review-by in the past does NOT fail the gate (that would break every PR on one day).
+# `--report [--days N]` is the read-only owner view (default N=30; run it on the machine whose logs matter): rows past review-by, and guards
+# whose fire log (optional 5th column: a path, `~` and $VARs expanded, one `YYYY-MM-DD ...` line per fire) holds no line dated in the last N
+# days. A guard with no fire log, or whose log is missing or holds no dated line, is `unknown`, never "zero fires". It opens the registry and
+# the logs for reading only and never edits or deletes a row; the owner confirms (bumps review-by) or retires.
+# It also FAILS on a `cmd_*` function with no dispatcher line of the shape `name) cmd_x "$@" ;;`, so a new gate cannot dodge the scan.
+# Limit: a script no template wires (a CI-only gate script, a hook the owner wires by hand) is not a guard here; `rails` covers headers.
+# The regression test is scripts/test-guard-registry.sh.
+# ---------------------------------------------------------------------------
+cmd_guard_registry() {
+  local reg="" root="" report=0 days=30
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --registry) [ "$#" -ge 2 ] || die "guard-registry: --registry needs a value"; reg="$2"; shift 2 ;;
+      --report) report=1; shift ;;
+      --days) [ "$#" -ge 2 ] || die "guard-registry: --days needs a value"; days="$2"; shift 2 ;;
+      -*) die "guard-registry: unknown option: $1" ;;
+      *) [ -z "$root" ] || die "guard-registry: unexpected extra argument: $1"; root="$1"; shift ;;
+    esac
+  done
+  [ -n "$reg" ] && [ -n "$root" ] || die "guard-registry: --registry <file> and <root> are required"
+  [[ "$days" =~ ^[1-9][0-9]{0,4}$ ]] || die "guard-registry: --days wants a whole number from 1 to 99999, got: $days"
+  [ -f "$reg" ] || die "guard-registry: registry not found: $reg (fail closed)"
+  [ -d "$root/.claude/skills" ] || die "guard-registry: $root/.claude/skills not found (fail closed)"
+  [ -f "$root/scripts/ci-gates.sh" ] || die "guard-registry: $root/scripts/ci-gates.sh not found (fail closed)"
+  [ -f "$root/install.sh" ] || die "guard-registry: $root/install.sh not found (fail closed)"
+  python3 - "$reg" "$root" "$report" "$days" <<'PY'
+import datetime, glob, json, os, re, sys
+
+reg, root, report, days = sys.argv[1], sys.argv[2], sys.argv[3] == "1", int(sys.argv[4])
+today = datetime.date.today()
+
+
+def day(s):
+    """A real YYYY-MM-DD calendar day as a date, else None."""
+    try:
+        return datetime.date(*map(int, s.split("-"))) if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", s) else None
+    except ValueError:
+        return None
+
+
+skills, wired, guards = root + "/.claude/skills", set(), set()
+pat = glob.escape(skills)  # a root with [ or * in its path must still glob
+for p in glob.glob(pat + "/*/templates/*.settings.json"):  # basenames a shipped hook template runs (the rule `rails` uses)
+    for group in json.load(open(p, encoding="utf-8")).get("hooks", {}).values():
+        for entry in group:
+            for hook in entry.get("hooks", []):
+                wired.update(re.findall(r"[\w.-]+\.(?:py|sh)\b", hook.get("command", "")))
+for name in wired:
+    guards.update(f"hook:{f.split('/')[-3]}/{name}" for f in glob.glob(f"{pat}/*/scripts/{name}"))
+guards.update(f"hook:.githooks/{n}" for n in re.findall(r'write_gate_file\s+"[^"]*"\s+"[^"]*/\.githooks/([\w-]+)"', open(root + "/install.sh", encoding="utf-8").read()))
+gsrc = open(root + "/scripts/ci-gates.sh", encoding="utf-8").read()
+gates = re.findall(r'^\s+([a-z][a-z0-9-]*)\) cmd_\w+ "\$@" ;;\s*$', gsrc, re.M)
+guards.update(f"gate:{n}" for n in gates)
+
+rows, bad = {}, []
+if len(gates) != len(re.findall(r"^cmd_\w+\(\)", gsrc, re.M)):  # a dispatcher line in another shape would let a gate skip its row
+    bad.append('scripts/ci-gates.sh: a cmd_ function has no dispatcher line like `name) cmd_x "$@" ;;` (write it that way so the scan sees it)')
+for no, line in enumerate(open(reg, encoding="utf-8"), 1):
+    if not line.strip() or line.lstrip().startswith("#"):
+        continue
+    f = [c.strip() for c in line.rstrip("\n").split("\t")]
+    if not f[0]:
+        bad.append(f"line {no}: row has no id")
+    elif f[0] in rows:
+        bad.append(f"{f[0]}: duplicate row (line {no})")
+    elif len(f) > 5:
+        bad.append(f"{f[0]}: {len(f)} columns, want id, owner, reason, review-by and an optional fire log")
+    else:
+        gid, owner, why, review, log = (f + [""] * 5)[:5]
+        due = day(review)
+        if not re.fullmatch(r"[a-z][a-z0-9-]*", owner):
+            bad.append(f"{gid}: owner must be a lowercase role slug (a role, never a person), got {owner!a}")
+        if not why:
+            bad.append(f"{gid}: reason must not be empty")
+        if due is None:
+            bad.append(f"{gid}: review-by {review!a} is not a real YYYY-MM-DD date")
+        rows[gid] = (owner, why, due, log)
+bad += [f"{g} is a guard with no row: add `{g}<TAB>owner role<TAB>reason<TAB>review-by` to {reg}" for g in sorted(guards - set(rows))]
+bad += [f"{g}: row names no guard that ships (delete the row)" for g in sorted(set(rows) - guards)]
+if not guards:
+    bad.append("no hook or gate found (fail closed)")
+for b in bad:
+    print("guard-registry: FAIL " + b)
+if bad:
+    sys.exit(1)
+hooks = sum(g.startswith("hook:") for g in guards)
+print(f"guard-registry: ok ({hooks} hooks, {len(guards) - hooks} gates)")
+if report:
+    cutoff = today - datetime.timedelta(days=days)
+
+    def fires(path):
+        """(fires since the cutoff, newest dated line) of a readable log that holds a dated line, else None = unknown (an emptied or rotated log too)."""
+        try:
+            with open(os.path.expanduser(os.path.expandvars(path)), encoding="utf-8", errors="replace") as fh:
+                dated = [d for d in (day(l[:10]) for l in fh.read().splitlines()) if d]
+        except OSError:
+            return None
+        return (sum(d >= cutoff for d in dated), max(dated)) if dated else None
+
+    seen = {g: fires(r[3]) if r[3] else None for g, r in rows.items()}
+    late = [g for g in sorted(rows) if rows[g][2] < today]
+    quiet = [g for g in sorted(rows) if seen[g] is not None and seen[g][0] == 0]
+    print(f"guard-registry: report {today}, fire window {days} days")
+    print(f"guard-registry: {len(late)} of {len(rows)} guards past review-by")
+    for g in late:
+        n = "unknown" if seen[g] is None else f"{seen[g][0]} in {days}d"
+        print(f"  {g}  owner={rows[g][0]}  review-by={rows[g][2]}  fires={n}  why={rows[g][1]}")
+    print(f"guard-registry: {len(quiet)} guards with a fire log fired 0 times in the last {days} days")
+    for g in quiet:
+        print(f"  {g}  owner={rows[g][0]}  log={rows[g][3]}  newest={seen[g][1]}")
+    print(f"guard-registry: fires unknown for {sum(v is None for v in seen.values())} of {len(rows)} guards (no fire log registered, or the log is missing or holds no dated line)")
+    print("  owner: confirm each listed guard (bump review-by) or retire it; this report never deletes or edits a row")
+PY
+}
+
+# bench-size — tracked file count and bytes of a raw-output folder (docs/bench) may not grow.
+# Config rows (TAB): <path> <files> <bytes> <YYYY-MM-DD> <note>. The first row for a path is the
+# baseline; a later row for the same path is a dated acknowledgement of growth. The ceiling is the
+# largest files and bytes across that path's rows; an acknowledgement row must be >= the baseline, and with
+# --base <ref> the baseline row may not rise vs that ref's copy of the config. Counts the git index, so <root> must be a git root.
+cmd_bench_size() {
+  local config="" root="" base=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --config) [ "$#" -ge 2 ] || die "bench-size: --config needs a value"; config="$2"; shift 2 ;;
+      --base) [ "$#" -ge 2 ] && [ -n "$2" ] || die "bench-size: --base needs a non-empty value (fail closed)"; base="$2"; shift 2 ;;
+      -*) die "bench-size: unknown option: $1" ;;
+      *) root="$1"; shift ;;
+    esac
+  done
+  [ -f "$config" ] || die "bench-size: config not found: ${config:-<none>} (fail closed)"
+  [ -d "$root" ] || die "bench-size: root not found: ${root:-<none>} (fail closed)"
+  local rows=0 bad=0 path files bytes day note cf cb nf nb f2 b2 line bl
+  local -a seen=()
+  local bcfg="" croot rel have_base=0 hit
+  # awk-v-ok: n is a numeric column index; awk -F'\t' keeps empty fields (read with a tab IFS would collapse them)
+  fld() { awk -F'\t' -v n="$2" '{print $n}' <<<"$1"; }
+  if [ -n "$base" ]; then
+    git -C "$root" rev-parse --verify --quiet "${base}^{commit}" >/dev/null \
+      || die "bench-size: base ref \"$base\" does not resolve to a commit (fail closed)"
+    croot="$(cd "$root" && pwd)"; rel="$(cd "$(dirname "$config")" && pwd)/$(basename "$config")"
+    case "$rel" in "$croot"/*) rel="${rel#"$croot"/}" ;; *) die "bench-size: config must live under root when --base is set" ;; esac
+    bl="$(git -C "$root" ls-tree "$base" -- "$rel")" || die "bench-size: cannot read $base (fail closed)"
+    hit=0
+    # -z keeps non-ASCII paths unquoted; tr because BWK/macOS awk cannot split on NUL (a name holding a newline splits early: ponytail, ignored);
+    # ENVIRON avoids awk -v backslash handling; awk always exits 0 so only a failing ls-tree trips pipefail
+    [ -n "$bl" ] || hit="$(git -C "$root" ls-tree -r -z --name-only "$base" | tr '\0' '\n' \
+      | B="$(basename "$config")" awk -F/ '$NF==ENVIRON["B"]{f=1}END{print f+0}')" \
+      || die "bench-size: cannot list $base (fail closed)"
+    if [ -n "$bl" ]; then
+      bcfg="$(git -C "$root" show "${base}:${rel}")" || die "bench-size: cannot read $rel at $base (fail closed)"
+      have_base=1
+    elif [ "$hit" = 1 ]; then
+      die "bench-size: $base has a $(basename "$config") at another path; $rel is not at $base; pass --config at the path the base uses, or land the move first (fail closed)"
+    elif [ -n "$(git -C "$root" ls-files -- "$rel")" ]; then
+      printf 'bench-size: SKIP base ratchet: %s is added by this change (absent at %s)\n' "$rel" "$base" >&2
+    else
+      die "bench-size: $rel is absent at $base and not tracked here (fail closed)"
+    fi
+  fi
+  while IFS= read -r line || [ -n "$line" ]; do
+    path="$(fld "$line" 1)"
+    case "$path" in ''|'#'*) continue ;; esac
+    files="$(fld "$line" 2)"; bytes="$(fld "$line" 3)"; day="$(fld "$line" 4)"; note="$(fld "$line" 5)"
+    [[ "$files" =~ ^[0-9]+$ ]] && [[ "$bytes" =~ ^[0-9]+$ ]] \
+      || die "bench-size: malformed counts for $path in $config (fail closed)"
+    [[ "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && [ -n "$note" ] \
+      || die "bench-size: row for $path needs a YYYY-MM-DD date and a note (fail closed)"
+    rows=$((rows + 1))
+    # baseline (first row) and ceiling (max) for this path, from the whole config
+    # awk-v-ok: one config path, matched as a literal string
+    read -r f2 b2 cf cb < <(awk -F'\t' -v p="$path" '$1==p && $0 !~ /^#/ {if(!n){bf=$2;bb=$3}; n=1; if($2+0>mf)mf=$2+0; if($3+0>mb)mb=$3+0} END{print bf, bb, mf+0, mb+0}' "$config")
+    case " ${seen[*]-} " in
+      *" $path "*)
+        # a dated acknowledgement may only raise the ceiling, never lower it below the baseline
+        if [ "$files" -lt "$f2" ] || [ "$bytes" -lt "$b2" ]; then
+          printf 'BENCH SIZE FAIL: acknowledgement row for %s (%s / %s) is below the baseline (%s / %s)\n' \
+            "$path" "$files" "$bytes" "$f2" "$b2" >&2
+          bad=1
+        fi
+        continue ;;
+    esac
+    seen+=("$path")
+    if [ "$have_base" -eq 1 ]; then
+      # the baseline row may not rise vs the base ref's copy
+      # awk-v-ok: one config path, matched as a literal string
+      line="$(awk -F'\t' -v p="$path" '$1==p && $0 !~ /^#/ {print $2 "\t" $3; exit}' <<<"$bcfg")"
+      if [ -z "$line" ]; then
+        printf 'bench-size: SKIP base ratchet for %s: no row at %s (new path)\n' "$path" "$base" >&2
+      else
+        f2="$(fld "$line" 1)"; b2="$(fld "$line" 2)"
+        [[ "$f2" =~ ^[0-9]+$ ]] && [[ "$b2" =~ ^[0-9]+$ ]] \
+          || die "bench-size: base row for $path at $base has non-numeric counts (fail closed)"
+        if [ "$files" -gt "$f2" ] || [ "$bytes" -gt "$b2" ]; then
+          printf 'BENCH SIZE FAIL: baseline row for %s rose (%s / %s) vs %s (%s / %s); add a dated acknowledgement row instead\n' \
+            "$path" "$files" "$bytes" "$base" "$f2" "$b2" >&2
+          bad=1
+        fi
+      fi
+    fi
+    nf="$(git -C "$root" ls-files -s -- "$path" | wc -l | tr -d '[:space:]')"
+    nb="$(git -C "$root" ls-files -s -- "$path" | awk '{print $2}' | git -C "$root" cat-file --batch-check='%(objectsize)' | awk '{s+=$1} END{print s+0}')"
+    if [ "$nf" -gt "$cf" ] || [ "$nb" -gt "$cb" ]; then
+      printf 'BENCH SIZE FAIL: %s has %s files / %s bytes, ceiling %s / %s; remove files or add a dated acknowledgement row to %s\n' \
+        "$path" "$nf" "$nb" "$cf" "$cb" "$config" >&2
+      bad=1
+    fi
+  done < "$config"
+  [ "$rows" -gt 0 ] || die "bench-size: config has no rows: $config (fail closed)"
+  [ "$bad" -eq 0 ] || die "bench-size: tracked raw-output folder grew past its ceiling"
+  printf 'bench-size: ok (%d path(s) within ceiling)\n' "${#seen[@]}"
 }
 
 [ "$#" -gt 0 ] || { usage; exit 2; }
@@ -1594,10 +2009,14 @@ case "$subcmd" in
   enumeration) cmd_enumeration "$@" ;;
   size) cmd_size "$@" ;;
   size-ratchet) cmd_size_ratchet "$@" ;;
+  bench-size) cmd_bench_size "$@" ;;
   fragments) cmd_fragments "$@" ;;
   binaries) cmd_binaries "$@" ;;
   mustload) cmd_mustload "$@" ;;
   rules) cmd_rules "$@" ;;
+  tests-wired) cmd_tests_wired "$@" ;;
+  rails) cmd_rails "$@" ;;
+  guard-registry) cmd_guard_registry "$@" ;;
   -h|--help) usage; exit 0 ;;
   *) printf 'ci-gates: unknown subcommand: %s\n' "$subcmd" >&2; usage; exit 2 ;;
 esac

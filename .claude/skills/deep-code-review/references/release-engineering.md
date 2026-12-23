@@ -392,6 +392,10 @@ problem, not contention.
 - **Select affected tests by the import graph, fail closed.** Choosing tests from changed paths by name or directory
   misses indirect dependents; walk the import graph, and when the graph cannot be built or a changed file is
   unmapped, run the full suite instead of none.
+- **Data or config that feeds rendered pages is UI-affecting.** A classifier that sends data-only PRs to a fast lane
+  with no browser run lets a one-row edit turn the base red. Select browser specs by data dependency, or run the
+  full browser suite for such files until that map exists; prefer hermetic test data. Done when replaying such an
+  edit on its old base is refused by the gate.
 - **Seed a safety net.** A ratchet or regression gate whose first run only records a baseline judges nothing; seed
   the baseline (or fail the first run) and test that a worse value trips it.
 - **Data is argv, never shell text.** Pass branch names, titles, paths and other external data as separate argv

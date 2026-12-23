@@ -5,14 +5,15 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/dcr-test-land.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
-export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null RELEASE_DATE=2026-01-01
+export LAND_RELEASE_ANY_IDENTITY=1 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null RELEASE_DATE=2026-01-01
 fail=0
 ok() { if [ "$1" -eq 0 ]; then echo "PASS  $2"; else echo "FAIL  $2"; fail=1; fi; }
 g() { git -C "$R" -c user.email=t@example.com -c user.name=T "$@"; }
 
 git init -q --bare -b main "$WORK/origin.git"
 R="$WORK/repo"; mkdir "$R"
-rsync -a --exclude=.git --exclude=.claude/worktrees --exclude=changelog.d "$ROOT/" "$R/"
+# docs/bench (400+ MB, ~90k files) is outside docs/INDEX.md (regen excludes it) and every gate below; copying and committing it cost ~100 s.
+rsync -a --exclude=.git --exclude=.claude/worktrees --exclude=changelog.d --exclude=/docs/bench "$ROOT/" "$R/"
 git -C "$R" init -q -b main; g remote add origin "$WORK/origin.git"
 g add -A; g commit -q -m base; g push -q origin main; BASE=$(g rev-parse HEAD)
 V0=$(cat "$R/.claude/skills/deep-code-review/VERSION")
@@ -42,5 +43,7 @@ grep -q 'lane a change' "$R/CHANGELOG.md" && grep -q 'lane b change' "$R/CHANGEL
   && python3 scripts/skill_index.py --check >/dev/null && bash scripts/write-checksums.sh "$WORK/sums" >/dev/null && cmp -s "$WORK/sums" SHA256SUMS); ok $? "version, size, index, checksum gates green"
 grep -q '^README.md	' "$R/scripts/size-budgets.tsv"; ok $? "hand-kept README.md size row survives regen"
 (cd "$R" && bash scripts/ci-gates.sh size-ratchet --base $BASE --config scripts/size-budgets.tsv . >/dev/null); ok $? "size-ratchet green on the landed tree"
+mkdir "$R/.git/land-release.lock"; (cd "$R" && bash scripts/land-release.sh --regen) >/dev/null 2>&1; rc=$?; rmdir "$R/.git/land-release.lock"
+ok $rc "--regen runs while a land holds the lock (a rebuild writes only its own worktree; a land never blocks a pre-push)"
 (cd "$R" && bash scripts/land-release.sh) >/dev/null 2>&1; [ $? -ne 0 ]; ok $? "land with no fragment refuses"
 exit $fail

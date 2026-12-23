@@ -187,6 +187,23 @@ fi
 
 FAIL=0
 
+# gpy <script> [args] — run a gate script under python3. Python exits 1 on ANY uncaught exception (an older
+# interpreter, a SyntaxError), the same code a gate uses for a finding, so a crash would read as a false FAIL.
+# A non-zero exit whose stderr carries a traceback is recorded in GATE_CRASH ("could not check"); the exit code
+# stays non-zero (fail closed: never a pass). gate_verdict prints the word for the caller's FAIL line.
+GATE_CRASH="$(mktemp "${TMPDIR:-/tmp}/dcr-gates-crash.XXXXXX")"; trap 'rm -f "${GATE_CRASH}"' EXIT
+gpy() {
+  local err rc=0; err="$(mktemp "${TMPDIR:-/tmp}/dcr-gates-err.XXXXXX")"
+  python3 "$@" 2>"${err}" || rc=$?
+  cat "${err}" >&2
+  if [ "${rc}" -ne 0 ] && grep -Eq '^(Traceback \(most recent call last\):|(SyntaxError|IndentationError|TabError):)' "${err}"; then echo crash >"${GATE_CRASH}"; fi
+  rm -f "${err}"; return "${rc}"
+}
+gate_verdict() {
+  if [ -s "${GATE_CRASH}" ]; then : >"${GATE_CRASH}"; printf 'COULD NOT CHECK (the script crashed, python3 %s; this is not a finding)' "$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || echo '?')"
+  else printf '%s' "${1:-FAIL}"; fi
+}
+
 # ---------------------------------------------------------------------------
 # The commit range the range-based gates check. RANGE_STATE is one of:
 #   ok      BASE_SHA and HEAD_SHA are both set
@@ -240,10 +257,10 @@ if [ -f "${FIX_CLASS_GATE}" ]; then
     # fix_class_gate.py resolves the range against its OWN process cwd (it
     # takes no --repo flag), so this must run with cwd == REPO_ROOT — never
     # wherever dcr-gates.sh itself happened to be invoked from.
-    if (cd "${REPO_ROOT}" && python3 "${FIX_CLASS_GATE}" --base "${BASE_SHA}" --head "${HEAD_SHA}" "${glob_args[@]+"${glob_args[@]}"}"); then
+    if (cd "${REPO_ROOT}" && gpy "${FIX_CLASS_GATE}" --base "${BASE_SHA}" --head "${HEAD_SHA}" "${glob_args[@]+"${glob_args[@]}"}"); then
       printf 'dcr-gates: fix_class_gate PASS\n'
     else
-      printf 'dcr-gates: fix_class_gate FAIL\n' >&2
+      printf 'dcr-gates: fix_class_gate %s\n' "$(gate_verdict)" >&2
       FAIL=1
     fi
     # Optional trigger mode (lesson -> mechanism): same script, same range,
@@ -258,10 +275,10 @@ if [ -f "${FIX_CLASS_GATE}" ]; then
         # Whitespace-only value: set but names no glob — a misconfiguration.
         printf 'dcr-gates: FAIL fix_class_gate trigger mode (DCR_TRIGGER_GLOBS names no glob)\n' >&2
         FAIL=1
-      elif (cd "${REPO_ROOT}" && python3 "${FIX_CLASS_GATE}" --base "${BASE_SHA}" --head "${HEAD_SHA}" "${glob_args[@]+"${glob_args[@]}"}" "${trig_args[@]}"); then
+      elif (cd "${REPO_ROOT}" && gpy "${FIX_CLASS_GATE}" --base "${BASE_SHA}" --head "${HEAD_SHA}" "${glob_args[@]+"${glob_args[@]}"}" "${trig_args[@]}"); then
         printf 'dcr-gates: fix_class_gate trigger mode PASS\n'
       else
-        printf 'dcr-gates: fix_class_gate trigger mode FAIL\n' >&2
+        printf 'dcr-gates: fix_class_gate trigger mode %s\n' "$(gate_verdict)" >&2
         FAIL=1
       fi
     fi
@@ -281,10 +298,10 @@ if [ -f "${BINARIES_GATE}" ]; then
   if [ -n "${DCR_BINARIES_ALLOWLIST:-}" ]; then
     allow_args=(--allowlist "${DCR_BINARIES_ALLOWLIST}")
   fi
-  if python3 "${BINARIES_GATE}" "${allow_args[@]+"${allow_args[@]}"}" "${REPO_ROOT}"; then
+  if gpy "${BINARIES_GATE}" "${allow_args[@]+"${allow_args[@]}"}" "${REPO_ROOT}"; then
     printf 'dcr-gates: binaries_gate PASS\n'
   else
-    printf 'dcr-gates: binaries_gate FAIL\n' >&2
+    printf 'dcr-gates: binaries_gate %s\n' "$(gate_verdict)" >&2
     FAIL=1
   fi
 else
@@ -304,10 +321,10 @@ case "${DCR_DERIVED_NUMBERS:-1}" in
     if [ ! -f "${DERIVED_NUMBERS}" ]; then
       printf 'dcr-gates: derived_numbers.py not found at %s (FAIL, fail closed)\n' "${DERIVED_NUMBERS}" >&2
       FAIL=1
-    elif python3 "${DERIVED_NUMBERS}" "${REPO_ROOT}"; then
+    elif gpy "${DERIVED_NUMBERS}" "${REPO_ROOT}"; then
       printf 'dcr-gates: derived_numbers PASS\n'
     else
-      printf 'dcr-gates: derived_numbers FAIL\n' >&2
+      printf 'dcr-gates: derived_numbers %s\n' "$(gate_verdict)" >&2
       FAIL=1
     fi
     ;;
@@ -339,7 +356,7 @@ selftest_ok() {
   if [ -n "${stamp}" ] && [ -f "${stamp}" ]; then
     return 0
   fi
-  python3 "${script}" --selftest || return 1
+  gpy "${script}" --selftest || return 1
   if [ -n "${stamp}" ]; then
     : >"${stamp}" 2>/dev/null || true
   fi
@@ -371,7 +388,7 @@ for script in "${SELFTEST_SCRIPTS[@]}"; do
   if selftest_ok "${script}"; then
     :
   else
-    printf 'dcr-gates: selftest FAILED for %s\n' "${script}" >&2
+    printf 'dcr-gates: selftest %s for %s\n' "$(gate_verdict FAILED)" "${script}" >&2
     FAIL=1
   fi
 done
@@ -402,7 +419,7 @@ if opt_in DCR_REAPER_LINT; then
     printf 'dcr-gates: reaper_lint.py not found at %s (FAIL, fail closed)\n' "${REAPER_LINT}" >&2
     FAIL=1
   elif ! selftest_ok "${REAPER_LINT}"; then
-    printf 'dcr-gates: selftest FAILED for %s\n' "${REAPER_LINT}" >&2
+    printf 'dcr-gates: selftest %s for %s\n' "$(gate_verdict FAILED)" "${REAPER_LINT}" >&2
     FAIL=1
   else
     # Relative DCR_REAPER_LINT_PATHS entries resolve against REPO_ROOT (the
@@ -418,10 +435,10 @@ if opt_in DCR_REAPER_LINT; then
       FAIL=1
     # "${arr[@]+"${arr[@]}"}": bash 3.2 treats an empty array as unset
     # under `set -u`; this form expands to nothing instead of aborting.
-    elif (cd "${REPO_ROOT}" && python3 "${REAPER_LINT}" "${reaper_paths[@]+"${reaper_paths[@]}"}"); then
+    elif (cd "${REPO_ROOT}" && gpy "${REAPER_LINT}" "${reaper_paths[@]+"${reaper_paths[@]}"}"); then
       printf 'dcr-gates: reaper_lint PASS\n'
     else
-      printf 'dcr-gates: reaper_lint FAIL\n' >&2
+      printf 'dcr-gates: reaper_lint %s\n' "$(gate_verdict)" >&2
       FAIL=1
     fi
   fi
@@ -441,7 +458,7 @@ if opt_in DCR_SOURCE_SCAN_LINT; then
     printf 'dcr-gates: source_scan_tests.py not found at %s (FAIL, fail closed)\n' "${SOURCE_SCAN_LINT}" >&2
     FAIL=1
   elif ! selftest_ok "${SOURCE_SCAN_LINT}"; then
-    printf 'dcr-gates: selftest FAILED for %s\n' "${SOURCE_SCAN_LINT}" >&2
+    printf 'dcr-gates: selftest %s for %s\n' "$(gate_verdict FAILED)" "${SOURCE_SCAN_LINT}" >&2
     FAIL=1
   else
     # Relative DCR_SOURCE_SCAN_LINT_PATHS entries resolve against REPO_ROOT
@@ -462,10 +479,10 @@ if opt_in DCR_SOURCE_SCAN_LINT; then
     # itself fails closed, exit 2, on zero test files by default — the
     # correct behaviour for its own bare CLI, not for a narrower opt-in
     # scan this gate already selftested).
-    elif (cd "${REPO_ROOT}" && python3 "${SOURCE_SCAN_LINT}" --allow-empty "${scan_paths[@]+"${scan_paths[@]}"}"); then
+    elif (cd "${REPO_ROOT}" && gpy "${SOURCE_SCAN_LINT}" --allow-empty "${scan_paths[@]+"${scan_paths[@]}"}"); then
       printf 'dcr-gates: source_scan_tests PASS\n'
     else
-      printf 'dcr-gates: source_scan_tests FAIL\n' >&2
+      printf 'dcr-gates: source_scan_tests %s\n' "$(gate_verdict)" >&2
       FAIL=1
     fi
   fi
@@ -484,7 +501,7 @@ if opt_in DCR_CLOSES_LINT; then
     printf 'dcr-gates: closes_lint.py not found at %s (FAIL, fail closed)\n' "${CLOSES_LINT}" >&2
     FAIL=1
   elif ! selftest_ok "${CLOSES_LINT}"; then
-    printf 'dcr-gates: selftest FAILED for %s\n' "${CLOSES_LINT}" >&2
+    printf 'dcr-gates: selftest %s for %s\n' "$(gate_verdict FAILED)" "${CLOSES_LINT}" >&2
     FAIL=1
   elif [ "${RANGE_STATE}" = partial ]; then
     printf 'dcr-gates: FAIL closes_lint (caller supplied an incomplete BASE_SHA/HEAD_SHA range)\n'
@@ -510,10 +527,10 @@ if opt_in DCR_CLOSES_LINT; then
     # closes_lint.py resolves the range against its OWN process cwd (its
     # --repo is an owner/repo identity, not a path), so this must run with
     # cwd == REPO_ROOT.
-    elif (cd "${REPO_ROOT}" && python3 "${CLOSES_LINT}" --base "${BASE_SHA}" --head "${HEAD_SHA}" "${closes_args[@]}" "${closes_repo[@]+"${closes_repo[@]}"}"); then
+    elif (cd "${REPO_ROOT}" && gpy "${CLOSES_LINT}" --base "${BASE_SHA}" --head "${HEAD_SHA}" "${closes_args[@]}" "${closes_repo[@]+"${closes_repo[@]}"}"); then
       printf 'dcr-gates: closes_lint PASS\n'
     else
-      printf 'dcr-gates: closes_lint FAIL\n' >&2
+      printf 'dcr-gates: closes_lint %s\n' "$(gate_verdict)" >&2
       FAIL=1
     fi
   fi
@@ -535,7 +552,7 @@ delivery_script() {
     return 1
   fi
   if ! selftest_ok "${path}" >&2; then
-    printf 'dcr-gates: selftest FAILED for %s\n' "${path}" >&2
+    printf 'dcr-gates: selftest %s for %s\n' "$(gate_verdict FAILED)" "${path}" >&2
     return 1
   fi
   printf '%s' "${path}"
@@ -556,11 +573,11 @@ if opt_in DCR_REFIX_GATE; then
     done
     # Like fix_class_gate.py, refix_gate.py resolves the range against its own
     # cwd, so it runs with cwd == REPO_ROOT.
-    if (cd "${REPO_ROOT}" && python3 "${REFIX_GATE}" --base "${BASE_SHA}" --head "${HEAD_SHA}" \
+    if (cd "${REPO_ROOT}" && gpy "${REFIX_GATE}" --base "${BASE_SHA}" --head "${HEAD_SHA}" \
         --window-hours "${DCR_REFIX_WINDOW_HOURS:-72}" "${class_args[@]+"${class_args[@]}"}"); then
       printf 'dcr-gates: refix_gate PASS\n'
     else
-      printf 'dcr-gates: refix_gate FAIL\n' >&2
+      printf 'dcr-gates: refix_gate %s\n' "$(gate_verdict)" >&2
       FAIL=1
     fi
   fi
@@ -586,10 +603,10 @@ if opt_in DCR_PRIORITY_GATE; then
     if [ -n "${DCR_PRIORITY_ARGS:-}" ]; then
       read -r -a extra_prio <<<"${DCR_PRIORITY_ARGS}"
     fi
-    if python3 "${PRIORITY_GATE}" "${prio_args[@]}" "${extra_prio[@]+"${extra_prio[@]}"}"; then
+    if gpy "${PRIORITY_GATE}" "${prio_args[@]}" "${extra_prio[@]+"${extra_prio[@]}"}"; then
       printf 'dcr-gates: priority_gate PASS\n'
     else
-      printf 'dcr-gates: priority_gate FAIL\n' >&2
+      printf 'dcr-gates: priority_gate %s\n' "$(gate_verdict)" >&2
       FAIL=1
     fi
   fi
@@ -619,10 +636,10 @@ if opt_in DCR_FOCUS_GATE; then
     if [ -n "${DCR_FOCUS_ARGS:-}" ]; then
       read -r -a extra_focus <<<"${DCR_FOCUS_ARGS}"
     fi
-    if python3 "${FOCUS_GATE}" check "${focus_args[@]}" "${extra_focus[@]+"${extra_focus[@]}"}"; then
+    if gpy "${FOCUS_GATE}" check "${focus_args[@]}" "${extra_focus[@]+"${extra_focus[@]}"}"; then
       printf 'dcr-gates: focus_gate PASS\n'
     else
-      printf 'dcr-gates: focus_gate FAIL\n' >&2
+      printf 'dcr-gates: focus_gate %s\n' "$(gate_verdict)" >&2
       FAIL=1
     fi
   fi

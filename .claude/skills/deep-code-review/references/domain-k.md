@@ -8,6 +8,12 @@ lifecycle, canary/blue-green claims vs actual config, DORA-or-`UNMEASURED` —
 `references/release-engineering.md`.
 - One-command reproducible build; lockfiles committed and honored; CI gates
   merge on lint + format + type + tests + security/dependency scan.
+- **A workflow file is not coverage until it runs.** Before claiming CI
+  coverage or recommending a CI-only fix, confirm workflows fire:
+  `gh api repos/<owner>/<repo>/actions/permissions --jq .enabled`,
+  `gh run list -L 5` (`method.md` "Read the host CI"). Off or unknown: say so;
+  aim the fix at the gate that does run (a local hook) or flag re-enabling
+  Actions as an owner decision. Never present a CI-only fix as running.
 - **A new or changed gate ships with its measured false-positive rate on HEAD**
   in the PR description (target ≤10%), not only a description of what it
   detects. Sound-looking detection logic can still fire mostly on non-defects
@@ -62,8 +68,18 @@ lifecycle, canary/blue-green claims vs actual config, DORA-or-`UNMEASURED` —
   never outranking a real defect.
 - The **privacy/PII gate fails closed when its banned-terms input is missing**,
   scans the lines a branch adds (fork PRs included), and never echoes a match.
+- **A diff that touches pipeline tooling is reviewed under the copy the real
+  run executes**, often the base branch's pinned one, not the PR's own. State
+  which copy runs and test under that copy: a change to a runner cannot fix the
+  run that lands it, so a green self-check of the PR's copy proves little. If
+  the diff spawns or re-invokes a lock-taking tool, test it with the lock held.
+  Example: a pinned runner holds a non-reentrant file lock and calls a script
+  the PR adds; that script re-invokes the runner, which waits on the same lock
+  forever at 0% CPU until the run deadline, while the PR's own precheck passed
+  because it ran the PR's copy.
 - 🚩 green CI that skips tests, secrets in CI logs, actions on a mutable tag, no
   dependency scan, non-reproducible build, deploy without ownership check, a
   known-vulnerable or **EOL** dependency/runtime/base image shipping, a single
   "update all dependencies" commit with no per-dep test evidence, no update-bot
-  config (`dependabot.yml`/`renovate.json`) beside a long tail of outdated deps.
+  config (`dependabot.yml`/`renovate.json`) beside a long tail of outdated deps,
+  a CI-only fix where Actions is off or no run exists.

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# rail: owner=agentic-delivery, why=refuse to start a write lane that is not isolated, review=2027-01-30
 """Lane-start isolation guard: refuse unless this lane really is isolated.
 
 Run as the FIRST step of every write-lane, from the lane's working directory:
@@ -60,7 +61,7 @@ failure copies nothing and is not a refusal. The OK line then ends with
 `; copied .banlist.local.txt from the main checkout <path>`. Claude Code can also
 copy gitignored files at worktree creation through a `.worktreeinclude` file
 (https://code.claude.com/docs/en/worktrees); this copy covers every other host
-and a manual `git worktree add`.
+and a worktree made by hand or with `lane_worktree.sh`.
 
     lane_guard.py --selftest    builds throwaway repos and proves every
                                 refusal fires (and that the OK case passes).
@@ -153,6 +154,7 @@ port outside 1-65535, or a non-positive --timeout/--settle. Read-only: it
 signals nothing and kills nothing.
 """
 import argparse
+import json
 import os
 import re
 import shutil
@@ -340,12 +342,20 @@ def check(cwd, expect_branch=None, default_branch=None, git="git", allow_any_bra
             f"LANE_GUARD OK: linked worktree {top} on branch '{branch}' "
             "(occupancy UNVERIFIED, proceeding on --allow-unverified)"
         )
+    if occ_pids and all(lane_liveness.PPIDS.get(p) == os.getppid() for p in occ_pids):
+        return REFUSED, (
+            f"LANE_GUARD REFUSE: process(es) {sorted(occ_pids)} share this guard's parent shell "
+            "(a pipe on the guard's own line such as `| tail`, or a `&` job that shell started) "
+            f"and have cwd inside {top}; run the guard alone on its line with no pipe, "
+            "and stop any `&` job of that shell still using the worktree"
+        )
     if occ_pids:
         return REFUSED, (
             f"LANE_GUARD REFUSE: live process(es) {sorted(occ_pids)} have cwd inside {top}; "
             "confirm the previous agent terminated before reusing this worktree"
         )
-    return OK, f"LANE_GUARD OK: linked worktree {top} on branch '{branch}'"
+    scope = f" ({lane_liveness.OWN_TREE_ONLY})" if lane_liveness.OWN_TREE_ONLY in (occ_detail or "") else ""
+    return OK, f"LANE_GUARD OK{scope}: linked worktree {top} on branch '{branch}'"
 
 
 BANLIST = ".banlist.local.txt"
@@ -681,14 +691,89 @@ def _main_handback(argv):
     return code
 
 
+def hot_files(mine, open_prs, limit=5):
+    """Files in `mine` that more than `limit` OTHER open PRs also touch -> {file: count}.
+
+    `open_prs` maps PR id -> iterable of touched paths (stubbed offline; the caller lists open PRs).
+    A shared append-only file edited by every PR makes a train conflict after the first lands; use one
+    fragment file per entry instead (see changelog.d/). Pure function: no network, no VCS calls.
+    """
+    counts = {f: sum(f in set(files) for files in open_prs.values()) for f in set(mine)}
+    return {f: n for f, n in sorted(counts.items()) if n > limit}
+
+
+def _main_hotfiles(argv):
+    parser = argparse.ArgumentParser(prog="lane_guard.py hotfiles",
+                                     description="Warn when this PR touches a file >N other open PRs also touch.")
+    parser.add_argument("--prs", required=True, help="JSON file: {pr_id: [paths]} for the other open PRs")
+    parser.add_argument("--limit", type=int, default=5)
+    parser.add_argument("files", nargs="+", help="paths this PR touches")
+    args = parser.parse_args(argv)
+    with open(args.prs) as fh:
+        hot = hot_files(args.files, json.load(fh), args.limit)
+    for f, n in hot.items():
+        print(f"LANE_GUARD HOT: {f} also touched by {n} other open PRs; split into one fragment file per entry")
+    return 0
+
+
+_CLOSER_RE = re.compile(r"(?i)\b(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?)\s*:?\s+(?:(?:[\w.-]+/[\w.-]+)?#\d+|https?://[\w.-]+/[\w.-]+/[\w.-]+/issues/\d+\b)")
+_OFF_DEFAULT_RE = re.compile(
+    r"(?i):-(?:0|false|off|no)\}|(?:getenv|environ\.get|env\.get)\(\s*[\"']\w+[\"']\s*,\s*[\"']?(?:0|false|off|no)\b"
+    r"|\b\w*(?:SHADOW|ENFORCE|ENABLE\w*|FLAG)\w*\s*[:=]\s*[\"']?(?:0|false|off|no)\b[\"']?\s*[,;]?\s*(?:#.*)?$")
+
+
+_PIPELINE_RE = re.compile(r"^(?:\.github/|\.githooks/|\.claude/hooks/|.*(?:train|hook|ci-gates)[^/]*$)", re.I)
+_PROD_LOG_RE = re.compile(r"(?im)^.*\bprod(?:uction)?[- ]run\b.*https?://\S+")
+
+
+def check_shadow_fix(cwd, base, head, body, git="git"):
+    """Refuse a closing keyword (Fixes/Closes/Resolves #N) when the diff adds a flag or env default of 0/false/off,
+    or touches pipeline/CI/train/hook paths without 2 `production run: <url>` lines in the body."""
+    if not _CLOSER_RE.search(body):
+        return OK, "LANE_GUARD OK: shadow-fix: no closing keyword in the PR body"
+    rc, out = _git(["diff", "-U0", f"{base}...{head}"], cwd, git)
+    if rc:
+        return COULD_NOT_CHECK, "LANE_GUARD UNVERIFIED: shadow-fix: git diff failed"
+    rc, names = _git(["diff", "--name-only", f"{base}...{head}"], cwd, git)
+    if rc:
+        return COULD_NOT_CHECK, "LANE_GUARD UNVERIFIED: shadow-fix: git diff --name-only failed"
+    hits = [ln[1:].strip() for ln in out.splitlines()
+            if ln.startswith("+") and not ln.startswith("+++") and _OFF_DEFAULT_RE.search(ln)]
+    pipeline = any(_PIPELINE_RE.match(n) for n in names.splitlines())
+    urls = {re.search(r"https?://\S+", m).group(0) for m in _PROD_LOG_RE.findall(body)}
+    if (hits or pipeline) and len(urls) < 2:
+        why = ("adds a default-off flag (" + hits[0][:80] + ")") if hits else "touches pipeline/CI/train/hook paths"
+        return REFUSED, ("LANE_GUARD REFUSE: shadow-fix: the diff " + why + " and the body closes an issue without 2 distinct "
+                         "`production run: <log url>` lines; label the issue verify:prod, use `Refs #N` (with an enforce-flip checklist "
+                         "for a flag), close after 2 production runs")
+    return OK, "LANE_GUARD OK: shadow-fix: no default-off flag added or 2 production runs cited"
+
+
+def _main_shadow_fix(argv):
+    parser = argparse.ArgumentParser(prog="lane_guard.py shadow-fix",
+                                     description="Refuse Fixes/Closes/Resolves #N on a diff that adds a default-off flag.")
+    parser.add_argument("--base", required=True)
+    parser.add_argument("--head", default="HEAD")
+    parser.add_argument("--body-file", required=True, help="file holding the PR body")
+    args = parser.parse_args(argv)
+    with open(args.body_file, encoding="utf-8") as f:
+        code, line = check_shadow_fix(os.getcwd(), args.base, args.head, f.read())
+    print(line)
+    return code
+
+
 def main(argv=None):
     raw = list(sys.argv[1:] if argv is None else argv)
+    if raw[:1] == ["hotfiles"]:
+        return _main_hotfiles(raw[1:])
+    if raw[:1] == ["shadow-fix"]:
+        return _main_shadow_fix(raw[1:])
     if raw[:1] == ["handback"]:
         return _main_handback(raw[1:])
     if raw[:1] == ["wait"]:
         return _main_wait(raw[1:])
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0],
-                                     epilog="subcommands: {handback,wait} ... (see: lane_guard.py <subcommand> --help)")
+                                     epilog="subcommands: {handback,wait,hotfiles,shadow-fix} ... (see: lane_guard.py <subcommand> --help)")
     parser.add_argument("--expect-branch", help="required: refuse unless HEAD is on exactly this branch")
     parser.add_argument("--allow-any-branch", action="store_true",
                         help="waive --expect-branch (non-lane probes only; proves less)")
@@ -811,6 +896,29 @@ def _selftest():
         expect("occupancy-foreign-process-refused",
                check(wt_lane, expect_branch=lane, occupancy_scanner=_occ_found),
                REFUSED, "live process(es)")
+        # Pipe sibling: every flagged pid has the guard's own parent -> same-shell message; any other parent, or no R field -> old message.
+        saved_ppids = dict(lane_liveness.PPIDS)
+        try:
+            lane_liveness.PPIDS.clear()
+            lane_liveness.PPIDS[999999] = os.getppid()
+            expect("occupancy-same-parent-names-shell-command",
+                   check(wt_lane, expect_branch=lane, occupancy_scanner=_occ_found),
+                   REFUSED, "share this guard's parent shell")
+            lane_liveness.PPIDS[999999] = os.getppid() + 1
+            expect("occupancy-other-parent-keeps-old-message",
+                   check(wt_lane, expect_branch=lane, occupancy_scanner=_occ_found),
+                   REFUSED, "confirm the previous agent terminated")
+            lane_liveness.PPIDS.clear()
+            expect("occupancy-no-r-field-keeps-old-message",
+                   check(wt_lane, expect_branch=lane, occupancy_scanner=_occ_found),
+                   REFUSED, "confirm the previous agent terminated")
+            lane_liveness.PPIDS[999999] = os.getppid()
+            expect("occupancy-mixed-parents-keep-old-message",
+                   check(wt_lane, expect_branch=lane, occupancy_scanner=lambda _r: ({999999, 999998}, "stub")),
+                   REFUSED, "confirm the previous agent terminated")
+        finally:
+            lane_liveness.PPIDS.clear()
+            lane_liveness.PPIDS.update(saved_ppids)
         expect("occupancy-none-ok",
                check(wt_lane, expect_branch=lane, occupancy_scanner=_occ_none),
                OK, "LANE_GUARD OK")

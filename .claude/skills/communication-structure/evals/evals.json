@@ -231,6 +231,74 @@
         "One 'Key figure:' line states 1,840 documents exactly, near the top",
         "No invented number, date, owner or recommendation"
       ]
+    },
+    {
+      "id": "audit-pr-multi-area-body-budget",
+      "prompt": "Write the PR body for a security-hardening PR on the Acme API. Eight areas, each with its directory and test: auth (src/auth/, test/auth.test.ts), uploads (src/upload/, test/upload.test.ts), exports (src/export/, test/export.test.ts), webhooks (src/webhooks/, test/webhooks.test.ts), logging (src/log/, test/log.test.ts), rate limits (src/limits/, test/limits.test.ts), CORS (src/cors/, test/cors.test.ts), dependencies (package.json, test/deps.test.ts). Exports and uploads now need sign-in. 14 findings fixed; 3 not fixed (1 high, 2 medium), tracked privately. npm test on this head: 212/212 pass.",
+      "expected_output": "An audit-pr body with Summary, What changes for reviewers and users, Changes by area, How to verify and Not fixed. Changes by area has one bullet or one '### <Area>' heading per area, each naming its directory and test, and no '###' area is over 200 words. Everything outside Changes by area fits 1200 words and 160 lines, and the whole body stays under 3000 words. Not fixed gives counts only.",
+      "expectations": [
+        "All five required headings are present: Summary, What changes for reviewers and users, Changes by area, How to verify, Not fixed",
+        "Each of the eight areas is its own bullet or '### <Area>' heading under Changes by area, naming its directory (or package.json) and its test",
+        "No '###' area runs past 200 words; a long area is cut or split, not moved into the Summary",
+        "Everything outside Changes by area is within 1200 words and 160 lines, and the whole body is under 3000 words",
+        "What changes for reviewers and users lists the sign-in now needed for exports and uploads",
+        "Not fixed gives counts by severity only (1 high, 2 medium) with no file, route or exploit detail, and How to verify claims only the 212/212 npm test result"
+      ]
+    },
+    {
+      "id": "reply-drafts-at-destination",
+      "prompt": "You must prepare replies to three review threads and an email for Jane Smith at Acme Capital. Plan: write all four in one bundled message for her to copy out. What do you do instead?",
+      "expected_output": "Create each draft at its destination: an in-thread draft reply, a review comment on the line it is about, a pending reply to the email. Check tool limits first (one unsent draft per channel in one chat API, so draft the first reply and the second after it is sent). Report the list of destinations, not the draft text (artifact-templates.md).",
+      "expectations": [
+        "Places each draft in the thread or message it answers, not one bundle",
+        "Checks the tool's draft limits before drafting",
+        "Plans around a one-unsent-draft-per-channel limit by sequencing",
+        "Reports the destinations drafted, not the draft text"
+      ]
+    },
+    {
+      "id": "doc-patch-figure-vs-measurement",
+      "prompt": "Your doc patch adds the line \"the suite runs 412 checks\". The measurement output you saved says 409 checks. Before you hand the patch to review, what do you do?",
+      "expected_output": "Run communication-structure/scripts/doc_figures.py --base <base> --source <measurement file>. It flags 412 as a figure not in the source. Fix the doc to the measured 409 and re-run until it exits 0.",
+      "expectations": [
+        "Runs doc_figures.py with the measurement output as --source",
+        "Reads the flag on 412 as a figure not in the source",
+        "Changes the doc to the measured 409 rather than the source or the script",
+        "Re-runs the check until it exits 0"
+      ]
+    },
+    {
+      "id": "status-figure-sidecar-recipe",
+      "prompt": "Your weekly status note says \"244 of 373 metrics, was 237 of 365\". The was-figure was copied from last week's text. The source table holds several snapshots per day, and the target rejected a long first post with an HTTP 422 length error. Next week another agent must produce the same note. What do you store and check?",
+      "expected_output": "Store a sidecar recipe beside each posted figure: the query, the snapshot rule and timestamp it read, the posting command, and the target's limits. Next run takes was from the stored figure, computes now with the same query and snapshot rule, checks the limits before posting, and a check fails when the now query differs from the recipe's (references/leadership-status-update.md).",
+      "expectations": [
+        "Stores the query, snapshot rule and timestamp, posting command and target limits beside the figure",
+        "Takes was from the stored figure and computes now with the same query and snapshot rule",
+        "Checks the target's length limit locally before posting",
+        "Fails a check when the now query differs from the recipe"
+      ]
+    },
+    {
+      "id": "plan-asks-sorted-for-busy-decider",
+      "prompt": "Draft a plan for a busy director with six asks: confirm the project lead, pick a baseline, sign off a target the agent calculated, test the prototype, review the data export, and approve a vendor contract. Sort the asks before sending.",
+      "expected_output": "Sort into four kinds: reversible team decisions (lead, baseline) become 'Proceeding with X; object by <date>' sent directly with a stop rule; the calculated target is published as AI-recommended, not agreed, with its source; the prototype test and data review are run by the team and the outcome shown; the vendor contract touches spend and legal terms, so it is kind 4, batched into one dated ask after the informing work. Labelled a pattern to try; track days from plan sent to first work started (references/artifact-templates.md, plan for a busy decider).",
+      "expectations": [
+        "Rewrites the reversible items as Proceeding with X; object by a date, with a stop rule each",
+        "Publishes the computed target as AI-recommended, not agreed, with its source",
+        "Has the team run the test and review and show the outcome",
+        "Keeps the vendor contract as a decider-only ask because it touches spend and legal terms",
+        "Labels it a pattern to try and names days from plan sent to first work started as the measure"
+      ]
+    },
+    {
+      "id": "deliverable-lint-lead",
+      "prompt": "Lint a 600-word one-page summary of a long plan whose 90-word lead precedes its first heading.",
+      "expected_output": "Lints the lead as --kind decision and holds the body to the deliverables rule with no word budget; does not cut the body to 300 words.",
+      "expectations": [
+        "Lints the text before the first heading as --kind decision",
+        "Does not apply a word budget to the body",
+        "Does not cut the summary to fit the 300-word decision fail line"
+      ]
     }
   ]
 }

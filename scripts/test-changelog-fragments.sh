@@ -6,7 +6,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/dcr-test-frag.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
-export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+export LAND_RELEASE_ANY_IDENTITY=1 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 pass=0 total=0
 ok() { total=$((total + 1)); if [ "$1" -eq 0 ]; then pass=$((pass + 1)); echo "PASS  $2"; else echo "FAIL  $2"; fi; }
 gate() { bash "$ROOT/scripts/ci-gates.sh" fragments --config "$ROOT/scripts/size-budgets.tsv" "$@"; }
@@ -34,6 +34,11 @@ mkdir "$WORK/empty"; gate "$WORK/empty" >/dev/null 2>&1; ok $? "a directory with
 frag "$WORK/h" head '## Release heading' '- note'
 fails "$WORK/h" 'head.md has a "## " heading'; ok $? "a '## ' heading fails and names the fragment"
 frag "$WORK/h3" head '### Added' '- note'; gate "$WORK/h3" >/dev/null 2>&1; ok $? "a '### ' heading passes"
+
+frag "$WORK/sd" ok '### Fixed' '- scorecard-row-drop: widget-bytes retired metric'
+gate "$WORK/sd" >/dev/null 2>&1; ok $? "a valid scorecard-row-drop marker passes"
+frag "$WORK/sdb" bad '### Fixed' 'scorecard-row-drop: Widget Bytes'
+fails "$WORK/sdb" 'want "scorecard-row-drop: <id> <reason>"'; ok $? "a malformed scorecard-row-drop marker fails"
 
 # the real incident: a fragment whose marker line used '->' and two bare file names failed only at release (size-ratchet)
 frag "$WORK/inc" bad '### Fixed' '- x' 'size-budget-raise: host-enforcement.md 40807->40994, operating-discipline.md 6903->7053 (one sentence each)'

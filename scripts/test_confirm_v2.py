@@ -6,6 +6,9 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from bench_data import need  # noqa: E402
+
+need("docs/bench/confirm-v2-1017/fixtures/agentic-ceo/tune.json")
 
 REPO = Path(__file__).resolve().parent.parent
 D = REPO / "docs/bench/confirm-v2-1017"

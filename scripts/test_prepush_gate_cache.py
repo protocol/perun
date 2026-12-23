@@ -26,7 +26,7 @@ class Hook(unittest.TestCase):
         self.repo.mkdir()
         self.counter = self.tmp / "counter"
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "PERUN_", "DCR_"))}
-        self.env.update(HOME=str(self.tmp), GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", COUNTER=str(self.counter))
+        self.env.update(HOME=str(self.tmp), PERUN_HEAVY_DIR=str(self.tmp / "heavy"), PERUN_WAIT_LEDGER=str(self.tmp / "lock-wait.jsonl"), GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", COUNTER=str(self.counter))
         self.git("init", "-q", "-b", "main")
         (self.repo / "a.txt").write_text("one\n")
         self.commit("base")
@@ -35,7 +35,7 @@ class Hook(unittest.TestCase):
         self.commit("change")
 
     def git(self, *a):
-        p = subprocess.run(["git", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "user.name=T", "-c", "user.email=t@example.com", *a], cwd=self.repo, env=self.env,
+        p = subprocess.run(["git", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "user.name=T", "-c", "user.email=t@users.noreply.github.com", *a], cwd=self.repo, env=self.env,
                            capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stderr)
         return p.stdout.strip()
@@ -128,7 +128,9 @@ class Plumbing(Hook):
         (shim / "python3").chmod(0o755)
         p = self.push(PATH=f"{shim}{os.pathsep}{os.environ['PATH']}", **env)
         self.assertEqual(p.returncode, 0, p.stderr)
-        return [ln for ln in log.read_text().splitlines() if "gate_cache.py" in ln]
+        lines = log.read_text().splitlines()
+        self.assertTrue(any(ln.split()[:1] and ln.split()[0].endswith("stage_run.py") for ln in lines), "stage_run.py wrapper line missing")
+        return [ln for ln in lines if ln.split()[:1] and ln.split()[0].endswith("gate_cache.py")]  # not the stage_run.py wrapper line that carries the same argv
 
     def test_the_hook_passes_the_pushed_commit_tree_and_the_range(self):
         (call,) = self.shimmed_push()

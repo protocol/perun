@@ -15,6 +15,9 @@ Copied as principles, not as anyone's private playbook:
 2. **Banlist split.** Committed `.banlist.txt` = generic secret shapes.
    Gitignored local file = real identifiers. Fail closed if the committed
    list is missing or malformed. Report `file:line`, never echo the match.
+   Scope a history scan to what the PR adds: `origin/main..HEAD` commits plus
+   `git diff origin/main...HEAD`, never `old_tip..HEAD` (once main is merged in it
+   re-scans main's history: false hits). Scan and push are separate steps.
 3. **A gate can be wrong about why.** Real defect fails closed; a check that could not run is `UNVERIFIED`, and a required one still blocks even when authorization exists (evidence and permission are separate decisions); on a red pipeline find the failing step, rerun a known-flaky check; revert only once the failure reproduces and is tied to the change; re-fetch state when a result surprises you.
 4. **Prove the gate can fail.** Plant, watch red, revert. Required for
    every new gate this project adds.
@@ -46,6 +49,10 @@ Copied as principles, not as anyone's private playbook:
    to re-fetch the specific state at decision time**, not to act on a snapshot remembered from
    earlier in the run (principles 9 and 11 apply the same discipline to a close and to the
    owner's rendered surface).
+
+## Principle 3, a stale-runner case — a receipt names the script that produced it
+
+A gate receipt records the blob of the runner it ran (`lkg.py record` stores `scripts/run-ci-tests.sh` at the commit) and is refused when the working-tree copy differs from HEAD's; `lkg.py check` rejects a receipt with no or a different runner. A lane that ran an old worktree copy proved nothing about HEAD's gate.
 
 ## Principle 3, an empty-baseline case — a gate with nothing to check is not the same as a gate that checked and passed
 
@@ -131,3 +138,5 @@ environment, not a transient flake.
 
 
 **Handles are identifiers too.** A brief that names a person by handle can get that handle copied into a code string. Names and handles belong only in PR bodies and comments, never in code, and the privacy gate's pattern list should also scan for handles.
+
+- **A faster checker may run fail-fast before the authoritative gate only after error parity is proven.** The wrapper that runs both checkers on a commit appends the outcome at gate time (`scripts/pregate_parity.py record <ledger> <sha> <gate_failed 0|1> <fast_failed 0|1>`); `pregate_parity.py check <ledger>` allows the pregate only with at least 5 distinct failing commits and no row anywhere where the gate failed and the fast checker passed. This reorders the run only: a fast red may stop early, a fast green never skips the gate, and the authoritative gate remains the only thing that can pass a merge. This repo has no fast-checker caller; a project that adds one wires the wrapper.

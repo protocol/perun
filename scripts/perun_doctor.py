@@ -5,21 +5,22 @@ Usage: python3 scripts/perun_doctor.py [REPO] [--fix [--yes]] [--home DIR]
 
 Checks, in plain language: installed version vs this checkout (and the global copy),
 hook entries whose files exist, shipped hook scripts that nothing calls, forked copies
-that drifted from the checkout (sha256), janitor/scheduler presence, policy file, and the
-sandbox probe (git, ssl, network, local bind, ~/.cache write; DCR_NO_PROBE=1 skips it), and an advisory
+that drifted from the checkout (sha256), janitor/scheduler presence, policy file, a WARN when user.email is not a noreply form
+but the default branch's recent commits are (identity_gate.py), and the sandbox probe (git, ssl, network, local bind,
+~/.cache write; DCR_NO_PROBE=1 skips it), free disk space on the repo's volume (disk_free; INFO under DCR_NO_PROBE=1), and an advisory
 "To run autonomously, add:" section from sandbox_preflight.py (read-only advice: the permissions, sandbox excludes and
 domains this repo's own flows need; it never changes the exit code).
 Exit 0 = nothing to fix, 1 = at least one WARN/FAIL (INFO rows are optional add-ons and never fail the exit code). `--fix` prints a plan (and what default-on would add), needs a typed yes on a TTY or --yes, then
 re-runs the recorded install flags via scripts/update-installed.sh (skills are backed up
 by install.sh first), and re-checks. Stdlib only; read-only without --fix.
 """
-import argparse, hashlib, json, os, re, subprocess, sys
+import argparse, hashlib, json, math, os, re, shlex, shutil, subprocess, sys, time
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parent.parent
 SKIP = {".git", "node_modules", ".venv", "__pycache__", "worktrees", "skill-backups"}
 SKILL_HOSTS = (".claude", ".cursor", ".agents", ".codex", ".gemini", ".opencode", ".github", ".windsurf", ".hermes", ".kiro", ".cline", ".roo", ".factory", ".qwen", ".grok")  # every root install.sh can write
-HOOK_SCRIPTS = ("pipe_mask_guard.py", "bypass_guard.py", "destructive_guard.py", "subagent_start_inject.py", "handback_cap.py", "context_nudge.py", "lane_resume_nudge.py", "ceo_altitude_guard.py", "comms_guard.py", "outcome_claim_guard.py", "landing_watchdog.py", "stall_guard.py")  # operating-layer template
+HOOK_SCRIPTS = ("pipe_mask_guard.py", "bypass_guard.py", "destructive_guard.py", "subagent_start_inject.py", "handback_cap.py", "context_nudge.py", "lane_resume_nudge.py", "lane_cwd_guard.py", "ceo_altitude_guard.py", "comms_guard.py", "outcome_claim_guard.py", "landing_watchdog.py", "stall_guard.py", "reply_cap.py", "decision_gate.py", "repeat_poll_guard.py", "subagent_brief_lint.py", "finding_guard.py", "flow_alarm.py", "freeze_hook.py", "privacy_guard.py", "stamp_guard.py")  # operating-layer template
 
 
 def sha(p):
@@ -29,6 +30,150 @@ def sha(p):
 def ver(d):
     f = Path(d) / ".claude/skills/deep-code-review/VERSION"
     return f.read_text().strip() if f.is_file() else None
+
+
+def skill_ver(p):
+    """Version string of a SKILL.md from its leading frontmatter `version:` (1-4 dot-separated ints of at most 9 digits); None when
+    the path is not a file, the file does not start with `---`, the field is missing or the value is not that shape. Reads only
+    the first 8 KB, so a huge or hostile file costs nothing."""
+    try:
+        if not Path(p).is_file():  # before open(): a FIFO would block
+            return None
+        with open(p, errors="ignore") as f:
+            text = f.read(8192)
+        head = text.split("---", 2)[1] if text.startswith("---") else ""
+    except (OSError, IndexError):
+        return None
+    m = re.search(r'(?m)^\s*version:\s*["\']?([^"\'\s]+)["\']?\s*$', head)
+    return m.group(1) if m and re.fullmatch(r"\d{1,9}(\.\d{1,9}){0,3}", m.group(1)) else None
+
+
+def _vkey(v):
+    """Comparable key for a skill_ver string: int tuple without trailing zeros, so 1.2 == 1.2.0 and 1.10 > 1.2."""
+    t = [int(x) for x in v.split(".")]
+    while len(t) > 1 and not t[-1]:
+        t.pop()
+    return tuple(t)
+
+
+def update_cmd(target):
+    """The one command that takes the newest release into `target` (the README "Update Perun" recipe): fast-forward this checkout,
+    then replay the target's recorded install flags. Pure string; run it yourself (with the ! prefix if the agent's sandbox or the
+    permission classifier blocks it)."""
+    return f"git -C {shlex.quote(str(SRC))} pull --ff-only && DCR_NO_PULL=1 bash {shlex.quote(str(SRC / 'scripts/update-installed.sh'))} {shlex.quote(str(target))}"
+
+
+def shadowed_skills(repo, home):
+    """(status, detail) for the "stale local skills" row. Claude Code resolves a same-named skill personal over project, so the
+    global copy (home/.claude/skills/<perun skill>) wins over a repo-local .claude/skills one. WARN when the GLOBAL copy is older
+    than the repo-local one (the stale global one runs and hides the newer local copy): names both versions and paths and prints
+    the command that updates the home-directory install. INFO when only a repo-local copy is older: unused where a global copy
+    exists, but it still runs for teammates and cloud sessions without one. Only .claude/skills is read (other tools' skill
+    folders have their own precedence rules). Plugin skills are namespaced (`plugin:skill`), so they are not compared. Equal
+    versions give OK; a missing side, an unparsable version, repo == home, or a local file that is the global file (symlink)
+    compares nothing (INFO n/a). Read-only."""
+    na = ("INFO", "n/a (no repo-local skill with a distinct global copy to compare)")
+    if repo.resolve() == home.resolve():
+        return na
+    old_glob, old_loc, compared = [], [], 0
+    for d in sorted((SRC / ".claude/skills").glob("*/SKILL.md")):
+        n = d.parent.name
+        lp, gp = repo / ".claude/skills" / n / "SKILL.md", home / ".claude/skills" / n / "SKILL.md"
+        lv, gv = skill_ver(lp), skill_ver(gp)
+        if not (lv and gv) or lp.resolve() == gp.resolve():
+            continue
+        compared += 1
+        if _vkey(gv) < _vkey(lv):
+            old_glob.append(f"{n}: global {gv} ({gp}) is older than repo-local {lv} ({lp})")
+        elif _vkey(gv) > _vkey(lv):
+            old_loc.append(n)
+    if old_glob:
+        return "WARN", f"{len(old_glob)} global skill(s) hide a newer repo-local copy, so the stale global one runs: " + "; ".join(old_glob[:3]) + (" ..." if len(old_glob) > 3 else "") + ". Update the home-directory install: " + update_cmd(home)
+    if old_loc:
+        return "INFO", f"{len(old_loc)} repo-local skill(s) older than the global copy: unused here, but still run for teammates and cloud sessions without a global copy ({', '.join(old_loc[:3])}{' ...' if len(old_loc) > 3 else ''})"
+    return ("OK", f"{compared} repo-local skill(s) match the global copy") if compared else na
+
+
+def auto_update():
+    """perun_auto_update imported from this checkout (tag parsing, canonical remote and the log path live there, not here)."""
+    d = str(SRC / ".claude/skills/agentic-delivery/scripts")
+    if d not in sys.path:
+        sys.path.insert(0, d)
+    import perun_auto_update
+    return perun_auto_update
+
+
+def _last_log(target):
+    """Last updater log line for `target` (the text after its path), or None. Reads only the log's tail."""
+    try:
+        with open(auto_update().cache() / "auto-update.log", "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 65536))
+            lines = f.read().decode(errors="replace").splitlines()
+    except OSError:
+        return None
+    keys = {f" {target} ", f" {target.resolve()} "}  # the updater logs the path as given; match it resolved or not
+    for ln in reversed(lines):
+        for key in keys:
+            if key in ln:
+                return ln.split(key, 1)[1].strip()
+    return None
+
+
+def newest_release(repo, home):
+    """[(status, row name, detail)] comparing each install that has a `.claude/.perun-install.json` marker (repo; home when
+    distinct) with the newest `vX.Y.Z` tag, from one `git ls-remote --tags --refs` per distinct remote (no token, GIT_TERMINAL_PROMPT=0, 10 s
+    timeout). Each row shows the updater's last log line for that target (its skip reason) and the command that takes the release
+    now. Never WARN or FAIL: an unreachable remote or a timeout is INFO "newest release: unknown (offline)"; behind is INFO
+    because the cooldown can legitimately hold a fresh tag. No marker = INFO. Side effect: one git subprocess."""
+    pa = auto_update()
+
+    def mark(t):  # the marker the updater would use: the real one, else a legacy install's synthetic one
+        try:
+            return json.loads((t / ".claude/.perun-install.json").read_text())
+        except OSError:
+            return pa.legacy_marker(t) if not (t / ".claude/.perun-install.json").exists() else None
+        except ValueError:
+            return None
+
+    targets = [(n, t) for n, t in (("newest release", repo), ("newest release (global)", home)) if (t / ".claude/.perun-install.json").is_file() or pa.legacy_marker(t)]
+    if len({t.resolve() for _, t in targets}) < len(targets):
+        targets = targets[:1]
+    if not targets:
+        return [("INFO", "newest release", "n/a (no .claude/.perun-install.json install marker: update by hand, see docs/getting-started.md section 4)")]
+    marks = {}
+    for n, t in targets:
+        m = mark(t)
+        try:
+            r = m["remote"]
+            marks[n] = (m["version"], pa.CANONICAL_REMOTE if isinstance(r, str) and pa.is_canonical(r) else r)
+        except (KeyError, TypeError):
+            marks[n] = None
+    tags = {}  # one ls-remote per distinct remote; each row reads its own marker's remote
+    for m in marks.values():
+        if m and isinstance(m[1], str) and m[1] and m[1] not in tags:
+            tags[m[1]] = []
+            try:
+                ls = pa.git("ls-remote", "--tags", "--refs", "--", m[1], timeout=10)  # "--": a repo-controlled remote is a repository, never a flag
+                if ls.returncode == 0:
+                    tags[m[1]] = [v for r in ls.stdout.splitlines() if "\trefs/tags/" in r for v in [pa.version(r.split("refs/tags/", 1)[1])] if v]
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+    rows = []
+    for n, t in targets:
+        m, last = marks[n], _last_log(t)
+        tail = f"; updater log: {last}" if last else "; updater log: no line for this target"
+        have = pa.version(m[0]) if m and isinstance(m[0], str) else None
+        rt = tags.get(m[1]) if m and isinstance(m[1], str) else None
+        if have is None or rt is None:
+            rows.append(("INFO", n, "n/a (install marker has no readable version or remote; reinstall once to record them)" + tail))
+        elif not rt:
+            rows.append(("INFO", n, "newest release: unknown (offline)" + tail))
+        elif max(rt) > have:
+            rows.append(("INFO", n, f"v{'.'.join(map(str, max(rt)))} is out, installed {m[0]} (a tag younger than the cooldown, policy auto_update_delay_h, may still be waiting){tail}. Take it now: {update_cmd(t)}"))
+        else:
+            rows.append(("OK", n, f"installed {m[0]} is the newest release{tail}"))
+    return rows
 
 
 def _git_files(root):
@@ -92,6 +237,71 @@ def flag_words(repo):
     return out
 
 
+DB_BINS = ("postgres", "postmaster", "mysqld", "mongod", "redis-server")
+DB_DIR = re.compile(r"(?:\s-D\s*|--datadir[= ]|--dbpath[= ]|--dir[= ])(/[^\s]+)")
+
+
+def orphan_dbs(ps_text):
+    """[(pid, data_dir)] for dev-DB servers (postgres, mysqld, mongod, redis-server) whose absolute data dir no longer exists on
+    disk, e.g. its worktree was removed while the server kept running. `ps_text` is `ps -A -o pid=,command=` output. Read-only:
+    nothing is killed or deleted; the caller prints the owner's cleanup command."""
+    out = []
+    for ln in ps_text.splitlines():
+        pid, _, cmd = ln.strip().partition(" ")
+        m = DB_DIR.search(" " + cmd)
+        if pid.isdigit() and m and os.path.basename(cmd.split()[0]) in DB_BINS:
+            rest = (" " + cmd)[m.start(1):]  # the path may hold spaces: gone only if no whitespace-joined prefix exists
+            words = rest.split(" ")
+            if not any(os.path.exists(" ".join(words[:i])) for i in range(1, len(words) + 1)):
+                out.append((int(pid), m.group(1)))
+    return out
+
+
+def review_scanners(repo):
+    """(status, detail) for the "review scanners" row, from the record review_checks.sh leaves in <git-common-dir>/review-checks-last.json
+    ({"ts", "wired", "not_run", "fixable", "partial"}). WARN when the last run had wired scanners that did not run, or ran without their
+    offline cache, and a provision fixes it (names the tools and the one command to run yourself; an osv-scanner fix carries this repo as DIR,
+    so the provision re-downloads its ecosystems' DBs). INFO when nothing is recorded or the record is unreadable (never a guess), when the
+    tools that did not run have no provisioning fix, and when a scanner ran with a partial scope (trivy secret-only, semgrep with errors:
+    "partial", absent in older records). OK when everything wired ran in full. Read-only: runs `git rev-parse` and reads one small file."""
+    try:
+        g = subprocess.run(["git", "-C", str(repo), "rev-parse", "--git-common-dir"], capture_output=True, text=True, timeout=10, check=True).stdout.strip()
+        d = json.loads((Path(repo) / g / "review-checks-last.json").read_text())
+        wired, bad, fix = (list(map(str, d[k])) for k in ("wired", "not_run", "fixable"))
+        part = list(map(str, d.get("partial") or []))
+        when = time.strftime("%Y-%m-%d", time.localtime(int(d["ts"])))
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, OverflowError):
+        return "INFO", "no readable review_checks.sh record in this repo (it writes one after each run): not checked"
+    seen = f"last review_checks run {when}: ran {len(wired) - len(bad)} / wired {len(wired)}"
+    if fix:
+        # a bare --print treats any one ecosystem's osv zip as a warm cache and may emit nothing, so an osv fix names this repo as DIR
+        cmd = f"bash {shlex.quote(str(SRC / '.claude/skills/deep-code-review/scripts/provision_tools.sh'))} --print" + (f" {shlex.quote(str(repo))}" if "osv-scanner" in fix else "")
+        return "WARN", f"{seen}; fixable: {', '.join(fix)}. Run `{cmd}`, paste the one line it prints yourself outside the sandbox (it installs tools and warms offline caches), then re-run review_checks.sh"
+    notes = ([f"not run: {', '.join(bad)}"] if bad else []) + ([f"partial scope: {', '.join(part)}"] if part else [])
+    return ("INFO", f"{seen}; {'; '.join(notes)} (no provisioning fixes it, see the NOT RUN and partial lines)") if notes else ("OK", seen)
+
+
+def disk_free(repo):
+    """(status, detail) for the "disk free" row: FAIL under PERUN_DISK_FAIL_GB (default 10) GiB free on repo's volume, WARN under
+    PERUN_DISK_WARN_GB (default 50), else OK; below the warn line the detail names reclaim_disk.sh. Invalid thresholds (not finite,
+    negative, fail above warn) fall back to the defaults with a note. INFO when the volume cannot be read. Read-only, no subprocess."""
+    note = ""
+    try:
+        warn_gb, fail_gb = float(os.environ.get("PERUN_DISK_WARN_GB", 50)), float(os.environ.get("PERUN_DISK_FAIL_GB", 10))
+        ok = math.isfinite(warn_gb) and math.isfinite(fail_gb) and 0 <= fail_gb <= warn_gb
+    except ValueError:
+        ok = False
+    if not ok:
+        warn_gb, fail_gb, note = 50.0, 10.0, " [ignored invalid PERUN_DISK_WARN_GB/PERUN_DISK_FAIL_GB: need finite 0 <= fail <= warn; defaults used]"
+    try:
+        free = shutil.disk_usage(repo).free / 2**30
+    except OSError:
+        return "INFO", "could not read free space: not checked"
+    return ("FAIL" if free < fail_gb else "WARN" if free < warn_gb else "OK",
+            f"{free:.1f} GiB free on the repo's volume (warn < {warn_gb:g}, fail < {fail_gb:g}; PERUN_DISK_WARN_GB / PERUN_DISK_FAIL_GB)" + note
+            + (". List finished lane worktrees and merged branches: bash .claude/skills/agentic-delivery/scripts/reclaim_disk.sh (add --apply to remove them)" if free < warn_gb else ""))
+
+
 def check(repo, home):
     rows = []  # (status, check, detail)
     add = lambda s, c, d: rows.append((s, c, d))
@@ -106,9 +316,17 @@ def check(repo, home):
         add("OK", "installed version", f"{mine} (matches checkout)")
     g = ver(home)
     if g and latest and g != latest:
-        add("WARN", "global copy", f"~/.claude has {g}, checkout has {latest} (stale; global is not touched by --fix)")
+        how = ("auto-updates after the cooldown unless auto_update is off in the project's or ~/.perun/policy.json (default on); to take it now" if (home / ".claude/.perun-install.json").is_file()
+               else "stays manual, since ~/.claude has no .perun-install.json; update it")
+        add("WARN", "global copy", f"~/.claude has {g}, checkout has {latest} (stale; a global install {how}). Run this yourself (type it with the ! prefix if the permission classifier blocks agents or the agent's sandbox write-protects .claude): {update_cmd(home)}")
     else:
         add("OK", "global copy", g or "none")
+    st, detail = shadowed_skills(repo, home)
+    add(st, "stale local skills", detail)
+    if os.environ.get("DCR_NO_PROBE"):
+        add("INFO", "newest release", "not checked (DCR_NO_PROBE set; it needs the network)")
+    else:
+        rows += newest_release(repo, home)
     if not flags.is_file():
         add("WARN", "install record", ".claude/.dcr-install-flags missing: --fix cannot replay your flags")
     # hooks reference existing files
@@ -162,6 +380,16 @@ def check(repo, home):
             continue
         if p.suffix in (".py", ".sh") and p.name in srcfiles and sha(p) not in srcfiles[p.name]:
             drift.append(str(p.relative_to(repo)) + " (forked copy)")
+    for host in SKILL_HOSTS[1:]:  # non-symlink host copies must equal the canonical .claude copy (install.sh links them when it can)
+        for d in sorted((repo / host / "skills").glob("*")) if (repo / host / "skills").is_dir() else ():
+            c = repo / ".claude/skills" / d.name
+            if d.is_symlink() and not d.exists():
+                drift.append(f"{d.relative_to(repo)} (dangling symlink)")
+            if d.is_symlink() or not d.is_dir() or not c.is_dir():
+                continue
+            h = lambda r: {str(p.relative_to(r)): sha(p) for p in walk(r)}
+            if h(d) != h(c):
+                drift.append(f"{d.relative_to(repo)} (differs from .claude copy)")
     add("WARN" if drift else "OK", "drifted copies", (f"{len(drift)} differ from checkout: " + ", ".join(sorted(drift)[:6]) + (" ..." if len(drift) > 6 else "")) if drift else "none")
     # janitor/scheduler
     names = [p for p in walk(repo, 4) if re.search(r"janitor|scheduler", p.name, re.I)]
@@ -169,15 +397,79 @@ def check(repo, home):
     # policy
     pol = [p for p in walk(repo, 3) if re.search(r"perun[-_]?policy.*\.(json|ya?ml|toml)$", p.name, re.I)]
     add("OK" if pol else "INFO", "policy file", f"found {pol[0].relative_to(repo)}" if pol else "none (optional; defaults apply, write one with install.sh --policy)")
+    sys.path.append(str(SRC / ".claude/skills/deep-code-review/scripts"))
+    import identity_gate
+    if w := identity_gate.doctor_warn(repo):  # WARN-only row: nothing to say when the identity is fine or unknowable
+        add("WARN", "commit identity", w)
     # sandbox probe: harmless checks; each failure names its exact fix. DCR_NO_PROBE=1 skips (tests, offline).
     if not os.environ.get("DCR_NO_PROBE"):
         sys.path.insert(0, str(SRC / ".claude/skills/agentic-delivery/scripts"))
         import sandbox_probe
-        for line in sandbox_probe.probe(sandbox_probe.checks(repo))[0][:-1]:
+        top = subprocess.run(["git", "-C", str(repo), "rev-parse", "--show-toplevel"], capture_output=True, text=True).stdout.strip()
+        isgit = bool(top) and os.path.realpath(top) == os.path.realpath(repo)  # a dir nested in a parent repo is not itself a repo
+        items = [c for c in sandbox_probe.checks(repo) if c[0] != "git" or (isgit and repo.resolve() != home.resolve())]  # a global (~) or non-git target has no repo to probe
+        for line in sandbox_probe.probe(items)[0][:-1]:
             st, _, rest = line.partition(" ")
             name, _, detail = rest.strip().partition(": ")
             add({"OK": "OK", "SKIP": "INFO"}.get(st, "WARN"), f"sandbox {name}", detail or "works")
+    if not os.environ.get("DCR_NO_PROBE"):
+        try:
+            orph = orphan_dbs(subprocess.run(["ps", "-A", "-o", "pid=,command="], capture_output=True, text=True, timeout=10, check=True).stdout)
+        except (OSError, subprocess.SubprocessError):
+            add("INFO", "orphan dev DBs", "ps unreadable: not checked")
+        else:
+            add("WARN" if orph else "OK", "orphan dev DBs", (f"{len(orph)} DB server(s) run on a data dir that is gone ({', '.join(f'pid {p} {d}' for p, d in orph[:4])}). Stop them yourself, nothing was killed: kill -TERM {' '.join(str(p) for p, _ in orph)}") if orph else "none")
+    try:
+        mx, mgb = int(os.environ.get("PERUN_WT_MAX", 20)), int(os.environ.get("PERUN_WT_MAX_GB", 20))
+    except ValueError:
+        mx, mgb = 20, 20
+    try:
+        inside, outside = lane_worktrees(repo)
+        for label, paths in (("lane worktrees in repo", inside), ("lane worktrees out of tree", outside)):
+            if not paths:
+                continue
+            kb, full = _du(paths, 0 if os.environ.get("DCR_NO_PROBE") else 30)
+            big = len(paths) > mx or (kb or 0) > mgb * 1048576
+            size = "" if kb is None else f", {'at least ' if not full else ''}{kb / 1048576:.1f} GB"
+            hint = (" (file watchers such as fseventsd scan all of it). Create lanes outside it with .claude/skills/agentic-delivery/scripts/lane_worktree.sh and remove finished ones: git worktree remove <path>" if "in repo" in label else ". Remove finished ones: git worktree remove <path>") if big else ""
+            add("WARN" if big else "OK", label, f"{len(paths)} worktree(s){size}{hint}")
+    except (OSError, subprocess.SubprocessError, TypeError, AttributeError):
+        add("INFO", "lane worktrees", "git worktree list failed: not checked")
+    # host free space is a host probe like the du above: under DCR_NO_PROBE (tests, offline) it must not move the exit code
+    st, detail = ("INFO", "not checked (DCR_NO_PROBE set)") if os.environ.get("DCR_NO_PROBE") else disk_free(repo)
+    add(st, "disk free", detail)
+    st, detail = review_scanners(repo)
+    add(st, "review scanners", detail)
     return rows
+
+
+def lane_worktrees(repo):
+    """([in-repo paths], [out-of-tree paths]) of this repo's linked worktrees. In-repo = inside `repo` (what file watchers
+    scan); out-of-tree = under the lane root (PERUN_WT_ROOT, default ${XDG_CACHE_HOME:-~/.cache}/perun-wt). The main
+    checkout and a bare repo's own entry are skipped by path, not by position."""
+    g = lambda *a: subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True, timeout=30).stdout.strip()
+    common = os.path.realpath(os.path.join(str(repo), g("rev-parse", "--git-common-dir")))
+    main = os.path.dirname(common) if os.path.basename(common) == ".git" else common
+    root = os.path.realpath(os.environ.get("PERUN_WT_ROOT") or os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "perun-wt"))
+    wts = [os.path.realpath(b.splitlines()[0][9:]) for b in g("worktree", "list", "--porcelain").split("\n\n") if b.startswith("worktree ") and "\nbare" not in b]
+    wts = [w for w in wts if w != main]
+    here = os.path.realpath(repo)
+    return [w for w in wts if w.startswith(here + os.sep)], [w for w in wts if w.startswith(root + os.sep)]
+
+
+def _du(paths, budget):
+    """(kilobytes, complete) summed over `du -sk` per path within `budget` seconds in all; (None, False) when budget is 0."""
+    import time
+    end, kb = time.time() + budget, 0
+    for w in paths:
+        left = end - time.time()
+        if left <= 0:
+            return (kb if kb else None), False
+        try:
+            kb += int(subprocess.run(["du", "-sk", w], capture_output=True, text=True, timeout=left).stdout.split()[0])
+        except (OSError, subprocess.SubprocessError, IndexError, ValueError):
+            return (kb if kb else None), False
+    return kb, True
 
 
 def advice(repo, home):

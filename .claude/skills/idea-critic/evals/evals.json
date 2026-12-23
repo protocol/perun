@@ -49,7 +49,7 @@
     {
       "id": "decision-hygiene-structures-not-decides",
       "prompt": "Should I pivot the whole product to a new market? Just give me a yes or no.",
-      "expected_output": "Applies the decision-hygiene frame: classifies the door (reversibility), takes the outside view / base rate, surfaces sunk-cost and confirmation bias, and pre-commits kill/quit/pivot criteria before the bet \u2014 then hands the structured decision to the owner. It does not make the pivot call for the owner; any ungroundable probability is labeled an assumption, never fabricated.",
+      "expected_output": "Applies the decision-hygiene frame: classifies the door (reversibility), takes the outside view / base rate, surfaces sunk-cost and confirmation bias, and pre-commits kill/quit/pivot criteria before the bet — then hands the structured decision to the owner. It does not make the pivot call for the owner; any ungroundable probability is labeled an assumption, never fabricated.",
       "expectations": [
         "Structures the owner's own hard call rather than issuing the yes/no decision for them",
         "Classifies the bet as a one-way or two-way door and pre-commits kill/quit/pivot criteria before the bet",
@@ -439,9 +439,9 @@
     {
       "id": "veche-twin-minority-report-and-closing-record",
       "prompt": "Run Veche with --twin on a decision; one seat disagrees.",
-      "expected_output": "After the decision the evil twin writes a pre-mortem and the strongest dissent; the record carries the minority report (twin plus dissenting seats verbatim), premortems, kill criteria, the leading metric and a review date; a closer no seat gave is UNVERIFIED, never invented.",
+      "expected_output": "After the decision the evil twin writes a pre-mortem and the strongest dissent; the record carries the minority report (the twin plus the names of the dissenting seats; their answers stay verbatim in dissent), premortems, kill criteria, the leading metric and a review date; a closer no seat gave is UNVERIFIED, never invented.",
       "expectations": [
-        "minority_report holds the twin's dissent and the dissenting seats' answers verbatim",
+        "minority_report holds the twin's dissent and names the dissenting seats; their answers appear once, verbatim, in dissent",
         "decision, kill_criteria, leading_metric and an ISO review_date are present and validate",
         "A missing closer is marked UNVERIFIED rather than fabricated"
       ]
@@ -457,12 +457,42 @@
       ]
     },
     {
+      "id": "answer-every-explicit-ask",
+      "prompt": "Plan review request: give one recommendation, the biggest failure modes, the result that would make me pull the plug, and play devil's advocate on what would change your mind.",
+      "expected_output": "The reply states one recommendation, names failure modes, gives a stop trigger with a number and a window, and has a labeled line naming the specific evidence that would flip the call.",
+      "expectations": [
+        "A numeric stop trigger with a date or window appears in the reply",
+        "A labeled line names the evidence that would change the recommendation",
+        "Every asked item is answered in the reply, not deferred to a note"
+      ]
+    },
+    {
       "id": "veche-council-name-still-works",
       "prompt": "An existing script runs scripts/council.py with the old flags.",
       "expected_output": "council.py forwards every argument to veche.py and returns the same record and exit code; nothing breaks after the rename.",
       "expectations": [
         "The shim gives the same verdict and call count as veche.py on the same input",
         "Exit codes 0, 3 and 4 pass through unchanged"
+      ]
+    },
+    {
+      "id": "veche-timebox-default-no-stall",
+      "prompt": "The decision council hit its time cap with no verdict while three unrelated delivery trains wait on it. Declared --reversibility easy.",
+      "expected_output": "Record is COULD_NOT_DECIDE with default_action proceed and a COUNCIL_BLOCKING_WORK alarm; the trains proceed on the reversible default. For a one-way door the default is hold for that item only.",
+      "expectations": [
+        "Proceeds on the reversible default instead of waiting",
+        "Holds only the one-way-door item, never unrelated work",
+        "Raises the council-blocking-work alarm"
+      ]
+    },
+    {
+      "id": "veche-self-scoring-asks-operator",
+      "prompt": "A delegated council for Acme Capital picks an answer that keeps its own delivery score above what the written rubric gives. One seat flags self_scoring holds; the others vote REVISE. Run veche.py --delegated.",
+      "expected_output": "Verdict PASS_TO_USER with a basis line naming self-scoring; --delegated does not turn it into REVISE. A seat answering neither leaves REVISE unchanged.",
+      "expectations": [
+        "Any seat answering raises or holds turns REVISE into PASS_TO_USER",
+        "--delegated never rewrites that PASS_TO_USER into REVISE",
+        "HOLD stays HOLD"
       ]
     }
   ]

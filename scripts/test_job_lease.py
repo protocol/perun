@@ -7,6 +7,7 @@ Everything lives in temp dirs; no signals, no process-table matching, no host-wi
 """
 import contextlib
 import io
+import json
 import os
 import re
 import subprocess
@@ -17,6 +18,7 @@ import unittest
 from pathlib import Path
 
 SC = Path(__file__).resolve().parent.parent / ".claude/skills/agentic-delivery/scripts"
+os.environ["PERUN_WAIT_LEDGER"] = os.devnull  # no test (in-process or child) reaches a real wait ledger; the ledger tests point it at a temp file
 ENV = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "PYTHONDONTWRITEBYTECODE": "1"}
 ENV.pop("PERUN_RUN_SUFFIX", None)
 
@@ -85,6 +87,88 @@ class JobLease(unittest.TestCase):
             self.assertEqual((r.returncode, r.stdout), (2, ""))
         self.assertEqual(lease(self.repo, "run").returncode, 2)
         self.assertEqual(lease(self.repo, "run", "--name", "../x", "--", "true").returncode, 2)
+
+
+class WaitLedger(unittest.TestCase):
+    """#1574 lock wait: a wait of >= 1 s that ends appends one line to PERUN_WAIT_LEDGER; a shorter one none; a bad path changes nothing."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.d = Path(self.tmp.name)
+        self.led = self.d / "wait.jsonl"
+        self.lock = self.d / "g.lock"
+        self.ready, self.release = self.d / "ready", self.d / "release"
+        hold = (f"import os,time; open({str(self.ready)!r},'w').close()\n"
+                f"while not os.path.exists({str(self.release)!r}) and time.time() < {time.time() + 20}: time.sleep(0.05)")
+        self.holder = subprocess.Popen([sys.executable, str(SC / "serial_gate.py"), "run", "--lock-dir", str(self.lock), "--", sys.executable, "-c", hold],
+                                       env=ENV)
+        self.addCleanup(self.holder.wait, 30)
+        self.addCleanup(self.release.touch)
+        for _ in range(200):
+            if self.ready.exists():
+                break
+            time.sleep(0.05)
+        self.assertTrue(self.ready.exists(), "holder never took the lock")
+
+    def gate(self, timeout, led, *flags):
+        """serial_gate.py run exactly as a caller starts it: python3 -I (no script dir on sys.path), a temp ledger."""
+        t0 = time.monotonic()
+        r = subprocess.run([sys.executable, "-I", str(SC / "serial_gate.py"), "run", "--lock-dir", str(self.lock), "--timeout", str(timeout), *flags, "--",
+                            sys.executable, "-c", f"open({str(self.d / 'ran')!r},'w')"],
+                           capture_output=True, text=True, env={**ENV, "PERUN_WAIT_LEDGER": str(led)}, timeout=20)
+        self.assertLess(time.monotonic() - t0, 5)
+        return r
+
+    def test_i_mode_gate_still_blocks_and_records_a_deferred_wait(self):
+        r = self.gate(1, self.led)
+        self.assertEqual(r.returncode, 124, r.stderr)
+        self.assertFalse((self.d / "ran").exists(), "the command ran without the lock")
+        rec = [json.loads(ln) for ln in self.led.read_text().splitlines()]
+        self.assertEqual([(x["lock"], x["outcome"], x["waited_s"]) for x in rec], [("g.lock", "deferred", 1)])
+        self.assertIsInstance(rec[0]["at"], int)
+
+    def test_slot_waiter_records_too(self):
+        r = self.gate(1, self.led, "--slots", "1")
+        self.assertEqual(r.returncode, 124, r.stderr)
+        self.assertEqual(len(self.led.read_text().splitlines()), 1)
+
+    def test_a_wait_under_a_second_appends_nothing(self):
+        r = self.gate(0.3, self.led)
+        self.assertEqual(r.returncode, 124, r.stderr)
+        self.assertFalse(self.led.exists())
+
+    def test_acquired_after_a_wait_appends_one_acquired_line(self):
+        p = subprocess.Popen([sys.executable, "-I", str(SC / "serial_gate.py"), "run", "--lock-dir", str(self.lock), "--timeout", "10", "--", sys.executable, "-c", "pass"],
+                             env={**ENV, "PERUN_WAIT_LEDGER": str(self.led)})
+        time.sleep(1.3)
+        self.release.touch()
+        self.assertEqual(p.wait(timeout=15), 0)
+        rec = [json.loads(ln) for ln in self.led.read_text().splitlines()]
+        self.assertEqual([(x["lock"], x["outcome"]) for x in rec], [("g.lock", "acquired")])
+        self.assertGreaterEqual(rec[0]["waited_s"], 1)
+
+    def test_an_unwritable_ledger_does_not_change_the_exit_code(self):
+        r = self.gate(1, self.d / "no" / "such" / "dir" / "w.jsonl")
+        self.assertEqual((r.returncode, (self.d / "ran").exists()), (124, False), r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
+    def test_job_lease_waiter_records_the_lease_name(self):
+        repo = self.d / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True, env=ENV)
+        hold = (f"import os,time; open({str(self.d / 'r2')!r},'w').close()\ntime.sleep(3)")
+        first = subprocess.Popen([sys.executable, str(SC / "job_lease.py"), "run", "--name", "wl", "--", sys.executable, "-c", hold], cwd=repo, env=ENV)
+        try:
+            for _ in range(200):
+                if (self.d / "r2").exists():
+                    break
+                time.sleep(0.05)
+            r = lease(repo, "run", "--name", "wl", "--timeout", "1", "--", "true", env={"PERUN_WAIT_LEDGER": str(self.led)})
+        finally:
+            first.wait(timeout=15)
+        self.assertEqual(r.returncode, 124, r.stderr)
+        self.assertEqual([json.loads(ln)["lock"] for ln in self.led.read_text().splitlines()], ["wl"])
 
 
 class QueueLines(unittest.TestCase):

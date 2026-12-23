@@ -8,8 +8,9 @@ template, package.json), CI workflow (.yml/.yaml), Makefile, command .md, anothe
 SKILL.md / references .md line in a run context (python3, bash, sh, `./`, "run"). The script itself, its own
 tests, generated indexes, changelogs, checksums and evals do not count; a script referenced only from its own
 test is unwired.
-Prints `WARN: <path> has no caller` per unwired script. WARN-ONLY: always exits 0 (exit 2 on usage/git error).
-Limits: matches on the file's basename; a caller built by string concatenation is missed (false WARN).
+Prints `WARN: <path> has no caller` per unwired script. WARN-ONLY unless --strict: exits 0 (exit 2 on usage/git error).
+`--strict --runs FILE [--runs FILE...]` (hand-back/CI mode): exit 1 when any new script is unwired OR its exact basename token appears in none of
+the observed-run record FILEs (CI passes the registered test files, which run the script every build); a missing FILE exits non-zero even with no new script. Limits: matches on the file's basename; a caller built by string concatenation is missed (false WARN).
 """
 import os
 import re
@@ -21,6 +22,8 @@ TEST_RE = re.compile(r"(^|/)(test[_-][^/]*|[^/]*_test\.py)$")
 CODE_EXT = (".json", ".yml", ".yaml", ".sh", ".py")
 RUN_RE = re.compile(r"python3?\b|\bbash\b|\bsh\b|\./|\brun\b", re.I)
 SKIP = ("INDEX.md", "CHANGELOG.md", "SHA256SUMS")
+# explicit names only: ORPHAN_ALLOW(LIST), unused-allowlist, a `# orphan:` marker or an `allowlist:` / `allow_list=` key
+ALLOW_RE = re.compile(r"(?<![A-Za-z])(orphan|unused)[-_ ]?allow(list)?(?![A-Za-z])|#\s*orphan:|(?<![A-Za-z])allow[-_]?list\s*[:=]", re.I)
 
 
 def git(root, *a, ok=(0,)):
@@ -33,7 +36,10 @@ def git(root, *a, ok=(0,)):
 def counts(path, hits):
     """True when `path` is a caller kind that counts and `hits` (its lines naming the script) qualify."""
     base, low = os.path.basename(path), path.lower()
-    if TEST_RE.search(path) or "/evals/" in path or base in SKIP or low.startswith("changelog.d/"):
+    if TEST_RE.search(path) or "/evals/" in path or base in SKIP or low.startswith("changelog.d/") or ALLOW_RE.search(base):
+        return False
+    hits = [h for h in hits if not ALLOW_RE.search(h)]  # a name on an orphan/unused allowlist line is not a caller
+    if not hits:
         return False
     if base == "Makefile" or low.endswith(CODE_EXT):
         return True
@@ -48,12 +54,25 @@ def main(argv):
         i = argv.index("--root")
         root = argv[i + 1]
         del argv[i:i + 2]
-    if len(argv) != 2:
-        sys.exit("usage: wired_check.py BASE HEAD [--root DIR]")
+    strict = "--strict" in argv
+    argv = [x for x in argv if x != "--strict"]
+    runs = []
+    while "--runs" in argv:
+        i = argv.index("--runs")
+        runs.append(argv[i + 1])
+        del argv[i:i + 2]
+    if len(argv) != 2 or (strict and not runs):
+        sys.exit("usage: wired_check.py BASE HEAD [--root DIR] [--strict --runs FILE ...]")
+    ran = ""
+    for r in runs if strict else ():
+        try:
+            ran += open(r, errors="replace").read() + "\n"
+        except OSError as e:  # fail closed even when no script was added: a missing record is not "nothing ran"
+            sys.exit("wired_check: run record %s unreadable: %s" % (r, e))
     base, head = argv
     added = [f for f in git(root, "diff", "--name-only", "--diff-filter=A", "%s...%s" % (base, head)).split("\n")
              if NEW_RE.search(f) and not TEST_RE.search(f)]
-    unwired = 0
+    unwired = unrun = 0
     for s in added:
         name = os.path.basename(s)
         # -I skips binaries; exit 1 = no match
@@ -65,10 +84,15 @@ def main(argv):
                 by_file.setdefault(parts[1], []).append(parts[3])
         if not any(counts(f, h) for f, h in by_file.items()):
             unwired += 1
+            listed = any(ALLOW_RE.search(os.path.basename(f)) or any(ALLOW_RE.search(x) for x in h) for f, h in by_file.items())
             print("WARN: %s has no caller (hook/settings, CI, command, package.json, Makefile, script, "
-                  "or a run line in SKILL.md/references)" % s)
-    print("wired_check: %d new script(s), %d unwired (warn-only)" % (len(added), unwired))
-    return 0
+                  "or a run line in SKILL.md/references)" % s + (
+                      "; merged-not-wired: it is only named on an orphan/unused allowlist added with it" if listed else ""))
+        if strict and not re.search(r"(?<![\w.-])%s(?![\w.-])" % re.escape(name), ran):
+            unrun += 1
+            print("FAIL: %s has no observed run record in %s" % (s, ", ".join(runs)))
+    print("wired_check: %d new script(s), %d unwired%s" % (len(added), unwired, ", %d never run" % unrun if strict else " (warn-only)"))
+    return 1 if strict and (unwired or unrun) else 0
 
 
 if __name__ == "__main__":

@@ -1,0 +1,33 @@
+# Allowlist template for review_checks.sh. Used only when the target repo has no .gitleaks.toml of its own.
+# Keeps every default gitleaks rule and skips only paths that hold generated or intentionally fake data.
+# review_checks.sh reads these regexes from this file and reports how many changed files they skipped.
+[extend]
+useDefault = true
+
+# Capability URL: a link whose query carries a long invite/share/access token or signature; whoever holds the URL gets access.
+# Placeholders (xxxx runs, "example", <...> and ${...}, which the value charset already excludes) are skipped.
+[[rules]]
+id = "capability-url"
+description = "URL with a long invite/share/access token or signature in its query"
+regex = '''(?i)https?://[^\s"'<>)]*[?&](?:(?:(?:invite|share|access)_?)?token|magic|signature|sig)=([A-Za-z0-9_-]{20,})'''
+secretGroup = 1
+keywords = ["token=", "magic=", "signature=", "sig="]
+[rules.allowlist]
+regexes = ['''(?i)x{4,}''', '''(?i)example''']
+
+[allowlist]
+description = "generated registries, editor history, fixture dirs"
+paths = [
+  '''(^|/)\.history/''',
+  '''(^|/)(fixtures|testdata)/''',
+  '''(^|/)(registry|skills-registry|plugins-registry)\.json$''',
+  '''(^|/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|Cargo\.lock|poetry\.lock|go\.sum|composer\.lock)$''',
+]
+
+# Rewrite-proof allowlist for one-off false positives: add `.gitleaks-allow` at the repo root (read by review_checks.sh,
+# works with or without a repo .gitleaks.toml). One entry per line, `#` comments allowed:
+#   <rule id> <path glob> <sha256 of the matched secret text>
+# Hash with: printf %s 'the-secret-text' | shasum -a 256. Keyed on content, so a history rewrite cannot invalidate it.
+# Read from the base ref only (a change cannot approve its own secret; entries it adds are reported). `*` stops at `/`, `**` crosses it;
+# a malformed list is ignored with a warning and every finding is kept.
+# Stricter than a path skip: a different secret in the same file is still reported.

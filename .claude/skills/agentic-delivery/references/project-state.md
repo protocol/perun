@@ -48,7 +48,12 @@ same-source item supersedes; every other contradiction or implemented design
 deviation is a `conflicts` question. Record only owner answers
 (`decide --quote`). `accept-file` drafts rows only for owner-decided items;
 once the owner commits it as the differ's `--accept`, a design re-align can't
-override them.
+override them. When a lane files a tracker issue from a ledger or inbox item,
+it stamps the source id on its own line in the body (`feedback-id: <id>`), in any
+mirrored ticket too, and the filing step refuses when the item has an id and the
+body lacks it; a later search by id then finds the issue, where topic matching
+risks linking the wrong one. The loop-closing check lists source ids found in no
+issue: that list is the untracked feedback.
 
 ## Receipt contract (extends the SKILL.md Output contract)
 
