@@ -90,6 +90,7 @@ echo "(python assertion block rc=$rc)"
 
 ! grep -q "perun-review" "$ROOT/install.sh"; ok $? "install.sh never references the template (opt-in)"
 ! grep -q "pull_request_target" <(grep -v '^ *#' "$WF"); ok $? "no pull_request_target outside comments"
+! grep -qE 'actions/(checkout|upload-artifact|download-artifact)@[0-9a-f]{40} # v4\.' "$WF"; ok $? "no action release that runs on Node.js 20"
 
 # pr_findings.py end to end: a real git repository, the real gates and a stub `gh`.
 python3 - "$ROOT" <<'PY'
@@ -195,6 +196,12 @@ ok(len(json.loads(out)["findings"]) == 20, "at most 20 findings")
 r, calls, post, patch, chk = publish(REFUSE="1", EXISTING="5")
 ok(r.returncode == 1 and len(chk) == 2 and len(chk[0]["output"]["annotations"]) == 10 and chk[1]["output"]["annotations"] == []
    and patch and not post, "at most 10 annotations; a refused request keeps the comment and the counts")
+sevs = ["Medium"] * 6 + ["High"] * 4 + ["Critical"] * 3 + ["Blocker"]
+reply([row(sev, f"Ranked {i}", i + 1, f"added_{i} = run({i})", path="many.py") for i, sev in enumerate(sevs)])
+r, calls, post, patch, chk = publish(EXISTING="5")
+marked = sorted(a["title"] for a in chk[0]["output"]["annotations"])
+ok(marked == sorted(f"{sevs[i]}: Ranked {i}" for i in (13, 10, 11, 12, 6, 7, 8, 9, 0, 1))
+   and patch and all(f"`Ranked {i}`" in patch[0]["body"] for i in range(14)), "the ten most severe get a mark; the comment lists all")
 reply([])
 r, calls, post, patch, chk = publish()
 ok(r.returncode == 0 and not post and not patch and chk[0]["output"]["title"] == "Perun review: No findings. This is not an approval.",
@@ -233,6 +240,8 @@ data = {"findings": [long], "withheld": [], "left_out": {}}
 text = m.comment(data)
 ok("`a' @name 'b" + "T" * 189 + "`" in text and "`" + "F" * 300 + "`" in text, "model text stays in one cut code span")
 ok(len(m.marks(data)[0]["title"]) == 255, "an annotation title is cut at 255")
+broken = dict(row("High", "First\r\nsecond\n\nthird", 10, "eval(user_input)"))
+ok(m.marks({"findings": [broken]})[0]["title"] == "High: First second third", "a line break in the title is one space in the annotation")
 data["withheld"] = [{"severity": "High", "path": "app.py", "line": 10}] * 1000
 ok(len(m.comment(data)) == 65000, "a comment is cut at 65000")
 put(f"{T}/raw.json", json.dumps({"findings": [row("High", "Names zebraword", 11, "zebraword_call()")]}))
