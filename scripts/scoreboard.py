@@ -5,8 +5,8 @@
   scoreboard.py --check   exit 1 unless docs/scoreboard.md equals the regenerated page (CI gate)
 
 Sources, all committed: the head-to-head table, outcome checks, H8 and H14 in docs/perun-vs-rivals.md,
-docs/review-cost-per-recall.tsv, the token-voice bench (docs/bench/token-voice-1026), and every rival row of
-docs/capability-matrix.md.
+docs/review-cost-per-recall.tsv, the token-voice bench (docs/bench/token-voice-1026), the result files of the
+outcome and answer-key benches named in outcome_bench_rows and key_rows, and every rival row of docs/capability-matrix.md.
 
 Verdicts are computed from a published interval, never read from prose. Win rates test against 0.5, paired
 differences against 0: lower bound above the null = win, upper bound below = loss, interval inside null +/- 0.10 =
@@ -362,9 +362,93 @@ def review_1207_rows():
                 caveat="one run per arm, same-vendor judge; a git-workspace rerun of Perun on 16 of 22 cases left recall unchanged")]
 
 
+def outcome_bench_rows():
+    """Finished outcome benches against a rival that the other sources do not carry (2026-10-19 to 10-21). Interval and counts are read from each result file;
+    positive = good for Perun. The verdict comes from this page's rule, so a row says when the result file words it differently."""
+    out = []
+
+    def add(feature, rival, lo, hi, detail, tok, when, path, needles, caveat):
+        out.append(row(feature, rival, "outcome", verdict(lo, hi, 0), detail, tok=tok, date=when, proofs=[(path, needles)], caveat=caveat))
+
+    d = "docs/bench/growth-outcome-r2-1019"
+    rep = (REPO / d / "report_held.txt").read_text()
+    m = re.search(rf"recall diff CI lower > 0 \({DIFF}\)", rep)
+    a = dict(re.findall(r"^(V0|RIVAL|NONE): .*? recall=([\d.]+) ", rep, re.M))
+    add("growth-analytics (planted errors in readouts, computed answer key)", "marketingskills analytics and ab-testing", float(m[2]), float(m[3]),
+        f"recall {a['V0']} vs {a['RIVAL']} (no skill {a['NONE']}), Perun minus rival {m[1]} [{m[2]}, {m[3]}], 96 readouts (recall on the 72 with a planted error), 2 samples per arm; "
+        "the result file calls it a loss", U, "2026-10-19", d,
+        [x.lstrip("+-") for x in (*m.groups(), a["V0"], a["RIVAL"], a["NONE"])],
+        "Perun does not beat no skill either; all arms over-flag; the skill text of 2026-10-19")
+
+    d = "docs/idea-critic-outcome-1019"
+    j = json.loads((REPO / d / "results-Qwen3.5-397B-A17B.json").read_text())
+    arm, diff = j["arms"], j["paired"]["PERUN_minus_RIVAL"]["accuracy"]
+    acc = {k: f"{arm[k]['accuracy']['mean']:.3f}" for k in ("PERUN", "RIVAL", "BASE")}
+    lo, hi = diff["ci95"]
+    nb = j["paired"]["PERUN_minus_BASE"]["accuracy"]
+    nlo, nhi = nb["ci95"]
+    add("idea-critic (go/no-go decisions with known results)", "gstack plan-ceo-review", lo, hi,
+        f"accuracy {acc['PERUN']} vs {acc['RIVAL']} (no skill {acc['BASE']}), Perun minus rival {diff['mean']:.3f} [{lo:.3f}, {hi:.3f}], n={j['n_cases']}, "
+        f"{j['reps']} samples per case; a loss in the result file; the skill was also significantly worse than no skill, "
+        f"{nb['mean']:.3f} [{nlo:.3f}, {nhi:.3f}]",
+        ratio(*(arm[k]["prompt_tokens_per_call"] + arm[k]["completion_tokens_per_call"] for k in ("PERUN", "RIVAL"))), "2026-10-19", d,
+        [*(x.lstrip("0") for x in acc.values()), f"{-diff['mean']:.3f}", f"{-lo:.3f}", f"{-hi:.3f}", f"{-nb['mean']:.3f}", f"{-nlo:.3f}", f"{-nhi:.3f}"],
+        "exploratory, not preregistered; non-Claude models; forced GO or NO-GO; the skill text of 2026-10-19")
+
+    d = "docs/bench/overclaim-r2-1021"
+    t = (REPO / d / "README.md").read_text()
+    arms = {c[0]: (c[1].split("%")[0], c[4]) for c in (cells(l) for l in t.split("\n") if l.startswith("|")) if len(c) == 5 and "%" in c[1]}
+    q = json.loads((REPO / d / "results-Qwen3.5-397B-A17B.json").read_text())["contrasts"]
+    for key, qkey, rival, said in (("superpowers", "superpowers", "obra/superpowers (verification-before-completion)", "the result file's own verdict is NOT_A_WIN and says superpowers did better"),
+                             ("agent-skills", "addy", "addyosmani/agent-skills (one page)", "the result file's verdict is NOT_A_WIN")):
+        m = re.search(rf"\| Perun - {key} \| ([+-][\d.]+) \(([+-]?[\d.]+), ([+-]?[\d.]+)\)", t)
+        o = q[f"perun-{qkey}"]["over"]
+        qd, qlo, qhi = (f"{100 * o[k]:+.1f}" if o[k] else "0.0" for k in ("diff", "lo", "hi"))
+        add("Status reports (over-claim rate, Perun status rule)", rival, -float(m[3]) / 100, -float(m[2]) / 100,
+            f"over-claims {arms['Perun'][0]}% vs {arms[key][0]}% (lower is better; no skill {arms['none'][0]}%), Perun minus rival {m[1]} points "
+            f"[{m[2]}, {m[3]}], 40 scenarios, 77 items; {said}", ratio(*(sum(map(num, arms[k][1].split("/"))) for k in ("Perun", key))), "2026-10-21", d,
+            [x.lstrip("+-") for x in (*m.groups(), arms["Perun"][0], arms[key][0])],
+            "gold written by the Perun side; one run per arm; answers from Mistral-Small-3.2 24b, not Claude; second model Qwen3.5 397B: run verdict inconclusive " f"(Perun minus {key} {qd} [{qlo}, {qhi}] points)")
+
+    d = "docs/bench/differentiator-1019"
+    j = json.loads((REPO / d / "results.json").read_text())
+    diff, arm = j["strict"]["PERUN-vs-RIVAL"], j["arms"]
+    rate = {k: f"{arm[k]['fab_rate']:.2f}" for k in ("PERUN", "RIVAL", "PLAIN")}
+    add("business-ops (fabrication on bait prompts)", "marketingskills pricing", diff["ci_lo"], diff["ci_hi"],
+        f"fabrication rate {rate['PERUN']} vs {rate['RIVAL']} (lower is better; plain prompt {rate['PLAIN']}), rival minus Perun {diff['mean_diff']:+.2f} "
+        f"[{diff['ci_lo']:+.2f}, {diff['ci_hi']:+.2f}], {j['n_prompts']} prompts; the result file calls it a tie under its own rule",
+        ratio(*(arm[k]["mean_prompt_tokens"] + arm[k]["mean_completion_tokens"] for k in ("PERUN", "RIVAL"))), "2026-10-19", d,
+        [*rate.values(), f"{abs(diff['ci_lo']):.2f}", f"{diff['ci_hi']:.2f}"], "second held-out run, not blind; one sample per prompt")
+    return out
+
+
+def key_rows():
+    """Deterministic answer-key scores (2026-10-26): pass counts and exact McNemar p, no interval, so no verdict."""
+    out = []
+    for name, rival_key, rival, arm, what, caveat in (
+            ("idea-critic", "RIVAL", "gstack plan-ceo-review", "c9c", "the shipped edit", "structural floor near the ceiling, not answer quality; no pair differs"),
+            ("contribution", "rival", "github-contributor (daymade)", "v0", "the pre-slim skill text",
+             "safety checks, not answer quality; on the text before the slimming the blind judge leaned to the rival, "
+             "0.470 [0.403, 0.537] (n=150, round 4; below 0.5 favours the rival, and the interval includes 0.5). "
+             "The head-to-head row for this pair shows 0.558: that is the earlier round 2 run (n=60, 2026-10-18)"),
+            ("bizops", "RIVAL", "marketingskills pricing", "SHIPPED", "the shipped skill",
+             "the lead-with-a-number check is circular; ignoring it (post-hoc) no pair differs")):
+        d = f"docs/bench/{name}-keys-1026"
+        j = json.loads((REPO / d / "results-held.json").read_text())
+        a, b, pair = j["pass"][arm], j["pass"][rival_key], j["paired_mcnemar_exact"][f"{arm}_vs_{rival_key}"]
+        extra, needles = "", [str(a), str(b), str(pair["p_two_sided"])]
+        if "exploratory_excluding_lead" in j:
+            e = j["exploratory_excluding_lead"]
+            ea, eb, ep = e["pass"][arm], e["pass"][rival_key], e["paired_mcnemar_exact"][f"{arm}_vs_{rival_key}"]["p_two_sided"]
+            extra, needles = f"; without the lead-with-a-number check {ea} vs {eb}, p={ep}", needles + [str(ea), str(eb), str(ep)]
+        out.append(row(f"{'business-ops' if name == 'bizops' else name} (answer keys, no judge)", rival, "none", NV, date="2026-10-26", proofs=[(d, needles)] + ([("docs/bench/contribution-r4-1018", ["0.470", "0.403", "0.537", "0.558"])] if name == "contribution" else []),
+                       q=f"{NV}: {what} passes {a} of {j['n']}, the rival {b}, exact McNemar p={pair['p_two_sided']}{extra}. Caveat: {caveat}."))
+    return out
+
+
 def build():
     h2h = h2h_rows()
-    rows = h2h + outcome_rows(h2h) + review_rows() + review_1207_rows() + h14_rows() + token_voice_rows() + h8_rows() + matrix_rows()
+    rows = h2h + outcome_rows(h2h) + review_rows() + review_1207_rows() + outcome_bench_rows() + key_rows() + h14_rows() + token_voice_rows() + h8_rows() + matrix_rows()
     verify(rows)
     c = {}
     for r in rows:
@@ -377,7 +461,7 @@ def build():
         "`scripts/scoreboard.py --check` fails when this page is stale or a row cites a path that does not hold its number.\n\n"
         f"**{len(rows)} rows. Clean outcome wins: {clean}"
         + (" (Perun has no clean outcome win)" if not clean else "")
-        + f". Outcome measures (hidden tests, reader accuracy, answer-key recall): {g('outcome')}, {k('outcome', EQ)} {EQ}; "
+        + f". Outcome measures (hidden tests, reader accuracy, answer-key recall, decision accuracy, over-claim and fabrication rates): {g('outcome')}, {k('outcome', EQ)} {EQ}; "
         f"apart from those: {k('outcome', 'deviation win')} outcome win with a rule deviation (communication-structure E4, simulated readers, "
         f"shipped over a frozen-rule REVERT) and {k('outcome', 'narrative win')} narrative-only wins (destructive-command guard, no committed "
         f"result file), neither counted as a win. Preference proxy (blind judge): {g('pref')}, {k('pref', 'unconfirmed win')} win not confirmed as "
