@@ -283,6 +283,7 @@ def pr_create(branch: str, base: str, ver: str, cwd: Path) -> str:
     """Open the PR; '' on success else the failure line. `gh pr create`, falling back to the gh_rest.py curl path
     (`gh api -X POST .../pulls`) when gh fails or is missing (e.g. the sandbox TLS error)."""
     title, body = f"Update Perun skills to v{ver}", "Automated Perun update. Review and merge; nothing here auto-merges."
+    body += f" What changed: {_norm(CANONICAL_REMOTE)}/releases"
     try:
         if subprocess.run(["gh", "pr", "create", "--head", branch, "--base", base, "--title", title, "--body", body],
                           capture_output=True, text=True, timeout=120, cwd=cwd).returncode == 0:

@@ -81,6 +81,7 @@ class AutoUpdatePrTests(unittest.TestCase):
         self.assertEqual(sh("git", "show", f"perun/update-v1.1.0:{CMD}", cwd=self.origin), "new\n")
         self.assertNotIn("mine.txt", sh("git", "ls-tree", "-r", "--name-only", "perun/update-v1.1.0", cwd=self.origin))
         self.assertIn("pr create --head perun/update-v1.1.0 --base main", self.calls())
+        self.assertIn("What changed: https://github.com/protocol/perun/releases", self.calls())  # the body links the releases
         self.assertEqual((self.proj / "mine.txt").read_text(), "user work\n")  # checkout + uncommitted work untouched
         self.assertEqual(sh("git", "rev-parse", "--abbrev-ref", "HEAD", cwd=self.proj).strip(), "main")
         self.assertEqual(sh("git", "worktree", "list", cwd=self.proj).count("\n"), 1)  # throwaway worktree removed
