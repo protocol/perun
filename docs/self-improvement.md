@@ -2,9 +2,8 @@
 
 **BLUF.** Perun is improved by running Perun on Perun: its own review skill
 (`deep-code-review`), idea attack (`idea-critic`), eval net, and mechanical gates
-are the quality bar for every change to the skillset. This is **Loop 2 of the
-["growing together" model](roadmap.md)** made operational — the runbook, and where
-each piece already lives. This page is a *map*: it links the pieces, it does not
+are the quality bar for every change to the skillset. This page is the runbook, and
+where each piece already lives. It is a *map*: it links the pieces, it does not
 restate them (the [registry-not-bundle](../CLAUDE.md) thesis, applied to the loop
 itself).
 
@@ -12,12 +11,12 @@ itself).
 
 | # | Step | What happens | Defined in |
 |---|------|--------------|-----------|
-| 1 | **Signal** | A real-run failure becomes an issue with a *Where / Done-when / Verify / Why* contract — "Verify" is load-bearing, or "done" is an opinion | [roadmap.md](roadmap.md) "Additive principles" |
+| 1 | **Signal** | A real-run failure becomes an issue with a *Where / Done-when / Verify / Why* contract — "Verify" is load-bearing, or "done" is an opinion | this row |
 | 2 | **Triage + place** | Decide it is worth implementing and general (not slop); assign one home; pre-distinguish it from every existing lens so no second copy is created | [CLAUDE.md](../CLAUDE.md) "No duplication" |
 | 3 | **Draft** | Write the depth as prose in a routed `references/*.md`, with a "Read this when…" trigger; route it from the owning `SKILL.md` | [CLAUDE.md](../CLAUDE.md) "Adding or updating a reference file" |
 | 4 | **Attack** | Run `idea-critic` (skeptic / better-way / kill-criteria) and the advisor *before* substantive work; adopt or rebut each finding against the bytes | [`idea-critic`](../.claude/skills/idea-critic/SKILL.md) |
 | 5 | **Eval** | Add one *behavioral* eval per lens (a prompt and the behavior a correct answer must show) | `.claude/skills/<skill>/evals/evals.json` |
-| 6 | **Review** | An independent dogfood reviewer, held to Perun's own bar, reads the diff for anti-duplication, placement, correctness, privacy, and fabrication — before merge | [roadmap.md](roadmap.md) ("independent reviewer pass before merge"); named as procedure here |
+| 6 | **Review** | An independent dogfood reviewer, held to Perun's own bar, reads the diff for anti-duplication, placement, correctness, privacy, and fabrication — before merge | this row |
 | 7 | **Gate** | The mechanical gate suite (routing / version / privacy / enumeration / size / checksums) plus the offline eval-predicate net must all pass | [`ci.yml`](../.github/workflows/ci.yml), [`scripts/ci-gates.sh`](../scripts/ci-gates.sh), [`scripts/eval_predicates.py`](../scripts/eval_predicates.py) |
 | 8 | **Ship** | Lockstep version bump stamped at land time from a `changelog.d/` fragment ([`scripts/land-release.sh`](../scripts/land-release.sh); see CONTRIBUTING), regenerate `SHA256SUMS` last, tag; a human authorizes the landing. The release squash commit carries `Model: <model>` and `Reviewed-By: <reviewer id> receipt:<sha, path, or PR review URL>` trailers, which CI's advisory review-tiers step (`tier_gate.py`) checks | the [version gate](../.github/workflows/ci.yml) checks the CHANGELOG announces the version, and [`scripts/write-checksums.sh`](../scripts/write-checksums.sh) regenerates the pin; the full lockstep sequence is maintainer practice, not yet an in-repo doc |
 
@@ -26,8 +25,7 @@ Dogfooding is not a metaphor here — it is the release process.
 
 ## The eval rubric is split on purpose — what is built, what is planned
 
-Loop 2 grades improvements on a **split rubric** (see [roadmap.md](roadmap.md)),
-because the two kinds of axis fail differently:
+Improvements are graded on a **split rubric**, because the two kinds of axis fail differently:
 
 - **Hard axes — deterministic, no model.** Boundary-compliance and non-fabrication
   are graded by code, *because a fluent wrong answer fools an LLM judge*. **Built:**

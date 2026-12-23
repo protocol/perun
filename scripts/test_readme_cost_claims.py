@@ -17,7 +17,7 @@ RETIRED = ("$0.20 per case", "$0.14 to $0.16", "$0.17 against $0.27", "$0.14 aga
 # the sections the README's bench prose moved to (2026-12-01)
 MOVED = (RIVALS.split("## Review results first published in the README")[1].split("## What was not measured")[0],
          COST.split("## Figures first stated in the README")[1])
-DOCS = ("docs/perun-vs-rivals.md", "docs/capability-matrix.md", "docs/roadmap.md", "docs/roadmap-input.json")
+DOCS = ("docs/perun-vs-rivals.md", "docs/capability-matrix.md")
 
 
 class ReadmeCost(unittest.TestCase):

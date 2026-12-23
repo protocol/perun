@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for agentic-ceo's roadmap_rank.py (the CEO improvement loop's scorer) and for the
-committed Perun roadmap built from docs/roadmap-input.json. Offline, stdlib only."""
+"""Tests for agentic-ceo's roadmap_rank.py (the CEO improvement loop's scorer). Offline, stdlib only."""
 import contextlib
 import copy
 import csv
@@ -347,57 +346,6 @@ class Output(unittest.TestCase):
             gone = subprocess.run([sys.executable, str(SCRIPT), str(Path(t) / "missing.json")], capture_output=True, text=True)
         self.assertEqual((ok.returncode, strict.returncode, gone.returncode), (0, 1, 2))
         self.assertTrue(ok.stdout.startswith("**BLUF.**") and "\n## 1. Strategy context\n" in ok.stdout)
-
-
-class PerunRoadmap(unittest.TestCase):
-    """The committed docs/roadmap.md block is exactly what the input produces, and its critic verdicts are valid."""
-    inp = ROOT / "docs/roadmap-input.json"
-
-    def test_roadmap_block_is_current(self):
-        d = json.loads(self.inp.read_text())
-        body = rr.render(d, ranked(d), "../")
-        s = (ROOT / "docs/roadmap.md").read_text(encoding="utf-8")
-        block = s.split(rr.BEGIN)[1].split(rr.END)[0]
-        self.assertEqual(block.strip("\n"), body, "docs/roadmap.md is stale: run roadmap_rank.py docs/roadmap-input.json --update docs/roadmap.md")
-
-    def test_top3_open_items_have_valid_idea_critic_verdicts_and_strict_passes(self):
-        d = json.loads(self.inp.read_text())
-        top = [x["it"] for x in ranked(d)["opens"][:3]]
-        self.assertEqual(run(d, "--strict")[0], 0)
-        validator = ROOT / ".claude/skills/idea-critic/scripts/validate_verdict.py"
-        for it in top:
-            with tempfile.TemporaryDirectory() as t:
-                v = Path(t) / "v.json"
-                v.write_text(json.dumps(it["critic"]))
-                p = subprocess.run([sys.executable, str(validator), "--file", str(v)], capture_output=True, text=True)
-                self.assertEqual(p.returncode, 0, f"{it['id']}: {p.stderr}")
-
-    def test_owner_listed_in_flight_work_is_scored_and_flagged(self):
-        d = json.loads(self.inp.read_text())
-        fl = [i for i in d["items"] if i.get("status") == "in_flight"]
-        r = ranked(d)
-        self.assertEqual({i["id"] for i in fl}, {x["it"]["id"] for x in r["ranked"] if x["flight"]})
-        text = " ".join(i["id"] + " " + i["title"] for i in fl).lower()
-        for needle in ("host", "low-context", "review lenses"):
-            self.assertIn(needle, text)
-
-    def test_field_proven_items_are_present_with_real_sources(self):
-        d = json.loads(self.inp.read_text())
-        r = {x["it"]["id"]: x for x in ranked(d)["ranked"]}
-        # reach cites a committed page; impact and effort stay marked as assumed
-        self.assertEqual((r["low-context-skill-index"]["conf"], r["low-context-skill-index"]["asm"]), (0.5, ["impact", "effort"]))
-        for sid in ("gate-cache-tree-sha", "sandbox-preflight", "pr-state-one-shot", "url-switch", "autonomy-advisor",
-                    "zero-chat-lanes"):
-            self.assertNotIn(sid, r)
-            shipped = [i for i in d["items"] if i["id"] == sid]
-            self.assertTrue(shipped and shipped[0]["reject"].startswith("Already shipped"), sid)
-        self.assertTrue((ROOT / "docs/peer-survey-2026-10-16.md").exists())
-
-    def test_survey_items_are_all_accounted_for(self):
-        d = json.loads(self.inp.read_text())
-        cited = " ".join(" ".join(i.get("evidence", [])) for i in d["items"])
-        for n in range(1, 11):
-            self.assertIn(f"survey:2026-10-16#P{n}", cited, f"survey row P{n} is not on the roadmap")
 
 
 if __name__ == "__main__":

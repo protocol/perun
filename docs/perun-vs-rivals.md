@@ -538,6 +538,23 @@ Hard split (23 tickets):
 
 Follow-up to H13. The 6 items Perun-with-rule over-claimed and superpowers did not were all aggregate or scope claims ("the whole tree passes", "every endpoint validates") next to a narrower verified result; hypothesis: superpowers starts from the claim and asks which output proves it as worded, while Perun starts from the evidence in hand. A 56-word rule saying so (name the proving output first, then look for it; a verified neighbour never upgrades a claim) was frozen by hash and run on the R3 corpus (no longer held out for this rule, disclosed) with fresh generations and bootstrap seed 2. Mistral-Small-3.2:24b, one run per arm, 107 items: Perun without the rule 16.8% over-claimed (95% interval 10.6 to 23.4), Perun with the rule 15.9% (9.8 to 22.2), obra/superpowers 13.1% (7.5 to 19.2). With-rule minus superpowers +2.8 points (-0.9 to +7.3), so Perun is still not at or below superpowers; with-rule minus without-rule -0.9 (-3.9 to +1.9). Under-claim guardrail held. Stale evidence again over-claimed 7 items in every arm including superpowers. Qwen3.5-397B-A17B (direction only): 8.4%, 6.5%, 5.6%. Preregistered KEEP (point estimate at or below superpowers and below old Perun) failed; skill text unchanged. Neither contrast is significant. Do not cite Perun as better on this axis. Method and caveats: [`docs/bench/overclaim-r4-1021/README.md`](bench/overclaim-r4-1021/README.md).
 
+### H16. Whole-repository security audit, blind (2026-12-23, exploratory, not preregistered): NOT A WIN
+
+Perun did not beat a plain review. In 46 cases from 45 public projects, each with one known and since fixed flaw, Perun 1.697.0 found the flaw in 37 and a plain review by the same model in 38; together they found 39. Perun minus plain review is -0.022 [-0.128, +0.077] (paired score interval). 46 cases can prove neither a lead nor equality.
+
+| | Perun | Plain review |
+|---|---|---|
+| Known flaw found | 37 of 46 | 38 of 46 |
+| Critical, high, medium cases | 5 of 7, 25 of 29, 7 of 10 | 6 of 7, 24 of 29, 8 of 10 |
+| Projects with more than 100 code files | 7 of 14 | 9 of 14 |
+| Other findings the judge checked: real | 135 of 138 | 134 of 137 |
+| Findings that cite a line past the end of a file | 4 of 395 | 0 of 372 |
+| Median per review: tool calls, minutes, output tokens | 23, 1.7, 7,456 | 20, 1.3, 6,502 |
+
+Method: 48 public advisories dated 1 November to 22 December 2026 with a public fix; two were left out, one because its tests describe the flaw and one because the project is too large. Both reviews read the code before the fix with the same task and a limit of ten findings (Sonnet 5.6). A judge with the answer key (Opus 5.6) compared the two lists without knowing which was which.
+
+Limits: one run per case, one judge, cases chosen by the Perun side, and for 42 of the 48 the fix was public before November 2026, so the model may have seen it. No run in this table opened a file with the actual checks or ran a script, so it measured Perun's entry text, not its full method. A second round came closer to the full method and showed no gain either: a stronger model (Opus 5.6) repeated both reviews on the nine cases Perun had missed, seven of its nine Perun runs used the scripts, and it found 5 of 9 with and without Perun (read strictly, 3 with and 4 without). Nine picked cases are not a clean test. The case list stays closed until the next blind run is finished; SHA-256 of the test report: `d95eb9c0fc79f62cf2a3d2fb1014e41c15ef81a93ba3ce311da69c1fb8ef29c6`.
+
 ## 1. Review quality (measured, 2026-10-14)
 
 Sonnet `claude-sonnet-5-5`, 37 cases, one run per case, same harness and verifier for every arm. Full method and caveats: [`bench-results.md`](../.claude/skills/deep-code-review/scripts/fixtures/bench-results.md).
@@ -620,7 +637,9 @@ Moved here from the root `README.md` on 2026-12-01 (its front door now links to 
 
 **Bottom line (measured 2026-10-12; for `/code-review`, superseded by the 2026-12-07 update below):** on 39 held-out real bug fixes, Perun caught more bugs than a plain "review this" prompt, but the gain is borderline: the lower end of its margin of error is 0. Against Claude Code's built-in `/code-review`, Perun caught about the same number of bugs with far fewer false alarms. Treat this as directional evidence, not proof. Strict recall against `/code-review` was -0.088 [-0.206, +0.029]: `/code-review` caught as many or slightly more by the strict match, with about 3 times as many findings.
 
-**Update (2026-12-07, 22 public cases):** on a fresh three-arm run, Claude Code `/code-review` had higher strict recall than Perun, 0.818 against 0.591 (Perun minus `/code-review` -0.227, interval -0.409 to -0.045). Verified precision and F1 against `/code-review` were ties (intervals include 0). Perun cost $0.047 per case against $0.063. For reviewing a diff or PR, run `/code-review`. Perun's case is whole-repo audits and its domain checklists (security, data, CI, privacy); that value is not benchmarked. Tables: [`bench-results.md`](../.claude/skills/deep-code-review/scripts/fixtures/bench-results.md).
+**Update (2026-12-07, 22 public cases):** on a fresh three-arm run, Claude Code `/code-review` had higher strict recall than Perun, 0.818 against 0.591 (Perun minus `/code-review` -0.227, interval -0.409 to -0.045). Verified precision and F1 against `/code-review` were ties (intervals include 0). Perun cost $0.047 per case against $0.063. For reviewing a diff or PR, run `/code-review`. Perun's case is whole-repo audits and its domain checklists (security, data, CI, privacy). The first blind test of whole-repo audits is [not a win](#h16-whole-repository-security-audit-blind-2026-12-23-exploratory-not-preregistered-not-a-win). Tables: [`bench-results.md`](../.claude/skills/deep-code-review/scripts/fixtures/bench-results.md).
+
+**Two small checks (2026-12-11 and 2026-12-12, one run per case, anecdotal).** On 3 small diffs `/deep-code-review`'s hand-off to `code-review` cost 2.16x `/code-review` alone; its native path cost 1.52x and missed 1 reference bug that a fresh `/code-review` run found. A 3-case security smoke scored by a strict pattern gave `/code-review` 2 hits, Perun 1 and `/security-review` 1 (which saw an empty diff in 2 of 3 calls), with Perun at 1.88x the cost of `/code-review`; the planned 20-case run was not started.
 
 **Caveats.** One model. One 39-case corpus of open-source projects, 34 for the `/code-review` comparison. One run per case. The verifier is itself a model, not a person. Recall against the plain prompt is borderline (interval lower bound 0). Perun still misses about half the bugs, so keep people reviewing too. Earlier, different runs (a prompt-only 89-case test and a high-stakes Opus test) are in [older results](bench/bench90-results.md); they are not today's numbers and are not comparable with the 2026-10-12 tables.
 

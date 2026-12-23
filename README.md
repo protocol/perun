@@ -2,16 +2,13 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Perun is a suite of written instructions that make an AI coding assistant work
-the same careful way every time, from review to delivery, showing the evidence
-for what it reports.**
+**Perun is a set of written instructions that make an AI coding assistant review,
+audit and deliver software the same careful way every time, and show its evidence.**
 
-To review a diff or PR, run Claude Code's `/code-review`. On 22 public cases (2026-12-07, `claude-sonnet-5-5`) it had
-higher strict recall than Perun, 0.818 against 0.591 (Perun minus `/code-review` -0.227, interval -0.409 to -0.045);
-verified precision and F1 were ties; Perun cost $0.047 per case against $0.063. Use Perun for whole-repo audits and its
-domain checklists (security, data, CI, privacy); that value is not benchmarked (a 3-case security smoke, 2026-12-12, 1 run each, strict-regex scoring, anecdotal: hits `/code-review` 2, Perun 1, `/security-review` 1, which saw an empty diff in 2 of 3 calls; Perun cost 1.88x `/code-review`; the 20-case main run was not started). An older 34-case run (2026-10-12) had
-equal verifier recall (0.529), lower strict recall (0.647 against 0.735) and verified precision 0.839 against 0.336. Directional evidence, not proof.
-On 3 small diffs (2026-12-11, `claude-sonnet-5-5`) `/deep-code-review`'s hand-off to `code-review` cost 2.16x `/code-review` alone; its native path cost 1.52x and missed 1 reference bug that a fresh `/code-review` run found (3 cases, 1 run each, 2026-12-12).
+For a diff or pull request, use Claude Code's `/code-review`: it found more of the known bugs. Use Perun to audit a whole
+repository, or for its security, data, CI and privacy checklists. It has no measured lead there yet
+([does it work?](#does-it-work)). Commands for each task: [getting started](docs/getting-started.md#commands-by-task).
+What comes next: [roadmap](docs/roadmap.md).
 
 **Install as a Claude Code plugin (fastest, no download):**
 
@@ -75,12 +72,13 @@ Inbound webhook accepts unsigned body
 
 `claude-sonnet-5-5` unless noted. Perun misses about half the bugs; keep people reviewing.
 
-- **Against a plain prompt, a borderline gain.** 39 cases: recall 0.487 against 0.385 (+0.103, interval 0.000 to +0.231, lower end 0). [Tables](.claude/skills/deep-code-review/scripts/fixtures/bench-results.md)
+- **Against a plain prompt, a borderline gain.** 39 cases: recall 0.487 against 0.385 (+0.103, interval 0.000 to +0.231). [Tables](.claude/skills/deep-code-review/scripts/fixtures/bench-results.md)
 - **Against `/code-review`, it loses strict recall (2026-12-07).** 22 cases: 0.591 against 0.818 (-0.227, interval -0.409 to -0.045); precision, F1 tie.
-- **Ties.** On `claude-opus-5-5`, F1 0.777 against 0.772 for a plain prompt (interval -0.051 to +0.061). With tools, 50 cases: 0.601 against 0.563 (interval -0.006 to +0.086). Against three other review skills, 37 cases: 0.442 against 0.430, 0.451 and 0.422. [Rivals](docs/perun-vs-rivals.md#review-results-first-published-in-the-readme), [capability matrix](docs/capability-matrix.md).
+- **Whole-repository audit: not a win.** 46 known flaws, blind, `claude-sonnet-5-6` (exploratory, not preregistered): Perun 37, plain review 38. [Scoreboard](docs/scoreboard.md)
+- **Ties.** On `claude-opus-5-5`, F1 0.777 against 0.772 for a plain prompt (interval -0.051 to +0.061). With tools, 50 cases: 0.601 against 0.563 (interval -0.006 to +0.086). Against three other review skills, 37 cases: 0.442 against 0.430, 0.451 and 0.422. [Rivals](docs/perun-vs-rivals.md#review-results-first-published-in-the-readme), [matrix](docs/capability-matrix.md)
 - **A caught bug costs more.** 22 patch-only cases: $0.093 per caught bug (review calls only) against $0.030 for the Anthropic toolkit reviewer, 3.1 times. False alarms per case were the same (0.50). [Cost](docs/review-cost-per-recall.md).
-- **Large changes need spend, not a smarter reviewer.** 78 ranges: one pass found 31% with or without Perun; five passes 47%, chunked 46%, both 58%. [Details](docs/perun-vs-rivals.md#review-results-first-published-in-the-readme).
-- **Tokens and safety.** Instructions read before each review shrank by [19%](CHANGELOG.md). The sandbox advice's effect ([host safety](docs/host-safety.md)), time saved and money saved are not measured, so none is claimed ([leaders](docs/for-leaders.md)).
+- **Large changes need spend.** 78 ranges: one pass found 31% with or without Perun; five passes 47%, chunked 46%, both 58%. [Details](docs/perun-vs-rivals.md#review-results-first-published-in-the-readme).
+- **Tokens and safety.** Instructions read before each review shrank by [19%](CHANGELOG.md). Time saved, money saved and the sandbox advice's effect are not measured.
 
 ## Other hosts and install.sh
 
