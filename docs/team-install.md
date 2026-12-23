@@ -49,6 +49,8 @@ To undo: `git sparse-checkout disable`. A full clone still holds the history of 
 `.../perun#<tag-or-branch>` (or `"ref"` in the managed `source`) and set `"autoUpdate": false`.
 Release tags can lag the version; check `git ls-remote --tags` for what exists before pinning.
 
+Scanners are optional: in your project folder, `bash ~/.claude/plugins/marketplaces/perun/.claude/skills/deep-code-review/scripts/provision_tools.sh --print` prints one line that installs the missing ones, and you run it yourself. On Linux x86_64 without Homebrew it installs gitleaks, trufflehog, semgrep, trivy, osv-scanner, bandit and ruff; the list above the line names the rest.
+
 **Spend and cost.** Name API keys `<tracker-project-id>-<handle>` and total an export per project
 (`agentic-delivery/scripts/spend_report.py`); see [`token-cost-tips.md`](token-cost-tips.md).
 

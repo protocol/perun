@@ -16,7 +16,7 @@ chk() { total=$((total + 1)); if [ "$1" -eq 0 ]; then pass=$((pass + 1)); echo "
 g() { git -c user.email=t@example.com -c user.name=t "$@"; }
 mkdir "$T/bin" "$T/sys" "$T/tmp" "$T/heavy"
 # Hermetic PATH: the fake plus symlinks to only the system binaries the script needs, so no host scanner is ever run. No timeout(1): the perl timebox runs.
-for b in bash env git grep sed head tail cat rm mkdir mktemp dirname basename python3 perl true sort uniq tr cut wc awk date cp mv ls find touch tee readlink sleep uname paste; do
+for b in bash curl env git grep sed head tail cat rm mkdir mktemp dirname basename python3 perl true sort uniq tr cut wc awk date cp mv ls find touch tee readlink sleep uname paste; do
   p=$(type -P "$b") && ln -s "$p" "$T/sys/$b"
 done
 # Fake trufflehog: logs its argv, then prints what the real one prints for the format asked. SARIF (--sarif) has no secret anywhere; --json prints one object
@@ -199,7 +199,7 @@ grep -q trufflehog "$ROOT/.claude/skills/deep-code-review/references/method-situ
 TH="$ROOT/.claude/skills/deep-code-review/references/tool-hub.md"
 grep -q 'trufflehog:ignore' "$TH" && grep -q 'hashes do not apply to it' "$TH"; chk $? "tool-hub.md: .gitleaksignore fingerprints do not apply to trufflehog, an inline trufflehog:ignore comment does"
 prov=$(env PATH="$T/sys" DCR_USER_BIN= bash "$(dirname "$RC")/provision_tools.sh" 2>&1) # captured first: `grep -q` closing the pipe early would SIGPIPE the script and trip pipefail
-grep -q 'MISSING  trufflehog (brew install trufflehog)' <<<"$prov"; chk $? "provision_tools.sh lists trufflehog with its brew installer"
+grep -qE 'MISSING  trufflehog \((brew install trufflehog|download [0-9.]+, sha256 checked)\)' <<<"$prov"; chk $? "provision_tools.sh lists trufflehog with its installer (brew, or the pinned download on Linux without brew)"
 
 # real binary, tiny fixture only (2 files, 2 workers): a real token-shaped value is found and never printed or stored; swapping --sarif for --json would store it
 REAL=$(command -v trufflehog || true)
