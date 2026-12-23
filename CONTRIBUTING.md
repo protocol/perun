@@ -26,8 +26,8 @@ change. Read it first; the essentials are only summarized here.
   history.
 - **Semgrep rules** live in `.claude/skills/deep-code-review/templates/semgrep-taint/`. The `perpr` CI legs
   have no Semgrep, so a live check there prints `SKIP` and passes. Also add a case under
-  `bench/class-seeds/cases.d/`, or name your test with `REQUIRE_SEMGREP=1` in the `real-hub` job of
-  [`ci.yml`](.github/workflows/ci.yml).
+  `bench/class-seeds/cases.d/`, or put the line `# semgrep-live-test` into your test: the `real-hub` job runs
+  every marked test through [`scripts/semgrep-live-tests.sh`](scripts/semgrep-live-tests.sh).
 
 Optional: `python3 scripts/mutation_safety.py [heavy_gate|perun_policy|secret_scan] --python <venv python with mutmut>` reruns the mutation score for the safety scripts in a scratch tree (CI does not run it; `destructive_guard` is not scored).
 
