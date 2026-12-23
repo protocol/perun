@@ -16,14 +16,27 @@ What Perun is: [the README](../README.md). Basic install:
 | `scripts/dcr-gates.sh` | Calls the gate scripts inside the installed skills; holds no copy of their logic, so re-running `install.sh` upgrades the checks. |
 | `.githooks/pre-push` | Reruns your fast lint + unit tier (`DCR_PREPUSH_CMD`) before each push. Off until you run `git config core.hooksPath .githooks`. |
 
-Separately opt-in, never written by `install.sh`: copy
-`.claude/skills/deep-code-review/templates/perun-review.yml` to
-`.github/workflows/` for PR-native review. A read-only job runs the review and
-a second job (no PR checkout, no model key) posts one pending review, one
-sticky comment and one check run with severity counts, replacing its prior
-pending review on each push. Prerequisites: the `ANTHROPIC_API_KEY` secret, a non-empty `.banlist.txt`
-(`post_review.sh` fails closed without it) and a pinned `CLAUDE_CODE_VERSION`. The file header documents the spend cap and fork
-hardening.
+Separately opt-in, never written by `install.sh`: PR-native review through
+`.claude/skills/deep-code-review/templates/perun-review.yml`. To set it up:
+
+1. Install the skill with `install.sh` (a plugin install is not enough). To pin a
+   version, install from that release tag. Reviews use the copy on the base branch.
+2. Commit a non-empty `.banlist.txt`.
+3. Add the `ANTHROPIC_API_KEY` repository secret.
+4. Copy the template to `.github/workflows/perun-review.yml` and set
+   `CLAUDE_CODE_VERSION` to an exact version, 2.1.257 or later.
+5. Merge all of this into `main` before you expect a review.
+
+Each push is one paid run, stopped at `DCR_MAX_BUDGET_USD` (2 USD). That cap does
+not cover GitHub Actions minutes. Drafts, forks, Dependabot and other base
+branches are not reviewed.
+
+A run keeps one comment with the findings and adds a neutral check run with up to
+10 annotations. No person has read the findings and they never block a merge. The
+review reads only the checkout, and its output is screened for secrets before it
+is stored or shown. A finding that cannot be shown is counted; in a public
+repository, so is one on lines the PR does not change. The file header covers
+fork hardening.
 
 It never overwrites an existing file at these paths; it writes `<path>.new`
 instead. Always on: `fix_class_gate.py` (every `fix:` commit touches a pinned
