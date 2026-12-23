@@ -10,6 +10,9 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from bench_data import need  # noqa: E402
+
+need("docs/bench/idea-critic-v3-1019/outputs/Qwen3.5-397B-A17B/BASE/64-bit-console-1993.0.txt")
 
 ROOT = Path(__file__).resolve().parent.parent
 N = ROOT / "docs/bench/idea-critic-v3-1019"

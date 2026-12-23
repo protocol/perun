@@ -1,13 +1,13 @@
 # bench-payload.sh — caps docs/bench growth (#2531). The auto-update cache clone skips docs/bench (sparse checkout),
-# but the repo and fresh clones still carry it. Fails when docs/bench at HEAD (git ls-tree, no checkout) exceeds the
+# and the raw runs are no longer in the tree (scripts/fetch-bench.sh). Fails when docs/bench at HEAD (git ls-tree, no checkout) exceeds the
 # base's file count or bytes by more than 10%, or when SHA256SUMS lists a docs/bench/ path (auto-update's verify_sums
 # would then fail on the sparse clone). Planted repos prove each failure; the real repo must pass.
 set -euo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-# base 96037e8e09d1e23f0ded74ebd90b5e398c25a995, recomputed with: git ls-tree -r -l <base> docs/bench
-BASE_FILES=91737
-BASE_BYTES=143866299
+# base: the tree after the raw runs moved to tag v1.697.0, recomputed with: git ls-tree -r -l HEAD docs/bench
+BASE_FILES=5523
+BASE_BYTES=47945241
 
 # check REPO FILES BYTES: prints a reason and returns 1 on a breach.
 check() {
@@ -20,7 +20,7 @@ check() {
     return 1
   fi
   if [ $((n * 10)) -gt $((bf * 11)) ] || [ $((b * 10)) -gt $((bb * 11)) ]; then
-    echo "docs/bench is $n files / $b bytes, over 110% of the base ($bf files / $bb bytes): #2531's fix 1 (archiving raw runs) reopens per its kill criterion, or raise the ceiling in this script in the same PR with a reason" >&2
+    echo "docs/bench is $n files / $b bytes, over 110% of the base ($bf files / $bb bytes): keep raw runs out of the tree (#2531), or raise the ceiling in this script in the same PR with a reason" >&2
     return 1
   fi
   if git -C "$repo" cat-file -e HEAD:SHA256SUMS 2>/dev/null; then  # no SHA256SUMS at HEAD: nothing to list

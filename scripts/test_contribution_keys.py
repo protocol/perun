@@ -2,6 +2,9 @@
 """Tests for docs/bench/contribution-keys-1026/keys_score.py (stdlib unittest)."""
 import importlib.util, json, tempfile, unittest
 from pathlib import Path
+from bench_data import need  # noqa: E402
+
+need("docs/bench/contribution-r4-1018/results-held/outputs/rival/r4h01-e11fbc7d-98e03b82.txt")
 
 B = Path(__file__).resolve().parent.parent / "docs/bench/contribution-keys-1026"
 spec = importlib.util.spec_from_file_location("keys_score", B / "keys_score.py")
