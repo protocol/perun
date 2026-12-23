@@ -152,7 +152,7 @@ fi
 CF="$WORK/cf"; mkdir -p "$CF/bin" "$CF/wts"
 cat >"$CF/bin/gh" <<'EOF'
 #!/usr/bin/env bash
-case "$*" in *baseRefName*) echo main ;; *) echo "${CF_STATE:-MERGED} 0000000000000000000000000000000000000000" ;; esac
+case "$*" in *baseRefName*) echo main ;; *) echo "${CF_STATE:-MERGED} ${CF_HEAD:-0000000000000000000000000000000000000000}" ;; esac
 EOF
 chmod +x "$CF/bin/gh"
 for w in clean dirty unpushed busy; do g worktree add -q -b "cf-$w" "$CF/wts/$w" "$B"; done
@@ -172,6 +172,53 @@ o=$(cd "$R" && CF_STATE=OPEN GH="$CF/bin/gh" ROOT="$CF/wts" bash "$SC/clean_fini
 [ "$o" = "removed=0 skipped=0 archived=0" ]; ok $? "clean_finished: an OPEN PR's worktree is never touched"
 echo cf-unpushed >"$CF/handed"; o=$(cd "$R" && CF_STATE=OPEN HANDED_BACK="$CF/handed" GH="$CF/bin/gh" ROOT="$CF/wts" bash "$SC/clean_finished.sh")
 [ -e "$CF/wts/unpushed" ] && [ "$o" = "removed=0 skipped=1 archived=0" ]; ok $? "clean_finished: a handed-back lane with unpushed commits is kept"
+# local branch after the worktree: deleted only for a MERGED PR at the same head
+for w in merged closed other; do g worktree add -q -b "cf-$w" "$CF/wts/$w" "$B"; done
+git -C "$CF/wts/merged" -c user.email=t@example.com -c user.name=T commit -q --allow-empty -m squashed
+H=$(git -C "$CF/wts/merged" rev-parse HEAD)
+printf '%s\n' '#!/usr/bin/env bash' "case \"\$*\" in *cf-merged*) echo MERGED $H ;; *cf-closed*) echo CLOSED $(g rev-parse cf-closed) ;; *cf-other*) echo MERGED $H ;; *) echo OPEN x ;; esac" >"$CF/bin/gh3"; chmod +x "$CF/bin/gh3"
+e=$(cd "$R" && GH="$CF/bin/gh3" ROOT="$CF/wts" bash "$SC/clean_finished.sh" 2>&1 >/dev/null)
+[ ! -e "$CF/wts/merged" ] && ! g rev-parse -q --verify refs/heads/cf-merged >/dev/null && grep -qF "deleted branch cf-merged $H" <<<"$e"; ok $? "clean_finished: a merged branch at the PR head goes with its worktree, name and commit printed"
+g rev-parse -q --verify refs/heads/cf-closed >/dev/null && g rev-parse -q --verify refs/heads/cf-other >/dev/null && grep -qF "kept branch cf-closed" <<<"$e"; ok $? "clean_finished: the branch of a closed PR, or with another head, stays"
+# a branch deleted on the server is not "pushed", even while a stale remote-tracking ref still holds it; no fetch, no trust
+g worktree add -q -b cf-gone "$CF/wts/gone" "$B"; git -C "$CF/wts/gone" -c user.email=t@example.com -c user.name=T commit -q --allow-empty -m only-copy
+g push -q origin cf-gone; git -C "$WORK/origin.git" update-ref -d refs/heads/cf-gone
+printf '%s\n' '#!/usr/bin/env bash' 'echo CLOSED x' >"$CF/bin/gh4"; chmod +x "$CF/bin/gh4"
+git -C "$WORK/origin.git" update-ref refs/heads/cf-new "$B"  # a real fetch would write origin/cf-new, and a recent git origin/HEAD even in a dry run
+g symbolic-ref -d refs/remotes/origin/HEAD 2>/dev/null; before=$(g for-each-ref refs/remotes refs/tags)
+(cd "$R" && GH="$CF/bin/gh4" ROOT="$CF/wts" bash "$SC/clean_finished.sh") >/dev/null 2>&1
+[ -n "$before" ] && [ "$(g for-each-ref refs/remotes refs/tags)" = "$before" ]; ok $? "clean_finished: writes no remote-tracking ref, neither a new branch nor a missing origin/HEAD"
+[ -e "$CF/wts/gone" ] && g rev-parse -q --verify refs/remotes/origin/cf-gone >/dev/null; ok $? "clean_finished: a closed PR whose branch is gone from the server keeps its worktree, and the remote-tracking ref stays"
+g worktree add -q -b cf-off "$CF/wts/off" "$B"; g remote set-url origin "$WORK/nowhere"
+o=$(cd "$R" && GH="$CF/bin/gh4" ROOT="$CF/wts" bash "$SC/clean_finished.sh" 2>"$WORK/off.err"); g remote set-url origin "$WORK/origin.git"
+[ -e "$CF/wts/off" ] && [ "$o" = "removed=0 skipped=0 archived=0" ] && grep -q 'removing nothing: the remote refresh failed$' "$WORK/off.err"; ok $? "clean_finished: when the fetch fails, nothing is removed"
+# a server branch name that is not UTF-8 (added to the ls-remote answer by a stub) does not stop the cleanup
+g worktree add -q -b cf-utf "$CF/wts/utf" "$B"; mkdir -p "$CF/utf"
+printf '%s\n' '#!/usr/bin/env bash' "\"$(command -v git)\" \"\$@\"; rc=\$?" "case \" \$* \" in *' ls-remote '*) printf '%s\\trefs/heads/caf\\351\\n' $B ;; esac" 'exit $rc' >"$CF/utf/git"; chmod +x "$CF/utf/git"
+(cd "$R" && LC_ALL=en_US.UTF-8 PATH="$CF/utf:$PATH" GH="$CF/bin/gh4" ROOT="$CF/wts" bash "$SC/clean_finished.sh") >/dev/null 2>&1
+[ ! -e "$CF/wts/utf" ]; ok $? "clean_finished: a server branch name that is not UTF-8 does not stop the cleanup"
+# a branch another worktree holds stays, also when the worktree list is larger than a pipe buffer (stubbed here)
+g worktree add -q -b cf-held "$CF/wts/held" "$B"; g worktree add -q -f "$CF/other-held" cf-held
+mkdir -p "$CF/big"
+printf '%s\n' '#!/usr/bin/env bash' "\"$(command -v git)\" \"\$@\"; rc=\$?" 'case "$*" in "worktree list --porcelain") for i in $(seq 1 4000); do echo "padding padding padding padding"; done ;; esac' 'exit $rc' >"$CF/big/git"; chmod +x "$CF/big/git"
+printf '%s\n' '#!/usr/bin/env bash' "echo MERGED $(g rev-parse cf-held)" >"$CF/bin/gh5"; chmod +x "$CF/bin/gh5"
+(cd "$R" && PATH="$CF/big:$PATH" GH="$CF/bin/gh5" ROOT="$CF/wts" bash "$SC/clean_finished.sh") >/dev/null 2>&1
+[ ! -e "$CF/wts/held" ] && g rev-parse -q --verify refs/heads/cf-held >/dev/null; ok $? "clean_finished: a branch that another worktree holds is kept in a long worktree list"
+# a second run took the worktree meanwhile (the stub moves it away after `status`): this run goes on to its summary
+g worktree add -q -b cf-race "$CF/wts/race" "$B"; mkdir -p "$CF/race"
+printf '%s\n' '#!/usr/bin/env bash' "\"$(command -v git)\" \"\$@\"; rc=\$?" "case \"\$*\" in *'wts/race status'*) mv \"$CF/wts/race\" \"$CF/race/wt\" ;; esac" 'exit $rc' >"$CF/race/git"; chmod +x "$CF/race/git"
+o=$(cd "$R" && PATH="$CF/race:$PATH" GH="$CF/bin/gh" ROOT="$CF/wts" bash "$SC/clean_finished.sh" 2>/dev/null)
+[ -e "$CF/race/wt" ] && grep -q '^removed=0 ' <<<"$o"; ok $? "clean_finished: a worktree that a second run removed meanwhile is skipped, and the run goes on"
+# a mirror clone: a fetch with --prune would delete the local-only branch and the stash (HEAD detached: with main checked out git itself refuses that fetch)
+M="$WORK/mirror"; git init -q --bare "$WORK/mirror.git" -b main; git clone -q "$WORK/mirror.git" "$M" 2>/dev/null
+m() { git -C "$M" -c user.email=t@example.com -c user.name=T "$@"; }
+m commit -q --allow-empty -m base; m push -q origin HEAD:main; m checkout -q -B main
+m checkout -q -b local-only; m commit -q --allow-empty -m only-copy; m checkout -q main
+echo x >"$M/s"; m add s; m stash -q; m worktree add -q -b cf-m "$WORK/mirror-wts/m" main
+m config remote.origin.fetch '+refs/*:refs/*'; m checkout -q --detach
+o=$(cd "$M" && GH="$CF/bin/gh" ROOT="$WORK/mirror-wts" bash "$SC/clean_finished.sh" 2>"$WORK/mirror.err")
+m rev-parse -q --verify refs/heads/local-only >/dev/null && m rev-parse -q --verify refs/stash >/dev/null && [ -e "$WORK/mirror-wts/m" ] && [ "$o" = "removed=0 skipped=0 archived=0" ] && [ "$(grep -c 'removing nothing' "$WORK/mirror.err")" = 1 ] && grep -q 'is a mirror: remote\.origin\.fetch ' "$WORK/mirror.err"
+ok $? "clean_finished: a mirror refspec removes nothing and says so in one line"
 g worktree add -q -b cf-late "$CF/wts/late" "$B"
 CLEAN_ROOT="$CF/wts" VERIFY_CMD='echo "RED"; exit 1' UNION_DIRS="$R" LOG_DIR="$WORK" GH="$CF/bin/gh" bash "$SC/train_land.sh" t11 1 2 >/dev/null 2>&1
 [ ! -e "$CF/wts/late" ] && [ -e "$CF/wts/unpushed" ]; ok $? "train_land: CLEAN_ROOT cleans finished worktrees at train start, keeps unpushed ones"

@@ -176,26 +176,28 @@ jobs:
           case "${BENCH_SIZE_BASE:-}" in ''|0000000000000000000000000000000000000000) BENCH_SIZE_BASE="$(git merge-base origin/main HEAD 2>/dev/null || :)" ;; esac
           export BENCH_SIZE_BASE
           [ -s "$RUNNER_TEMP/bg/leg" ] || { echo "FAIL: the start step wrote no test list for this leg"; exit 1; } # else grep fails and every test is skipped
+          failed=()
           for t in scripts/ci-tests.d/*.sh; do
             case "$t" in *.bg.sh) continue ;; esac
             grep -qxF "$t" "$RUNNER_TEMP/bg/leg" || continue # another leg runs it
             echo "== $t"
-            bash -e "$t"
+            bash -e "$t" || failed+=("$t") # keep going: one push then shows every failure of this leg
           done
           for t in scripts/ci-tests.d/*.bg.sh; do
             [ -e "$t" ] || continue
             grep -qxF "$t" "$RUNNER_TEMP/bg/leg" || continue
             f="$RUNNER_TEMP/bg/$(basename "$t")"
             echo "== $t (started in the background)"
-            [ -f "$f.log" ] || { echo "FAIL: $t was never started"; exit 1; }
+            [ -f "$f.log" ] || { echo "FAIL: $t was never started"; failed+=("$t"); continue; }
             end=$(($(cat "$RUNNER_TEMP/bg/started") + ${BG_WAIT_S:-960})) # counted from the background start, not from here
             while [ ! -f "$f.rc" ] && [ "$(date +%s)" -lt "$end" ]; do sleep 1; done
             cat "$f.log"
             took='?'; [ -f "$f.end" ] && took=$(($(cat "$f.end") - $(cat "$RUNNER_TEMP/bg/started")))
             echo "bg elapsed: ${f##*/} $took s"
-            [ -f "$f.rc" ] || { echo "FAIL: $t did not finish in time"; exit 1; }
-            [ "$(cat "$f.rc")" = 0 ]
+            [ -f "$f.rc" ] || { echo "FAIL: $t did not finish in time"; failed+=("$t"); continue; }
+            [ "$(cat "$f.rc")" = 0 ] || failed+=("$t")
           done
+          [ "${#failed[@]}" -eq 0 ] || { printf 'FAILED %s\n' "${failed[@]}" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"; exit 1; }
 
   evals:
     runs-on: ubuntu-latest

@@ -59,6 +59,7 @@ pass=0
 fail=0
 skip=0
 GATE_RC=0
+failed_names=
 
 # record <0|1> <label>  — 0 == case passed, non-zero == case failed.
 record() {
@@ -68,6 +69,7 @@ record() {
   else
     printf 'FAIL  %s\n' "$2"
     fail=$((fail + 1))
+    failed_names+="FAILED $2"$'\n'
   fi
 }
 # Sandbox capability probes (sandbox-probe block; scripts/test-ci-gates-sandbox-skip.sh sources it). A case that needs
@@ -103,9 +105,10 @@ record_sbx() { # record_sbx <cap> <0|1> <label> [log...]: a SKIP or FAIL prints 
   record "$rc" "$lbl"
   if [ "$rc" -ne 0 ] && [ $# -gt 0 ]; then tail -n 8 "$@"; fi
 }
-# sbx_summary: the suite's last line. Prints the counts; exit 0 = no fails (and no skips when DCR_NO_SKIP=1).
+# sbx_summary: the suite's last call. Prints the counts, then one FAILED line per failed case, so a red log ends with their names; exit 0 = no fails (and no skips when DCR_NO_SKIP=1).
 sbx_summary() {
   printf '\n%d pass / %d fail / %d skipped(sandbox)\n' "$pass" "$fail" "$skip"
+  printf '%s' "$failed_names"
   [ "$fail" -eq 0 ] && { [ "${DCR_NO_SKIP:-}" != 1 ] || [ "$skip" -eq 0 ]; }
 }
 # sandbox-probe:end

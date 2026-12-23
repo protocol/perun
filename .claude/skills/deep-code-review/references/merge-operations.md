@@ -841,8 +841,8 @@ Three scripts in agentic-delivery's `scripts/` (paths and refs come only from ar
   than 2 hours, so it is safe to run on every tick; never `pkill` by pattern (`dev-env-ownership.md`). Every kill
   is verified (`kill -0`, SIGKILL after 5 seconds). `--report` is the read-only cross-session mode: it lists
   orphans by worktree path and never kills.
-- `clean_finished.sh` removes your own worktrees whose PR is merged or closed or whose lane handed back, and
-  deletes your own scratch. A dirty one is archived first (`git diff HEAD` plus the untracked list). It skips a
+- `clean_finished.sh` removes your own worktrees whose PR is merged or closed or whose lane handed back, deletes the
+  local branch when the PR merged at that commit, and your own scratch. A dirty one is archived first (`git diff HEAD` plus the untracked list). It skips a
   worktree a process still uses or that has unpushed commits, so cleanup stays reversible.
 
 Everything finished is cleaned automatically, but only what you own or what is provably finished: at train start

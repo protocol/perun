@@ -54,8 +54,25 @@ MUST_FLAG = [
     "Pre-merge is fixed.",
     "The pre-queue no longer stalls.",
     "Resolved the merge conflicts on #5.",
+    # the rules for documents, small edits and tallies must skip one claim, never the whole sentence
+    "Great progress: 12 merged today, 30 still open.",
+    "That makes 40 PRs merged since Monday.",
+    "The audit log is attached and CI is faster now.",
+    "The pipeline is already fixed.",
+    "3 gates already fixed.",
+    "I fixed the merge conflict bug, so the train no longer stalls.",
+    "I fixed one error in the report and the gate is faster now.",
 ]
 MUST_PASS = [
+    # honest status sentences
+    "The Q3 pipeline audit is done.",
+    "Done: the handoff note and the pipeline log.",
+    "Pulling the 40 PRs merged since Monday into the standup draft.",
+    "12 merged today, 30 still open.",
+    "I fixed one error in the report: #12 is still in the queue, not merged.",
+    "Fixed the unit tests on #8; its pre-merge check is running.",
+    "Cleaned the backlog: 6 issues already fixed, 3 duplicates.",
+    "Closed the already-fixed issues in the backlog.",
     "Merge lock opened as #41, unmeasured; I will measure gate minutes after it merges.",
     "Gate fix opened, not yet measured.",
     "CI is faster: gate median 820s -> 240s over 10 runs after a1b2c3d merged.",
