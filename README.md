@@ -126,7 +126,7 @@ Before you trust a skill you did not write, run
 ## Who it's for
 
 - **Engineers:** a repeatable review of a file, a branch or a whole project, with evidence for every problem.
-- **Team leads:** a ranked report you can check, and a [team-wide plugin install](docs/team-install.md). Time and money saved are unmeasured, so none is claimed; estimate them with the formula and [three-step pilot](docs/for-leaders.md#three-step-pilot) in [Perun for leaders](docs/for-leaders.md).
+- **Team leads:** a ranked report you can check, and a [team-wide plugin install](docs/team-install.md). Time and money saved are unmeasured, so none is claimed; estimate them with the formula and [three-step pilot](docs/for-leaders.md#three-step-pilot) in [Perun for leaders](docs/for-leaders.md). Write a `PRIORITIES.md`, and the agent is told to say in one line when a request goes against it ([how](docs/getting-started.md#write-down-your-priorities-optional)).
 - **Non-technical teams:** no licence fee ([MIT](LICENSE)), only your AI usage cost, and a plain-English summary of risks and decisions.
 
 ## About the name

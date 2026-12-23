@@ -67,6 +67,17 @@ ln -s "$W/real.md" "$W/fresh/.claude/handoff-link.md"
 out="$(hook compact)"
 [ -z "$out" ]; ok $? "hook ignores symlinked handoff files"
 
+# PRIORITIES.md: the installed hook prints handoff then list; --priorities (the plugin entry) only the list.
+printf 'State: parser done.\n' >"$W/fresh/.claude/handoff.md"
+rm -f "$W/fresh/.claude/handoff-link.md"
+printf '1. #12 Fix checkout timeouts\n' >"$W/fresh/PRIORITIES.md"
+out="$(hook startup)"
+case "$out" in *"State: parser done."*"#12 Fix checkout timeouts"*) rc=0 ;; *) rc=1 ;; esac
+ok $rc "installed hook prints the handoff and the priorities list"
+out="$(CLAUDE_PROJECT_DIR="$W/fresh" python3 "$W/fresh/.claude/skills/agentic-delivery/scripts/handoff_inject.py" --priorities </dev/null)"
+case "$out" in *"State: parser done."*) rc=1 ;; *"#12 Fix checkout timeouts"*) rc=0 ;; *) rc=1 ;; esac
+ok $rc "--priorities prints only the list"
+
 # Invalid JSON/JSONC in any settings file: fail closed, write nothing, say so.
 mkdir -p "$W/jsonc/.claude" "$W/badglob/.claude"
 printf '// my settings\n{"model":"opus"}\n' >"$W/jsonc/.claude/settings.json"
