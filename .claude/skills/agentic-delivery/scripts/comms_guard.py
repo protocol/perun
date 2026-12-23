@@ -22,6 +22,7 @@ an unreadable file or any error prints nothing. Opt out for a session or a proje
 (settings `env`). Side effects: none (reads the body file and, for an audit PR, runs a read-only `git diff --name-only`;
 no network). Test: scripts/test_comms_guard.py, scripts/test_audit_pr_body.py.
 """
+import functools
 import json
 import os
 import re
@@ -31,19 +32,36 @@ from pathlib import Path
 LINT_DIR = Path(__file__).resolve().parent.parent.parent / "communication-structure" / "scripts"
 MCP = re.compile(r"^mcp__.*linear.*__(save_status_update|save_comment)$", re.I)
 GH = re.compile(r"\bgh\s+(pr|issue|release)\s+(create|edit|comment)\b")
-REST = re.compile(r"(?:\bcurl\b|\bgh\s+api\b)[\s\S]{0,600}?\brepos/[^/\s'\"]+/[^/\s'\"]+/(pulls|issues)((?:/\d+)?(?:/(?:comments|reviews))?)(?=[\s'\"?]|$)")
-HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)(\w+)\1[ \t]*\n(.*?)\n[ \t]*\2[ \t]*(?=\n|\)|\"|'|$)", re.S)
+REST = re.compile(r"(?:\bcurl\b|\bgh\s+api\b)[\s\S]{0,600}?\brepos/(?:[^/\s'\"]+/[^/\s'\"]+|\$\{?\w+\}?)/(pulls|issues)((?:/\d+)?(?:/(?:comments|reviews))?)(?=[\s'\"?;&|)]|$)")
+MORE = r"(?:[^\n\\'\"]|\\.|'[^'\n]*'|\"(?:[^\"\\\n]|\\.)*\")*"  # the rest of an opening line, `\` at its end included; its quotes are complete
+# After a quoted end word the opening line may go on with anything, after a plain one with an operator, a flag or `\` ("see <<EOF below" opens none).
+HEREDOC = re.compile(rf"<<-?[ \t]*(['\"])?\\?(\w[\w.-]*)(?(1)\1{MORE}|(?:(?:[ \t]*(?:\d?>|[|&;]|\\\n)|[ \t]+-){MORE})?[ \t]*)\n(.*?)\n[ \t]*\2[ \t]*(?=\n|\)|\"|'|$)", re.S)
+OPENING = re.compile(r"<<-?[ \t]*['\"\\]?(\w[\w.-]*)")
 VALUE = re.compile(r"\"((?:[^\"\\]|\\.)*)\"|'([^']*)'|(\S+)", re.S)
-QUOTED = re.compile(r"\\.|'[^']*'|\"(?:[^\"\\]|\\.)*\"", re.S)  # an escape, or a complete quoted string
+QUOTED = re.compile(r"\\.|(?<![^\s;&|])(?<!\\[ \t])#[^\n]*|'[^']*'|\"(?:[^\"\\]|\\.)*\"", re.S)  # an escape, a shell comment (its quotes pair with nothing), or a complete quoted string
 
 
+def _heredocs(text, at=0):
+    """Yield each heredoc in `text` from offset `at` on, as a HEREDOC match. A `<<` in a comment line opens none. One whose word stands alone
+    on no line (C++ text) is passed over first: HEREDOC reads to the end of the text for each of those, too slow for a long command."""
+    ends = set(re.findall(r"^[ \t]*(\w[\w.-]*)[ \t]*(?=[\n)\"']|\Z)", text, re.M))
+    for o in OPENING.finditer(text, at):
+        comment = text[text.rfind("\n", 0, o.start()) + 1:o.start()].lstrip().startswith("#")
+        h = HEREDOC.match(text, o.start()) if o.start() >= at and o.group(1) in ends and not comment else None
+        if h:
+            at = h.end()
+            yield h
+
+
+@functools.lru_cache(maxsize=4)  # each field is looked for with up to four flags in the same text
 def _plain(tail, keep=None):
-    """`tail` with each heredoc body and each quoted string blanked to NULs, the same length so offsets line up; `keep(string)` true
-    spares a quoted string. Stray quotes in a heredoc body pair with nothing, and an unclosed quote hides nothing."""
+    """`tail` with each heredoc body, shell comment and quoted string blanked to NULs and each continued line joined to the next, the same
+    length so offsets line up; `keep(string)` true spares a quoted string. Stray quotes in a heredoc body pair with nothing, and an unclosed
+    quote hides nothing."""
     plain = list(tail)
-    for h in HEREDOC.finditer(tail):
+    for h in _heredocs(tail):
         plain[h.start(3):h.end(3)] = "\0" * len(h.group(3))
-    return QUOTED.sub(lambda m: m.group() if m.group()[0] == "\\" or (keep and keep(m.group())) else "\0" * len(m.group()), "".join(plain))
+    return QUOTED.sub(lambda m: m.group() if m.group()[0] == "\\" or (keep and keep(m.group())) else "\0" * len(m.group()), "".join(plain)).replace("\\\n", "  ")
 
 
 def _flags(tail, names):
@@ -59,8 +77,7 @@ def _read(path, cwd):
 
 
 def _stdin(tail):
-    h = HEREDOC.search(tail)
-    return h.group(3) if h else None
+    return next((h.group(3) for h in _heredocs(tail)), None)
 
 
 def _value(rest, cwd):

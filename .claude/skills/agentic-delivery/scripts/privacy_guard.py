@@ -14,13 +14,21 @@ Covers what comms_guard.py covers, through its extraction (imported, not copied)
 and `curl` or `gh api` calls to repos/<owner>/<repo>/pulls or /issues. Title: `--title`/`-t`, `-f title=...`, JSON `title`. Body:
 `--body`/`-b`/`--notes`, a heredoc, `$(cat FILE)`, `--body-file`/`-F FILE`, `-d`/`--input` JSON, `-f body=...`, `-F body=@FILE`. `-f`
 text is scanned as typed (`@jane` is a mention); `-F` reads `@FILE`, and a file it cannot read is scanned as typed. Every write in a
-command is read. A body file the same command writes (`> F`, `>> F`, `tee F`) is read from the heredoc that feeds it, not from the
-disk, which holds an old copy or none; what it writes any other way (`echo`, `printf`, `cp`) is not read. Not covered: `gh pr
-merge|review`, `gh issue|pr close --comment`, `gh repo edit`, `--fill`, PATCH of `issues/comments/ID`, POST of `pulls/N/comments/M/replies`,
-`repos/<o>/<r>/releases`, `gh api graphql`, `curl --data-urlencode` and `--json`; a body fed to stdin by a pipe or `<` (`-F -`,
-`--body-file -`; a heredoc is read); text that a shell variable or a command substitution other than `cat FILE` produces at run time; a
-single-quoted value with an escaped quote inside, a `$'...'` string, `-b"text"` with no space; a relative body file after `cd DIR &&`
-(read from the payload `cwd`, not DIR).
+command is read.
+
+Also read here, not by comms_guard.py: `gh issue|pr close|reopen --comment`/`-c`; `gh label create|edit` (the new name, `--description`);
+`curl` or `gh api` writes to repos/<owner>/<repo>/milestones or /labels (`title`, `name`, `new_name`, `description`); and
+`git tag -m`/`--message`/`-F`/`--file` messages (no target repository, so always scanned). A body file the same command writes (`> F`,
+`>> F`, `tee F`) is read from the heredoc that feeds it, not from the disk, which holds an old copy or none; what it writes any other way
+(`echo`, `printf`, `cp`) is not read. Not covered: `gh pr merge|review`, `gh repo edit`, `--fill`, PATCH of `issues/comments/ID`, POST of
+`pulls/N/comments/M/replies`, `repos/<o>/<r>/releases`, labels attached through `issues/N/labels`, a tag name, a tag or close written inside
+quotes (`bash -c "git tag ..."`; `"$(gh ...)"` is read), `-R` before the verb (`gh issue -R o/r close`), a `git` option other than
+`-c`/`-C` whose value is a separate word (`git --git-dir DIR tag`), `gh api graphql`,
+`curl --data-urlencode` and `--json`; an API path whose repository is a command substitution or that follows more than 600 characters of
+its call; a heredoc whose end word holds a space; a body fed to stdin by a pipe or `<` (`-F -`, `--body-file -`; a heredoc is read); text
+that a shell variable or a command substitution other than `cat FILE` produces at run time; a single-quoted value with an escaped quote
+inside, a `$'...'` string, `-b"text"` or `-m"text"` with no space; a relative body file after `cd DIR &&` or with `git -C DIR` (read from
+the payload `cwd`, not DIR).
 
 Patterns: the actionable lines (non-blank, first non-space character not `#`) of `.banlist.txt`, then `.banlist.local.txt`, at the git
 top-level of the payload `cwd`; a linked worktree lacks the gitignored local file, so the main checkout's is read instead. Each line
@@ -32,9 +40,9 @@ session origin's owner (a sibling): a private repository's name belongs in a wri
 (named or implicit), SELF_REPO, every other owner's repository and a session with no usable `origin` stay scanned: a private target
 cannot be told from a public one without a network call, and a wrong deny is cheaper than a leak. Residuals: a public sibling in the
 origin's organisation is not scanned, and another owner's private repository is, so a legitimate name in it is denied. The target is
-`-R`/`--repo OWNER/REPO` (quoted, or with a `github.com/` host), a github.com URL, or a `repos/OWNER/REPO/(issues|pulls)` path, read from
-the write's own region only: from the write to the next gh or curl write or the end of its command line (`&&`, `||`, `;`, `|`, a
-newline, a `#` comment), with each heredoc body, each quoted string that holds a space and a one-word title or body blanked first, so
+`-R`/`--repo OWNER/REPO` (quoted, or with a `github.com/` host), a github.com URL, or a `repos/OWNER/REPO/(issues|pulls|milestones|labels)` path, read from
+the write's own region only: from the write to the next gh or curl write or the end of its command line (`&&`, `||`, `;`, `|`, `&`,
+a newline, a `#` comment), with each heredoc body, each quoted string that holds a space and a one-word title or body blanked first, so
 text that only mentions a repository (a body quoting `-R acme/other`, a later `echo`) sets no target. A `.git` suffix is dropped. A
 write that names several repositories is skipped only when every one is a sibling; a target set by `GH_REPO` is not seen.
 
@@ -61,8 +69,13 @@ SHOWN = 5  # hits named in the deny reason
 SELF_REPO = "protocol/perun"  # lower case; same constant as contribution/scripts/prefile_check.sh
 # A repository a write names: `-R`/`--repo OWNER/REPO` (quoted, or with a github.com host), a github.com URL, or a REST path `repos/OWNER/REPO/issues`.
 TARGETS = re.compile(r"(?:(?<![\w-])(?-i:--repo[ =]+|-R[ =]*)[\"']?(?:github\.com/)?|https?://github\.com/|git@github\.com:)([\w.-]+)/([\w.-]+)"
-                     r"|\brepos/([\w.-]+)/([\w.-]+)/(?:pulls|issues)\b", re.I)
-END = re.compile(r"&&|\|\||[;|]|(?<!\\)\n|(?<=\s)#")  # the end of a command line: a separator, a newline that is not escaped, a comment
+                     r"|\brepos/([\w.-]+)/([\w.-]+)/(?:pulls|issues|milestones|labels)\b", re.I)
+END = re.compile(r"&&|\|\||[;|]|(?<![<>&\\])&(?!>)|(?<!\\)\n|(?<=\s)(?<!\\[ \t])#")  # the end of a command line: a separator, a newline that is not escaped, a comment
+# Writes comms_guard does not read (it lints prose; these only need the banlist). Group "kind" picks the reader in `_extra`.
+# It searches the command as `outgoing` blanks it: a quoted option value is one word, and `;`, `|`, `&` or a newline ends the command.
+EXTRA = re.compile(r"\bgh\s+(?:issue|pr)\s+(?P<close>close|reopen)\b|\bgh\s+label\s+(?:(?P<label>create)|(?P<relabel>edit))\b"
+                   r"|\bgit\s+(?:-[Cc]\s+\S+\s+|-(?![Cc]\s)\S+\s+)*(?P<tag>tag)(?![\w-])"
+                   r"|(?:\bcurl\b|\bgh\s+api\b)[^\n;|&]{0,600}?\brepos/(?:[^/\s'\"]+/[^/\s'\"]+|\$\{?\w+\}?)/(?P<rest>milestones|labels)(?![\w.-])")
 
 
 def _git(cwd, *args):
@@ -73,21 +86,27 @@ def _git(cwd, *args):
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
-def patterns(cwd):
-    """The actionable banlist lines (the rule of ci-gates.sh collect_patterns), .banlist.txt then .banlist.local.txt; [] outside a repo."""
+def patterns(cwd, strict=False):
+    """The actionable banlist lines (the rule of ci-gates.sh collect_patterns), .banlist.txt then .banlist.local.txt; [] outside a repo.
+    `strict`, for a caller that refuses what it cannot check, raises OSError when git gives no answer inside a repository or a list that
+    is there cannot be read."""
     top = _git(cwd, "rev-parse", "--show-toplevel")
+    common = top and _git(cwd, "rev-parse", "--git-common-dir")  # relative to `cwd` or absolute; git before 2.31 has no --path-format
+    if strict and not common and any(os.path.exists(os.path.join(cwd, *[".."] * n, ".git")) for n in range(cwd.count(os.sep) + 1)):
+        raise OSError("git gave no answer, so the privacy list was not read")
     if not top:
         return []
-    local, common = os.path.join(top, ".banlist.local.txt"), _git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    local = os.path.join(top, ".banlist.local.txt")
     if common and not os.path.isfile(local):  # gitignored, so a linked worktree lacks it: use the main checkout's
-        local = os.path.join(os.path.dirname(common), ".banlist.local.txt")
+        local = os.path.join(cwd or ".", os.path.dirname(common), ".banlist.local.txt")
     out = []
     for f in (os.path.join(top, ".banlist.txt"), local):
         try:
-            with open(f, encoding="utf-8", errors="replace") as fh:
+            with open(f, encoding="utf-8-sig", errors="replace") as fh:  # -sig: a byte order mark is not part of the first line
                 out += [s for s in (ln.lstrip() for ln in fh.read().split("\n")) if s and not s.startswith("#")]
-        except OSError:
-            pass
+        except OSError as e:
+            if strict and (os.path.islink(f) or not isinstance(e, FileNotFoundError)):  # a link to nothing is a list that cannot be read
+                raise
     return out
 
 
@@ -155,6 +174,38 @@ def _targets(G, tail, after, end, texts):
     return [re.sub(r"\.git$", "", f"{a or c}/{b or d}".lower()) for a, b, c, d in TARGETS.findall(plain)]  # a clone URL ends in .git
 
 
+def _extra(G, kind, tail, cwd):
+    """(title, body) of one EXTRA write, `tail` being its own command line; "" for a part that is absent or unreadable."""
+    def flags(names):
+        return [_try(G._value, r, cwd) for r in G._flags(tail, names)]
+
+    def files(names):
+        return [_try(lambda r=r: G._file(G._value(r, cwd) or "", cwd, tail)) for r in G._flags(tail, names)]
+
+    title, body = [], []
+    if kind == "close":
+        body = flags(r"--comment|-c")
+    elif kind == "tag":
+        body = flags(r"--message|-[asf]*m") + files(r"--file|-[asf]*F")
+    elif kind == "rest":
+        for key, into in (("title", title), ("name", title), ("new_name", title), ("description", body)):
+            into.append(_try(G._rest_field, tail, cwd, key, True))
+    else:  # label: the new name is `--name`, or the word after `create` that no flag takes (after `edit` that word is the old name)
+        body = flags(r"--description|-d")
+        title = flags(r"--name|-n")
+        try:
+            import shlex  # only a label write needs it; every other command skips the import
+            words = iter(shlex.split(tail, comments=True)[3:] if kind == "label" else ())
+        except ValueError:  # an unbalanced quote: no name to read
+            words = iter(())
+        for w in words:
+            if w in ("-R", "--repo", "-c", "--color", "-d", "--description", "-n", "--name"):
+                next(words, None)
+            elif not w.startswith("-"):
+                title.append(w)
+    return "\n".join(filter(None, title)), "\n".join(filter(None, body))
+
+
 def outgoing(cmd, cwd):
     """[(targets, title, body)] for each covered GitHub write in `cmd`, `targets` being the repositories it names (see `_targets`); ""
     stands for a part that is absent or unreadable, and [] for no write. A body file the command writes itself reads as the heredoc that
@@ -162,25 +213,37 @@ def outgoing(cmd, cwd):
     sys.path.insert(0, HERE)
     import comms_guard as G
     disk, out = G._read, []
+    line = cmd.replace("\\\n", "  ")  # a line that ends in `\` goes on; the same length, so offsets line up
 
     def read(path, cwd):  # the command writes this file itself: the disk holds an old copy or none, so read the heredoc that feeds it
-        lines = {cmd.rfind("\n", 0, w.start()) for w in re.finditer(rf"(?:>>?|\btee\s+(?:-\S+\s+)*)\s*[\"']?{re.escape(path)}[\"']?(?=[\s;&|)]|$)", cmd)}
+        lines = {line.rfind("\n", 0, w.start()) for w in re.finditer(rf"(?:>>?|\btee\s+(?:-\S+\s+)*)\s*[\"']?{re.escape(path)}[\"']?(?=[\s;&|)]|$)", cmd)}
         if not lines:
             return disk(path, cwd)
-        return "\n".join(h.group(3) for h in G.HEREDOC.finditer(cmd) if cmd.rfind("\n", 0, h.start()) in lines)  # the heredoc opens on the line of the redirect: `cat > F <<'EOF'`
+        return "\n".join(h.group(3) for h in G._heredocs(cmd) if line.rfind("\n", 0, h.start()) in lines)  # the heredoc opens on the line of the redirect: `cat > F <<'EOF'`
 
     G._read = read  # ponytail: patched around the extraction so it stays imported, not copied (one hook process, one command)
     try:
-        writes = sorted([*G.GH.finditer(cmd), *G.REST.finditer(cmd)], key=lambda m: m.start())
+        plain = G._plain(cmd)
+        # An EXTRA write only mentioned in a quoted string, a comment or a heredoc body is not one, so these are blanked too, except a quoted
+        # path and `"$(gh ...)"`.
+        words = G._plain(cmd, lambda s: "repos/" in s and not re.search(r"\s", s) or re.match(r"\"\$\(\s*(?:gh|curl|git)\b", s))
+        writes = sorted([*G.GH.finditer(line), *G.REST.finditer(line), *EXTRA.finditer(words)], key=lambda m: m.start())
         for i, m in enumerate(writes):
             tail = cmd[m.start():]
-            if m.re is G.GH:
-                title = _try(lambda: next((G._value(r, cwd) for r in G._flags(tail, r"--title|-t")), None))
-                body = _try(G._gh_body, tail, m.group(1), cwd)
-            else:
-                title, body = _try(G._rest_field, tail, cwd, "title", True), _try(G._rest_field, tail, cwd, "body", True)
             end = writes[i + 1].start() - m.start() if i + 1 < len(writes) else len(tail)
-            out.append((_targets(G, tail, m.end() - m.start(), end, (title, body)), title, body))
+            cut = END.search(plain, m.end())
+            stop = cut.start() if cut else len(cmd)
+            start = max((m.start() + x.start() for x in re.finditer(r"\bcurl\b|\bgh\s+api\b", plain[m.start():m.end()])), default=m.start())  # G.REST can begin at an earlier call
+            h = next(G._heredocs(cmd, start), None)
+            own = cmd[start:stop] + (cmd[h.start(3) - 1:h.end()] if h and h.start() < stop < h.end() else "")  # its command line and the heredoc opened on it
+            if m.re is EXTRA:
+                texts = [_extra(G, m.lastgroup, own, cwd)]
+            elif m.re is G.GH:  # `own` first: in `tail` the `--body` of a later command hides this one's `--body-file`
+                texts = [(_try(lambda: next((G._value(r, cwd) for r in G._flags(t, r"--title|-t")), None)), _try(G._gh_body, t, m.group(1), cwd)) for t in (own, tail)]
+            else:
+                texts = [(_try(G._rest_field, t, cwd, "title", True), _try(G._rest_field, t, cwd, "body", True)) for t in (own, tail)]
+            title, body = ("\n".join(dict.fromkeys(filter(None, part))) for part in zip(*texts))
+            out.append(([] if m.lastgroup == "tag" else _targets(G, tail, m.end() - m.start(), end, (title, body)), title, body))
     finally:
         G._read = disk
     return out
@@ -195,7 +258,7 @@ def verdict(cmd, cwd):
     """(exit code, stderr text) for one Bash command: 2 and a reason without the matched text or the session repo's name when a title or
     body line matches the banlist (a write to a sibling repository of the origin's owner is not scanned) or, in a write to SELF_REPO,
     names the session's own repository."""
-    if not re.search(r"\b(?:gh|curl)\b", cmd):
+    if not re.search(r"\b(?:gh|curl|tag)\b", cmd):
         return 0, ""
     writes = [w for w in outgoing(cmd, cwd) if w[1] or w[2]]
     if not writes:

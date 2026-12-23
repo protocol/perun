@@ -51,6 +51,10 @@ class Extract(unittest.TestCase):
             "gh pr create --body-file b.md": "File body",
             f"gh pr create -F {self.d}/b.md": "File body",
             "gh pr create -F - <<'EOF'\nstdin body\nEOF": "stdin body",
+            "gh pr create -F - <<'EOF' && echo done\nstdin body\nEOF": "stdin body",
+            "gh pr create -F - <<'EOF' --draft\nstdin body\nEOF": "stdin body",
+            "gh pr create --body \\\n  'next line'": "next line",
+            "# it's ready\ngh pr create --title t # --body no\ngh pr edit 3 --body yes": "yes",
             "gh pr create --body \"$(cat b.md)\"": "File body",
             "git commit -m \"$(cat <<'EOF'\nmsg\nEOF\n)\" && gh pr create --body \"$(cat <<'EOF'\nreal body\nEOF\n)\"": "real body",
         }

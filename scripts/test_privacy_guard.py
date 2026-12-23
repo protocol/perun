@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -129,6 +130,11 @@ class Deny(Base):
         self.assertFalse(os.path.exists(os.path.join(wt, ".banlist.local.txt")))  # gitignored files are not checked out
         self.assertIn("pattern 3", self.denied(f"gh pr create --title t --body '{IDENT}'", cwd=wt))
         self.assertIn("pattern 1", self.denied(f"gh pr create --title t --body '{CODE}'", cwd=wt))
+
+    def test_a_list_saved_with_a_byte_order_mark_is_read(self):
+        with open(os.path.join(self.repo, ".banlist.local.txt"), "w", encoding="utf-8-sig") as fh:
+            fh.write(IDENT + "\n")
+        self.denied(f"gh issue comment 3 -b '{IDENT}'")
 
 
 class Allow(Base):
@@ -373,6 +379,78 @@ class Scope(Base):
                     f"curl -s https://x.example/y | jq . && gh api repos/protocol/perun/issues -f title=t -f body={t}",
                     "curl -X POST -d '{\"body\":\"gh issue comment: acme-widgets\"}' https://api.github.com/repos/protocol/perun/issues"):
             self.assertIn("names the session's own repository", self.denied(cmd), cmd)
+
+
+class OtherWrites(Base):
+    """Closing comments, milestones, labels and tag messages are read too."""
+
+    def test_each_is_denied_without_echoing_the_text(self):
+        msg = self.write("msg.txt", f"notes\n{IDENT}\n")
+        for cmd in (f"gh issue close 3 --comment '{IDENT} done'", f"gh pr close 4 -c 'see {IDENT}'",
+                    f"gh api repos/o/r/milestones -f title='{IDENT} launch'", f"gh api repos/o/r/milestones/2 -X PATCH -f description='for {IDENT}'",
+                    f"curl -X POST {URL}/milestones -d '{{\"title\":\"{IDENT}\"}}'", f"gh label create '{IDENT}' --color ff0000",
+                    f"gh label create --force -c ff0000 '{IDENT}'", f"gh label create bug -d 'from {IDENT}'", f"gh label edit bug --name '{IDENT}'",
+                    f"gh api repos/o/r/labels -f name='{IDENT}'", f"gh api repos/o/r/labels/bug -X PATCH -f new_name='{IDENT}'",
+                    f"git tag -a v1 -m '{IDENT} release'", f"git tag -am '{IDENT}' v1", f"git tag v1 --message='{IDENT}'", f"git tag -a v1 -m ok -m '{IDENT}'",
+                    f"git -C . tag -a v1 -F {msg}", f"git tag -a v1 -F - <<'EOF'\n{IDENT}\nEOF",
+                    f"git tag -a v1 -m \"$(cat <<'EOF'\nnotes\n{IDENT}\nEOF\n)\"", f"cd . && git tag -s v1 -m '{IDENT}' && git push --tags"):
+            self.denied(cmd)
+
+    def test_forms_that_span_lines_or_follow_other_text_are_denied(self):
+        for cmd in (f"gh api \\\n  --method POST \\\n  -H 'Accept: application/json' \\\n  /repos/o/r/milestones \\\n  -f 'title={IDENT}'",
+                    f"curl -L \\\n  -X POST \\\n  {URL}/labels \\\n  -d '{{\"name\":\"{IDENT}\"}}'", f"curl -d '{{\n  \"title\": \"{IDENT}\"\n}}' {URL}/milestones; echo done",
+                    f"gh api repos/o/r/issues -f title=ok && gh api repos/o/r/milestones -f title='{IDENT}'", f"n=\"$(gh api repos/o/r/milestones -f title='{IDENT}')\"",
+                    f"gh api \"repos/o/r/labels\" -f name='{IDENT}'",
+                    f"# it's fixed\ngh issue close 3 --comment '{IDENT}'", f"true  # it's fixed\ngit tag -a v1 -m '{IDENT}'",
+                    f"cat <<'EOF' > notes.md\nit's fixed\nEOF\ngh pr close 3 --comment '{IDENT}'", f"cat > notes.md <<'END-1'\nit's fixed\nEND-1\ngh label create '{IDENT}'",
+                    f"cat <<'EOF' > tag.txt\n{IDENT}\nEOF\ngit tag -a v1 -F tag.txt", f"git tag -a v1 -F - <<'EOF' && git push origin v1\n{IDENT}\nEOF",
+                    f"git -c user.name=\"Jane Smith\" -c 'user.email=jane@example.com' tag -a v1 -m '{IDENT}'", f"git -C 'my dir' tag -a v1 -m '{IDENT}'",
+                    f"git --no-pager tag -a v1 -m '{IDENT}'", f"gh issue reopen 3 --comment '{IDENT}'",
+                    f"gh issue create --title Fix\\ #12 --body '{IDENT}'", f"gh label create Fix\\ #12 --description '{IDENT}'"):  # `\\ #` opens no comment
+            self.denied(cmd)
+
+    def test_a_command_is_read_to_its_end(self):  # over continued lines and past `2>&1`
+        for cmd in (f"gh issue close 3 \\\n  --comment \\\n  '{IDENT}'", f"git tag -a v1 -m \\\n  '{IDENT}'", f"gh api repos/o/r/milestones \\\n  -f \\\n  title='{IDENT}'",
+                    f"gh \\\n  issue create --title '{IDENT}' --body ok", f"gh api repos/o/r/issues\\\n  -f title='{IDENT}'", f"gh api repos/$REPO/labels -f name='{IDENT}'",
+                    f"gh api \"repos/${{REPO}}/issues\" -f title='{IDENT}'", f"git tag -a v1 2>&1 <&0 -m '{IDENT}'", f"git tag -a v1 &>log.txt -m '{IDENT}'", f"gh api repos/o/r/milestones?a=1\\&b=2 -f title='{IDENT}'"):
+            self.denied(cmd)
+
+    def test_the_opening_line_of_a_heredoc_may_go_on(self):
+        for cmd in (f"git tag -a v1 -F - <<'EOF' --cleanup=verbatim\n{IDENT}\nEOF", f"gh issue create --title ok --body-file - <<'EOF' \\\n  --label bug\n{IDENT}\nEOF",
+                    f"git tag -a v1 -F - <<EOF; git push\n{IDENT}\nEOF", f"cat <<'EOF' \\\n  > tag.txt\n{IDENT}\nEOF\ngit tag -a v1 -F tag.txt",
+                    f"cat > tag.txt \\\n  <<'EOF'\n{IDENT}\nEOF\ngit tag -a v1 -F tag.txt", f"cat > a.md <<'EOF'\ncat <<'END' | sort\nEOF\ngh pr close 3 --comment '{IDENT}'\ncat <<'END'\nx\nEND",
+                    *(f"{opening}\nit's fixed\nEOF\ngh pr close 3 --comment '{IDENT}'" for opening in ("cat <<'EOF'>a.md", "cat <<EOF|sort", "cat <<\\EOF", "python3 - <<'EOF' a.md")),
+                    f"# see <<EOF below\ngh pr close 3 --comment '{IDENT}'\ncat <<EOF\nx\nEOF", f"git commit -m 'use <<EOF; then'\ngh pr close 3 --comment '{IDENT}'\ncat <<EOF\nx\nEOF",
+                    f"# <<'EOF' keeps $ as it is\ngh pr close 3 --comment \"$(cat <<'EOF'\n{IDENT}\nEOF\n)\"", f"# with <<'EOF' as end word\ngit tag -a v1 -F - <<'EOF'\n{IDENT}\nEOF"):
+            self.denied(cmd)
+
+    def test_a_very_long_line_does_not_outlast_the_hook(self):
+        for cmd in ("git " * 30000, "printf '%s' '" + "  out << value;\n" * 6000 + "' > a.cpp; gh pr view 3", "printf '%s' '" + "  out << a\n      << b\n" * 6000 + "' > a.cpp; gh pr view 3"):
+            start = time.monotonic()
+            self.allowed(cmd)
+            self.assertLess(time.monotonic() - start, 8)  # the hook is cut off at 10 s
+
+    def test_each_write_of_a_command_is_read(self):
+        body = self.write("body.md", f"intro\n{IDENT}\n")
+        for cmd in (f"gh issue comment 3 --body-file {body} && gh issue comment 4 --body done", f"gh issue comment 3 -F - <<'EOF'\n{IDENT}\nEOF\ngh issue comment 4 --body done",
+                    f"gh api repos/o/r/milestones -f title=v2\ngh api repos/o/r/issues -f title='{IDENT}'", f"n=$(gh api -f title='{IDENT}' repos/o/r/issues)",
+                    f"curl -d '{{\"title\":\"{IDENT}: curl\"}}' {URL}/issues; gh api repos/o/r/issues/3 -f title=ok"):
+            self.denied(cmd)
+
+    def test_clean_reads_mentions_and_neighbouring_commands_are_allowed(self):
+        for cmd in ("gh issue close 3 --comment done", "git tag -a v1 -m release", "gh label create bug -d broken", "gh label list",
+                    "gh api repos/o/r/milestones", f"git tag -l; git commit -m '{IDENT}'", f"git tag v1 && grep -m 1 '{IDENT}' notes.txt",
+                    f"git commit -m 'explain git tag -m {IDENT}'", f"cat > doc.md <<'EOF'\ngit tag -m '{IDENT}'\nEOF", f"cat <<'EOF' > doc.md\ngit tag -m '{IDENT}'\nEOF",
+                    f"true  # then git tag -a v1 -m '{IDENT}'", f"gh label edit '{IDENT}' --name customer", f"git tag v1 -F - <<'EOF' && git commit -m '{IDENT}'\nnotes\nEOF",
+                    f"git tag v1 & git commit -m '{IDENT}'", f"git tag v1 2>&1 | tee log.txt; git commit -m '{IDENT}'"):
+            self.allowed(cmd)
+
+    def test_a_close_in_a_sibling_repository_is_not_scanned(self):
+        git(self.repo, "remote", "add", "origin", "https://github.com/acme/acme-widgets.git")
+        self.allowed(f"gh issue close 3 -R acme/acme-gadgets --comment '{IDENT}'")
+        self.allowed(f"gh api repos/acme/acme-gadgets/milestones -f title='{IDENT}'")
+        self.denied(f"gh issue close 3 --comment '{IDENT}'")
+        self.denied(f"gh issue close 3 --comment '{IDENT}' & gh issue view 4 -R acme/acme-gadgets")  # the second command names no target for the first
 
 
 class RawFieldVersusFile(Base):
