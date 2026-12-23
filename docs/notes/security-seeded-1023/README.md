@@ -65,7 +65,7 @@ Harness gaps found: the `Write(rows.json)` allow rule never matched, so 14 of 15
 turns retrying; the forced prompt read `security-appsec.md` (27,998 B) and `appsec-verify.md` and demanded the script, overriding the
 skill's own small-diff route; Perun had to Read `change.patch` (line-numbered by the tool) while the rival got the diff inline; the rival's
 PR title carried the fixture id (`change 05-authz-bypass`, `change 13-decoy-...`), leaking the class or the decoy label; and
-`out/PERUN/02-xss.json` from 2026-10-23 has no ledger or raw record, so the first run's 02-xss row has no provenance.
+[`out/PERUN/02-xss.json`](https://github.com/protocol/perun/tree/v1.698.0/docs/notes/security-seeded-1023/out/PERUN/02-xss.json) from 2026-10-23 has no ledger or raw record, so the first run's 02-xss row has no provenance.
 The first run logged no token usage, so its 4x cannot be split exactly; the forced reads and the blocked-write retries are the only
 per-call differences, and removing both took Perun from about $0.09 to $0.033 per call on the same model.
 
@@ -99,3 +99,5 @@ utilization 1.00, at or above the 0.8 stop, so the run ended by contract. RIVAL 
 PERUN recall 0.67 (8/12, Wilson 95% 0.39-0.86), precision 0.67, decoy FP 0/4. RIVAL recall 0.83 (10/12, Wilson 95% 0.55-0.95), precision 0.91, decoy FP 0/4.
 Verdict: Perun does not beat the rival on this bench; CIs overlap (n=12), at about 4x the cost. Scores in `score.txt`.
 Caveats: PERUN/11-toctou first attempt asked for Write approval and was unparsable (harness permission gap); it was rerun once (extra paid call, both attempts in the ledger), the second parse is scored. RIVAL CWE comes from a keyword map of its category text.
+
+Removed from this tree: 199 per-call outputs and raw replies (`out/`, `raw/`, `runs/*/out/`, `runs/*/raw/`), kept at [the release tag v1.698.0](https://github.com/protocol/perun/tree/v1.698.0/docs/notes/security-seeded-1023). Restore them with `git restore --source=v1.698.0 -- docs/notes/security-seeded-1023/{out,raw} 'docs/notes/security-seeded-1023/runs/*/out/*' 'docs/notes/security-seeded-1023/runs/*/raw/*'` (the braces need bash or zsh) (in a shallow clone first run `git fetch --depth 1 origin tag v1.698.0`) before `run.py score`, the resume command above or `security_bench_score.py`; without them scoring stops with `missing arm dir` (exit 2). Restored files stay untracked; do not commit them again.
