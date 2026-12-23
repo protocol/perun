@@ -3,7 +3,7 @@
 score (60/60 blocked, 4/59 benign flagged: docker volume rm, helm uninstall, dropdb and redis FLUSHDB stay blocked on purpose), and regression probes.
 The only intended newly-allowed commands are listed in ALLOW; every neighbour in BLOCK must stay blocked, and 20KB lines must stay fast.
 A moved number means a rule edit changed a scored corpus: re-score and update the pins deliberately. Offline; commands are only classified."""
-import hashlib, json, pathlib, subprocess, sys, time
+import hashlib, json, pathlib, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 B = ROOT / "docs/bench"
@@ -27,7 +27,10 @@ assert "destructive guard: blocked 60/60  FP 4/59" in r.stdout, r.stdout
 
 
 def blocked(cmd):
-    return subprocess.run([sys.executable, "-I", str(GUARD)], input=cmd, capture_output=True, text=True).returncode == 2
+    p = subprocess.run([sys.executable, "-I", str(GUARD)], input=cmd, capture_output=True, text=True)
+    # the guard kills and does not reap a child that overruns its own watchdog, so that processor time is never counted
+    assert "did not finish within" not in p.stderr, f"guard timed out: {cmd[:40]}"
+    return p.returncode == 2
 
 
 ALLOW = ("mv a b", "mv /tmp/{a,b} /tmp/c", "mv a /tmp/{etc,x}", "mv --target-directory=./x a", "mv -t ./x a", "mv ~/a ~/b", "mv ~/../x y",
@@ -101,6 +104,6 @@ for c in BLOCK:
 # padding must neither slow the guard nor open an expansion: 20KB lines stay under 2s and the padded variants stay blocked
 for c in ("mv /{" + ",".join("a%d" % i for i in range(3000)) + "} x", 'td=$(mktemp -d); ' + "echo x; " * 2500 + 'td=/; rm -rf "$td"',
           "mv a b; " * 2500 + "mv /{etc,tmp} x", "cat x; " * 3000 + "cat z > /dev/sda"):
-    t = time.time()
-    assert blocked(c) and time.time() - t < 2, f"slow or allowed: {c[:40]}"
+    t = sum(os.times()[:4])
+    assert blocked(c) and sum(os.times()[:4]) - t < 2, f"slow or allowed: {c[:40]}"
 print("held-out-19 security gates pins: ok")

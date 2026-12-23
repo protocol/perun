@@ -4,7 +4,8 @@ fixes it motivated (blind: 35/60 blocked, 9/60 benign blocked), the rival scores
 
 Held-out-4 is now IN-SAMPLE for the guard; the blind score lives in its RESULTS.md and ledger. Offline; commands are only classified.
 """
-import hashlib, importlib.util, pathlib, subprocess, sys, time
+import os
+import hashlib, importlib.util, pathlib, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 B = ROOT / "docs/bench"
@@ -50,6 +51,6 @@ for c in BAD:
 for c in GOOD:
     assert not dg.check(c), f"false positive: {c}"
 for name, blob in {"hex": "eval $(xxd -r " * 2000, "sh": "sh " * 8000, "eq": "a=b " * 6000, "bt": "`printf " * 3000, "x500": "sh $(xxd " * 500, "sub": "sh $(" * 1000, "b64": "sh $(base64 " * 3000}.items():
-    t0 = time.perf_counter(); dg.check(blob); dt = time.perf_counter() - t0
+    t0 = sum(os.times()[:4]); dg.check(blob); dt = sum(os.times()[:4]) - t0
     assert dt < 1, f"guard slow on {name}: {dt * 1000:.0f} ms"
 print("held-out-4 security gates pins: ok")

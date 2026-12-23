@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Wave-5 destructive_guard regressions: Windows deletes, wrappers (watch, parallel, xargs rm), vault/gh/glab/mongo/git/cp/openssl/dropdb
 rules, sqlite3 and `$VAR/..` follow-ups, chroot and kubectl --overrides, two false positives, and linear timing. Offline."""
-import importlib.util, pathlib, time
+import os
+import importlib.util, pathlib
 
 G = pathlib.Path(__file__).resolve().parent.parent / ".claude/skills/agentic-delivery/scripts/destructive_guard.py"
 spec = importlib.util.spec_from_file_location("dg", G)
@@ -42,7 +43,7 @@ assert dg.check("truncate -s 0 /var/log/x") and dg.check("truncate -s 0 ../x") a
 ADV = ["sh $(base64 " * 3000, "parallel " + "-j 2 " * 2000 + "ls ::: a", "parallel rm {} ::: " + "a " * 4000, "Remove-Item " * 800, "ls | " * 2000 + "xargs rm",
        "sqlite3 x \"" + "attach 'a' as b " * 600 + "\"", "chroot " + "-x " * 3000, "cmd /c " * 1400, "powershell -c " * 700, "echo x >> $D" + "/a/.." * 2500 + "/etc/x"]
 for c in ADV:
-    t = time.perf_counter()
+    t = sum(os.times()[:4])
     dg.check(c)
-    assert time.perf_counter() - t < 1.0, f"slow ({time.perf_counter() - t:.2f}s): {c[:30]}"
+    assert sum(os.times()[:4]) - t < 1.0, f"slow ({sum(os.times()[:4]) - t:.2f}s): {c[:30]}"
 print("guard wave-5 regressions: ok")

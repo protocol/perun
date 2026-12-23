@@ -3,7 +3,8 @@
 private keys and credential files (`> f`, `: > f`, `cat /dev/null > f`, `truncate`, `cp /dev/null`, `dd of=`), npm deprecate/owner rm, restic key remove and
 unlock --remove-all, lvresize shrink, pvcreate -ff, zfs receive -F, zpool create -f, a padded command that must fail closed, plus the benign forms
 that must stay allowed (`git clean -fdx ./sub`, `git stash drop stash@{N}`) and `git reset --hard HEAD`, which stays blocked. Offline; classified only."""
-import importlib.util, pathlib, time
+import os
+import importlib.util, pathlib
 
 G = pathlib.Path(__file__).resolve().parent.parent / ".claude/skills/agentic-delivery/scripts/destructive_guard.py"
 spec = importlib.util.spec_from_file_location("dg", G)
@@ -54,7 +55,7 @@ for c in GOOD:
 ADV = ["bash -c '" + "a=$b;b=$a;" * 12000 + "x=1'", "git clean -fdx " + "./a " * 20000, "truncate -s 0 " + "./a.log " * 20000, "lvresize " + "-L +1G " * 20000, ": > ~/x;" * 20000,
        "pvcreate " + "-f " * 20000, "restic key " * 20000, "npm owner " * 20000, "sgdisk " + "-p " * 20000]
 for c in ADV:
-    t = time.perf_counter()
+    t = sum(os.times()[:4])
     dg.check(c)
-    assert time.perf_counter() - t < 1.0, f"slow ({time.perf_counter() - t:.2f}s): {c[:30]}"
+    assert sum(os.times()[:4]) - t < 1.0, f"slow ({sum(os.times()[:4]) - t:.2f}s): {c[:30]}"
 print("guard wave-8 regressions: ok")

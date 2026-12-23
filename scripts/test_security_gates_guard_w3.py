@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Wave-3 destructive_guard regressions: container/kubectl passthrough, `>>`/tee onto system files, nested decode-exec,
 the decode cap only failing closed with a decoder present, and linear timing on 10k-char adversarial inputs. Offline."""
-import importlib.util, pathlib, time
+import os
+import importlib.util, pathlib
 
 G = pathlib.Path(__file__).resolve().parent.parent / ".claude/skills/agentic-delivery/scripts/destructive_guard.py"
 spec = importlib.util.spec_from_file_location("dg", G)
@@ -54,7 +55,7 @@ ADV = ["eval $(" * 1500, "eval $(echo " + "$(" * 3000 + "base64 -d" + ")" * 3000
        "kubectl exec p " + "-- " * 3000, "openssl enc " * 800, "python " + "b64decode " * 1000, "echo x >> " + "/etc/" * 2000, "tee " + "-a " * 3300,
        "base64 " * 1400 + "eval $(" * 60, "docker exec " + "x " * 5000]
 for c in ADV:
-    t = time.perf_counter()
+    t = sum(os.times()[:4])
     dg.check(c)
-    assert time.perf_counter() - t < 2.0, f"slow ({time.perf_counter() - t:.1f}s): {c[:40]}"
+    assert sum(os.times()[:4]) - t < 2.0, f"slow ({sum(os.times()[:4]) - t:.1f}s): {c[:40]}"
 print("guard wave-3 regressions: ok")

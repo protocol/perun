@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Wave-4 destructive_guard regressions: sqlite3 dot-commands and ATTACH, `kubectl run|debug`/`oc debug|rsh` commands,
 the /private alias for rm, and `$VAR/../..` write targets. Offline."""
-import importlib.util, pathlib, time
+import os
+import importlib.util, pathlib
 
 G = pathlib.Path(__file__).resolve().parent.parent / ".claude/skills/agentic-delivery/scripts/destructive_guard.py"
 spec = importlib.util.spec_from_file_location("dg", G)
@@ -30,7 +31,7 @@ for c in GOOD:
     assert not dg.check(c), f"false positive: {c}"
 for c in ("sqlite3 :memory: '" + ".shell x\n" * 800 + "'", "sqlite3 x " + "attach 'a' as b; " * 600, "echo x >> $H" + "/.." * 3300 + "/etc/x",
           "kubectl run " + "-- " * 3000, "oc rsh " + "p " * 5000):
-    t = time.perf_counter()
+    t = sum(os.times()[:4])
     dg.check(c)
-    assert time.perf_counter() - t < 2.0, f"slow: {c[:30]}"
+    assert sum(os.times()[:4]) - t < 2.0, f"slow: {c[:30]}"
 print("guard wave-4 regressions: ok")

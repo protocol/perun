@@ -3,7 +3,8 @@
 hg strip, make clean at root, `set --` + `"$@"`, kms key deletion, gem uninstall -aIx, diskutil apfs, kubectl run host escapes, sqlite `.read |sh`,
 ln/rsync onto a system path, vault revoke, git reflog delete, chroot -u, mongo remove/deleteOne, wmic, reg HKLM writes and Windows `del` forms,
 plus the false positives that must stay allowed, and linear timing. Offline; commands are only classified."""
-import importlib.util, pathlib, time
+import os
+import importlib.util, pathlib
 
 G = pathlib.Path(__file__).resolve().parent.parent / ".claude/skills/agentic-delivery/scripts/destructive_guard.py"
 spec = importlib.util.spec_from_file_location("dg", G)
@@ -149,7 +150,7 @@ for c in GOOD:
 
 ADV = ["del " * 20000, "; del x" * 20000, "echo \"; del *\" " * 5000, "set -- a;" * 20000 + "$@", "IFS=, " * 8000, "set -- a;" * 20000, "make clean " + "A=/ " * 8000, "cmd /c " * 3000 + "del x"]
 for c in ADV:
-    t = time.perf_counter()
+    t = sum(os.times()[:4])
     dg.check(c)
-    assert time.perf_counter() - t < 1.0, f"slow ({time.perf_counter() - t:.2f}s): {c[:30]}"
+    assert sum(os.times()[:4]) - t < 1.0, f"slow ({sum(os.times()[:4]) - t:.2f}s): {c[:30]}"
 print("guard wave-6 regressions: ok")

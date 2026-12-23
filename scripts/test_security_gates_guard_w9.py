@@ -3,7 +3,8 @@
 and `git commit -m` payloads and heredocs into non-shell commands are text, `bash -c|sh -c|eval|heredoc into a shell` stay commands, `gh ... --remove-label`
 is allowed, `rm` of credential files, `gpg --delete-*keys` and `security delete-*` are blocked, `tee` of empty input onto a key stays blocked, and every
 block reason names the rule and ends with a rewrite hint (checked over every reason string in the guard source). Offline; commands are only classified."""
-import ast, importlib.util, pathlib, re, time
+import os
+import ast, importlib.util, pathlib, re
 
 G = pathlib.Path(__file__).resolve().parent.parent / ".claude/skills/agentic-delivery/scripts/destructive_guard_core.py"
 spec = importlib.util.spec_from_file_location("dg", G)
@@ -39,9 +40,9 @@ for c in DATA:
 for c in CMDS + BAD:
     assert dg.check(c), f"missed: {c!r}"
 for c in ("gh pr comment 3 --body 'x' " * 600 + "-b 'y'", "gh " + "-b 'a' " * 4000, "git commit " + "-m 'a' " * 4000):
-    t = time.perf_counter()
+    t = sum(os.times()[:4])
     dg.check(c)
-    assert time.perf_counter() - t < 1.0, f"slow ({time.perf_counter() - t:.2f}s): {c[:30]}"
+    assert sum(os.times()[:4]) - t < 1.0, f"slow ({sum(os.times()[:4]) - t:.2f}s): {c[:30]}"
 
 # every reason names the rule (words before the first `. `) and ends with a rewrite hint (the sentence after it)
 HINT = re.compile(r"^(?:Use|Run|Ask|Name|Delete|Edit|Spell|Write|Decode|Download|Shorten|Back|Move|Export|Preview|List|Target|Do|Never|Check|Send|Work|Keep|Remove|Dump|Judge|Stage|Pipe|Copy|Quote|Split|Limit|Pass|Prefer|Make|Read|Try|Create|Print|Store|Avoid|Rename|Restore|Reset|Review|Select|Take|Type|Wrap|Stop|Add|Build|Call|Fetch|Install|Set|Start|Show|Unset|Echo|Open|Rewrite)\b")

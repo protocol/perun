@@ -45,7 +45,7 @@ Parallel lanes must not bump the version: each one claims "main + 1" and all but
   parallel `perpr` legs by recorded seconds (`scripts/ci-durations.tsv`: the longest test goes first, to the least-loaded leg; a
   test with no row counts as the median, so adding one needs no table edit; `*.bg.sh` ones go round-robin;
   `SHARD=i/N bash scripts/ci-tests-shard.sh` lists leg i's of the N legs), so a test must not rely on another registration having run first.
-  `bash scripts/run-ci-tests.sh --affected` runs only the registered tests a changed file can reach (the pre-push default),
+  `bash scripts/run-ci-tests.sh --affected` runs the registered tests a changed file can reach plus those that read the whole tree (the pre-push default),
   so run it before pushing instead of just your own new test.
   Raw benchmark runs are not in the tree: `bash scripts/fetch-bench.sh` restores them from tag `v1.697.0`
   (without them, the checks that recompute recorded results print `SKIP`, or fail under `REQUIRE_BENCH=1` as in CI).

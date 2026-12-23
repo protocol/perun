@@ -4,7 +4,8 @@ compose down -v/--rmi, Remove-Item fed from a pipeline, cipher /w, `--help`/`-h`
 (pipe, heredoc, echo > file, tee >(sh), eval "$(cat)", ssh/docker/kubectl heredoc), gh/git aliases and git config values that run commands, more credential
 deletes, `gpg --delete-secret-keys=X`, `tee key </dev/null`, and the wave-9 false positive on a bare `rm credentials`. Data payloads stay allowed.
 Offline; commands are only classified."""
-import importlib.util, pathlib, time
+import os
+import importlib.util, pathlib
 
 G = pathlib.Path(__file__).resolve().parent.parent / ".claude/skills/agentic-delivery/scripts/destructive_guard.py"
 spec = importlib.util.spec_from_file_location("dg", G)
@@ -50,7 +51,7 @@ for c in BAD:
 for c in GOOD:
     assert not dg.check(c), f"false positive: {c!r}: {dg.check(c)}"
 for c in ("echo x > f; " * 2000 + "sh f", "cat > a.sh <<EOF\n" + "x\n" * 5000 + "EOF\nbash a.sh", "git -c a=b " * 2000 + "status", "tee >(x) " * 2000):
-    t = time.perf_counter()
+    t = sum(os.times()[:4])
     dg.check(c)
-    assert time.perf_counter() - t < 2.0, f"slow ({time.perf_counter() - t:.2f}s): {c[:30]}"
+    assert sum(os.times()[:4]) - t < 2.0, f"slow ({sum(os.times()[:4]) - t:.2f}s): {c[:30]}"
 print("guard wave-10 regressions: ok")

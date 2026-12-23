@@ -13,6 +13,10 @@
 #   scripts/test-ci-gates.sh is left to CI (sharded there) unless it or scripts/ci-gates.sh changed.
 #   always= (below): whole-tree gates of CI's "cheap" job flag files no test names, so selection by name never reaches them; they run first on every
 #   non-empty --affected run (a violation fails in seconds, before the suites), a changed one is not UNCOVERED, and each is in --list-affected and the receipt (a .py entry runs under python3).
+#   More than PERUN_AFFECTED_MAX changed files (default 2000): matching them one by one grows with files (the 86,000 of one generated commit ran for hours), so nothing is matched; it says so,
+#   selects every ci-tests.d test and scans the whole tree for privacy.
+#   Whole-tree readers: a test not selected otherwise, whose text, or an invoked scripts/test-*.sh / test_*.py, matches tree_rx (a glob, walk, find or
+#   git ls-files rooted at the repo) is selected on every non-empty run, as any changed file can break it; the slow ones in tree_ci are left to CI and named.
 #   Privacy scans only the changed files (the whole tree when a .banlist*.txt, ci-gates.sh or secret_scan.py changed). Not the full
 #   suite, so it never records the last-known-good pointer. It records a kind=affected receipt instead (lkg.record_affected_cli, no CLI subcommand: HEAD, the
 #   working-tree tree hash taken before the suites run, base, each selected suite's rc, overall rc; a failure records too, with the suites
@@ -44,7 +48,7 @@ if [ "$affected" -eq 1 ]; then
     if [ -n "$c" ] && git cat-file -e "$c^{commit}" 2>/dev/null; then base="$c"; break; fi
   done
   [ -n "$base" ] || { echo "affected: NOT RUN (no base)"; exit 0; }  # no base to diff against: never block a push
-  chg="$(mktemp "${TMPDIR:-/tmp}/run-ci-tests.XXXXXX")" tsv="$(mktemp "${TMPDIR:-/tmp}/run-ci-tests.XXXXXX")" pats="$(mktemp "${TMPDIR:-/tmp}/run-ci-tests.XXXXXX")" || exit 1
+  chg="$(mktemp "${TMPDIR:-/tmp}/run-ci-tests.XXXXXX")" tsv="$(mktemp "${TMPDIR:-/tmp}/run-ci-tests.XXXXXX")" || exit 1
   regened=0 post=  # regened=1 from the moment the rebuild below starts; post = the tree it left (hashed here when a signal cut it short)
   unregen() {  # put back every derived file the rebuild changed ($tree → $post) whose bytes are still the rebuild's; idempotent
     local f cur gen; [ "$regened" -eq 1 ] || return 0; regened=0
@@ -59,8 +63,15 @@ if [ "$affected" -eq 1 ]; then
       if git cat-file -e "$tree:$f" 2>/dev/null; then git show "$tree:$f" >"$f"; else rm -f -- "$f"; fi
     done
   }
-  trap 'unregen; rm -f "$chg" "$tsv" "$pats"' EXIT
+  trap 'unregen; rm -f "$chg" "$tsv"' EXIT
   { git -c core.quotepath=false diff --no-renames --name-only -z "$base" && git -c core.quotepath=false ls-files -o --exclude-standard -z; } | LC_ALL=C sort -zu >"$chg" || { echo "run-ci-tests: FAIL --affected: cannot list changed files" >&2; exit 1; }
+  many= max="${PERUN_AFFECTED_MAX:-}"; case "$max" in ''|*[!0-9]*|??????????*) max=2000 ;; *) max=$((10#$max)) ;; esac
+  count="$(tr -cd '\0' <"$chg" | wc -c | tr -d ' ')"
+  if [ "$count" -gt "$max" ]; then  # the per-file loop below and the selection both grow with this count
+    echo "affected: $count changed files, more than $max (PERUN_AFFECTED_MAX): not matching them to tests; selecting every test"
+    many=1 full_privacy=1
+    changed="$(tr '\0' '\n' <"$chg" | grep -xE 'scripts/(test-)?ci-gates\.sh')"$'\n'
+  fi
   pt=()  # changed regular files the privacy scan reads (the tree holds ~90k fixture files: a whole-tree scan takes minutes; CI still scans it all)
   while IFS= read -r -d '' f; do
     case "$f" in *$'\n'*|*$'\t'*) echo "run-ci-tests: FAIL --affected: refusing a changed path with a newline or tab: $f" >&2; exit 1 ;; esac
@@ -69,7 +80,7 @@ if [ "$affected" -eq 1 ]; then
     elif [ -f "$f" ]; then pt+=("$f")
     else echo "run-ci-tests: FAIL --affected: changed path is neither file, symlink nor deleted: $f" >&2; exit 1; fi
     changed="$changed$f"$'\n'
-  done <"$chg"
+  done < <([ -n "$many" ] || cat "$chg")
   [ -n "$changed" ] || { echo "affected: 0 of $(ls scripts/ci-tests.d/*.sh | wc -l | tr -d ' ') tests (no changed files vs $base; nothing to run)"; exit 0; }
 fi
 if [ "$list" -eq 0 ]; then  # (--list-affected is dry: no run dir, no gates)
@@ -97,20 +108,35 @@ sel='scripts/ci-tests.d/*.sh'  # unquoted below: the glob expands (full suite); 
 if [ "$affected" -eq 1 ]; then
   esc() { printf '%s' "$1" | sed -E 's/[].[\\(){}*+?^$|]/\\&/g'; }
   rx() { printf '(^|[^A-Za-z0-9_.-])%s($|[^A-Za-z0-9_.-])' "$(esc "$1")"; }  # whole-name match: no name character on either side
-  # hits TSV FILE...: print the label (column 1) of every "label<TAB>ERE" row whose ERE matches the text of FILE...
-  hits() { local l e t="$1"; shift; while IFS=$'\t' read -r l e; do LC_ALL=C grep -qE -e "$e" -- "$@" && echo "$l"; done <"$t"; }
-  # pick TSV SELF: select each test whose text, or a scripts/test-*.sh / test_*.py it invokes (one level), matches a TSV row
-  # (SELF=1: a changed test selects itself); sets nhit = tests matched; appends the matched labels to hitl
+  # match.py TSV GATES TEST...: for each TEST, "T<TAB>test<TAB>first label" (empty when none) over its text and the scripts/test-* it invokes; then
+  # "H<TAB>label" for every label that matched. A "label<TAB>name" row matches where name stands whole (no name character on either side). One
+  # process for all tests: a grep per test with one pattern per changed file took longer than any timeout at a few hundred files.
+  match_py='import os, re, sys
+def read(p): return open(p, encoding="latin-1", newline="\n").read()  # a CR in a file name is not a line end
+rows = [r.split("\t", 1) for r in read(sys.argv[1]).split("\n") if r]
+whole = [(l, n, re.compile("(?<![A-Za-z0-9_.-])" + re.escape(n) + "(?![A-Za-z0-9_.-])")) for l, n in rows]
+out, hit = [], {}
+for t in sys.argv[3:]:
+    body = read(t)
+    inv = set(re.findall(r"scripts/test[-_][A-Za-z0-9._-]+\.(?:sh|py)", body))
+    texts = [body] + [read(i) for i in sorted(inv) if i != sys.argv[2] and os.path.isfile(i)]
+    labs = [l for l, n, rx in whole if any(n in x and rx.search(x) for x in texts)]
+    hit.update(dict.fromkeys(labs))
+    out.append("T\t%s\t%s" % (t, labs[0] if labs else ""))
+out += ["H\t" + l for l in hit]
+sys.stdout.buffer.write("".join(o + "\n" for o in out).encode("latin-1"))'
+  # pick TSV SELF: select each test match.py gives a label (SELF=1: a changed test selects itself); sets nhit = tests matched; appends the
+  # matched labels to hitl. A matcher that fails ends the run: it must not read as "no test affected".
   pick() {
-    local t i inv lab; nhit=0; cut -f2 "$1" >"$pats"
-    for t in $tests; do
-      inv="$(grep -oE 'scripts/test[-_][A-Za-z0-9._-]+\.(sh|py)' "$t" | sort -u | while read -r i; do if [ -f "$i" ] && [ "$i" != "$gates" ]; then echo "$i"; fi; done)"
-      lab=; if LC_ALL=C grep -qE -f "$pats" -- "$t" $inv; then lab="$(hits "$1" "$t" $inv)"; hitl="$hitl$lab"$'\n'; fi
-      if [ "$2" = 1 ] && grep -qxF "$t" <<<"$changed"; then lab="$t"; hitl="$hitl${t##*/}"$'\n'; fi
+    local k t lab found; nhit=0
+    found="$(python3 -I -c "$match_py" "$1" "$gates" $tests)" || { echo "run-ci-tests: FAIL --affected: cannot match changed files to tests" >&2; exit 1; }
+    while IFS=$'\t' read -r k t lab; do
+      if [ "$k" = H ]; then hitl="$hitl$t"$'\n'; continue; fi
+      if [ "$2" = 1 ]; then case $'\n'"$changed" in *$'\n'"$t"$'\n'*) lab="$t"; hitl="$hitl${t##*/}"$'\n' ;; esac; fi
       [ -n "$lab" ] || continue
       nhit=$((nhit + 1))
-      case " $sel " in *" $t "*) ;; *) sel="$sel $t" why_all="$why_all  ${lab%%$'\n'*}→${t}"$'\n' ;; esac
-    done
+      case " $sel " in *" $t "*) ;; *) sel="$sel $t" why_all="$why_all  ${lab}→${t}"$'\n' ;; esac
+    done <<<"$found"
   }
   tests= total=0 gates=scripts/test-ci-gates.sh sel= why_all= hitl= unc=
   for t in scripts/ci-tests.d/*.sh; do if [ -f "$t" ]; then tests="$tests $t"; total=$((total + 1)); fi; done
@@ -121,9 +147,9 @@ if [ "$affected" -eq 1 ]; then
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     n="${f##*/}"; case "$n" in SKILL.md|ci.yml|README.md|INDEX.md|CHANGELOG.md) n="$f" ;; esac  # ubiquitous basenames: require the repo-relative path
-    printf '%s\t%s\n' "$n" "$(rx "$n")"
+    printf '%s\t%s\n' "$n" "$n"
   done <<<"$changed" >"$tsv"
-  pick "$tsv" 1
+  if [ -n "$many" ]; then sel="$sel$tests"; else pick "$tsv" 1; fi
   # Gates CI's "cheap" job runs on every PR over the whole tree, so no test names the file one of them flags (a line ending in a bare mktemp in
   # comms_lint.py failed CI after a 59/59 affected pass). Seconds each, need no regenerated file; the scripts/ci-tests.d entries are repo-invariant tests (<=1 s) that were the 5 selector misses of a replay of recent per-PR CI failures (10 sampled escapes, 6 resolved; skill_index.py --check does: left to CI).
   always='scripts/test-mktemp-tmpdir.sh scripts/check_section_pointers.py .claude/skills/deep-code-review/scripts/derived_numbers.py scripts/ci-tests.d/tests-wired.sh scripts/ci-tests.d/skill-index-split.sh scripts/ci-tests.d/review-appsec-split.sh scripts/ci-tests.d/perpr-shard-balance.sh scripts/ci-tests.d/wave-ak-mechanisms.sh'
@@ -147,11 +173,21 @@ if [ "$affected" -eq 1 ]; then
     deps="$(LC_ALL=C grep -lsE -e "$(rx "$n")" -e "^[[:space:]]*(import|from)[[:space:]]+$(esc "$stem")([^A-Za-z0-9_]|\$)" -- scripts/*.sh scripts/*.py .claude/skills/*/scripts/*.sh .claude/skills/*/scripts/*.py | grep -vxF "$f")"
     nhit=0
     if [ -n "$deps" ]; then
-      while IFS= read -r d; do printf '%s\t%s\n' "${n}→${d##*/}" "$(rx "${d##*/}")"; done <<<"$deps" >"$tsv"
+      while IFS= read -r d; do printf '%s\t%s\n' "${n}→${d##*/}" "${d##*/}"; done <<<"$deps" >"$tsv"
       pick "$tsv" 0
     fi
     [ "$nhit" -gt 0 ] || unc="${unc}UNCOVERED: $f (no test names it; CI only)"$'\n'
-  done <<<"$changed"
+  done < <([ -n "$many" ] || printf '%s' "$changed")
+  # Whole-tree readers (header). tree_ci: the two slowest (over 60 s each, or needs the network), left to CI.
+  tree_rx='\b(SKILLS|SCRIPTS)\.r?glob\(|(ROOT|REPO)\b[^#=]*\.r?glob\(|\b(ROOT|REPO)\.r?glob\(|os\.walk\((ROOT|REPO)\b|"ls-files"[^#]*cwd=(str\()?(ROOT|REPO)\b|git +(-C +"?\$\{?(ROOT|REPO)\}?"? +)(ls-files|grep)\b|\bfind +"?\$\{?(ROOT|REPO)\}?|"?\$\{?(ROOT|REPO)\}?"?/[A-Za-z0-9_./-]*\*|glob\.glob\(f?"(scripts|\.claude|\.github|docs)\b|"git", "grep"|, *str\((ROOT|REPO)\)\]|ci-gates\.sh"? +(routing|enumeration|size|version)[^|;]* (\.|"\$ROOT")( |\)|$)'
+  tree_ci='scripts/ci-tests.d/conflict-free-prs.bg.sh scripts/ci-tests.d/standards-coverage.sh'
+  # two greps for all of them (not one set per test): the files that match, then the tests that are or invoke one
+  read_tree="$(LC_ALL=C grep -lsE -e "$tree_rx" -- $tests scripts/test[-_]*.sh scripts/test[-_]*.py | grep -vxF "$gates")"
+  for t in $( { grep '^scripts/ci-tests\.d/' <<<"$read_tree"; LC_ALL=C grep -lF -f <(grep -v -e '^$' -e '^scripts/ci-tests\.d/' <<<"$read_tree") -- $tests; } | sort -u); do
+    case " $sel " in *" $t "*) continue ;; esac
+    case " $tree_ci " in *" $t "*) unc="${unc}LEFT TO CI: $t (reads the whole tree; slow)"$'\n'; continue ;; esac
+    sel="$sel $t" why_all="$why_all  whole-tree→${t}"$'\n'
+  done
   echo "affected: $(echo $sel | wc -w | tr -d ' ') of $total tests (selected by: file→test)"
   printf '%s%s' "$why_all" "$unc"
   if [ "$list" -eq 1 ]; then for t in $sel; do echo "selected: $t"; done; exit 0; fi

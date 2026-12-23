@@ -3,7 +3,8 @@
 twins (L056, a bare `pass =` ini key holding letters only, is skipped on purpose: no shape of its own), and scans a 20KB line fast. Tokens are built at
 runtime so no contiguous credential-shaped literal sits in this file. Offline.
 """
-import hashlib, importlib.util, pathlib, time
+import os
+import hashlib, importlib.util, pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("ss", ROOT / "scripts/secret_scan.py")
@@ -47,5 +48,5 @@ DECOY = [
 bad = [(r, t) for r, ts in LIVE.items() for t in ts if r not in ids(t)] + [("decoy", t) for t in DECOY if ids(t)]
 assert not bad, bad
 for pre in ("redis-cli -a ", "password: str = '", "ldap://cn=" , "aws_secret_" "access_key=", "/serv" "ices/T", "DD_API_" "KEY="):
-    t0 = time.time(); ids(pre * (20000 // len(pre))); assert time.time() - t0 < 1.5, pre
+    t0 = sum(os.times()[:4]); ids(pre * (20000 // len(pre))); assert sum(os.times()[:4]) - t0 < 1.5, pre
 print("secret extra rules w8: ok")

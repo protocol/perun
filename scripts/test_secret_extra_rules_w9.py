@@ -3,7 +3,8 @@
 twins, and scans a 20KB line fast; the banlist half's second pass (refilter) no longer reports a csrf_token value (D045), while a plain token still reports.
 Tokens are built at runtime so no contiguous credential-shaped literal sits in this file. Offline.
 """
-import contextlib, hashlib, importlib.util, io, pathlib, tempfile, time
+import os
+import contextlib, hashlib, importlib.util, io, pathlib, tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("ss", ROOT / "scripts/secret_scan.py")
@@ -38,7 +39,7 @@ DECOY = [
 bad = [(r, t) for r, ts in LIVE.items() for t in ts if r not in ids(t)] + [("decoy", t) for t in DECOY if ids(t)]
 assert not bad, bad
 for pre in ('"type": "service_' 'account", ', "MYSQL_" "PWD=", RT):
-    t0 = time.time(); ids(pre * (20000 // len(pre))); assert time.time() - t0 < 1.5, pre
+    t0 = sum(os.times()[:4]); ids(pre * (20000 // len(pre))); assert sum(os.times()[:4]) - t0 < 1.5, pre
 
 
 def refiltered(text):

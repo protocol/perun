@@ -2,7 +2,8 @@
 """Regression pins for secrets wave 12 (held-out-15 blind): snowsql/sshpass/mysql quoted -p, Figma figd_, LaunchDarkly sdk-/mob-, Elastic `ApiKey <b64>`,
 Laravel APP_KEY=base64:, openssl -pass pass:, --passphrase, Terraform variable default, CloudFormation NoEcho Default, ConvertTo-SecureString -AsPlainText,
 named apiToken literals. Tokens built at runtime. Offline."""
-import hashlib, importlib.util, pathlib, time
+import os
+import hashlib, importlib.util, pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("ss", ROOT / "scripts/secret_scan.py")
@@ -57,5 +58,5 @@ bad = [("miss", r, t) for r, ts in LIVE.items() for t in ts if r not in ids(t)] 
 assert not bad, bad
 # 100KB adversarial lines stay fast
 for line in ("sshpass " * 12000, "ConvertTo-SecureString '" + "a" * 100000, "NoEcho: true\n" * 8000, 'variable "x_password" {' + " " * 100000, "ApiKey " + "A" * 100000, "--passphrase " + "a" * 100000, "-pass pass:" * 9000):
-    t0 = time.time(); ids(line); assert time.time() - t0 < 2.0, (line[:30], time.time() - t0)
+    t0 = sum(os.times()[:4]); ids(line); assert sum(os.times()[:4]) - t0 < 2.0, (line[:30], sum(os.times()[:4]) - t0)
 print("secret extra rules w12: ok")

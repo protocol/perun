@@ -101,7 +101,7 @@ if took > 7 or len(scratch) != 1:
 
 def best(blob, f=lambda b: bounded(dg.check, b)):
     f(blob)  # warm up once
-    return min(t1 - t0 for t0, _, t1 in [(time.perf_counter(), f(blob), time.perf_counter()) for _ in range(7)])
+    return min(t1 - t0 for t0, _, t1 in [(time.process_time(), f(blob), time.process_time()) for _ in range(7)])
 
 
 def lex(blob):  # linear baseline measured in-process: the guard's dominant primitive is one shlex pass

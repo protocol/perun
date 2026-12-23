@@ -194,10 +194,10 @@ echo '{"tool_name":"Bash","tool_input":{"command":"git reset --hard"}}' | python
 printf 'destructive-guard-allow: git reset --hard\n' >"$W/CLAUDE.md"
 echo '{"tool_name":"Bash","tool_input":{"command":"git reset --hard"}}' | CLAUDE_PROJECT_DIR="$W" DCR_OWNER_EMAIL=owner@example.com python3 "$G" 2>/dev/null; [ $? -eq 2 ]; ok $? "no grant mechanism: a CLAUDE.md allow line does not unblock"
 py <<'PY'; ok $? "B64EXEC is not a ReDoS; kubectl delete skips option values"
-import time
+import os
 B64 = "Zm9vYmFyYmF6cXV4cXV1eHF1dXV4"
 for c in ("sh " * 5000 + "$(" * 5000, "$(" * 2000 + "echo " + B64 + " | base64 -d" + ")" * 2000, "sh " * 5000 + "eval $(echo " + B64 + " | base64 -d)"):
-    t = time.time(); r = chk(c); assert time.time() - t < 0.5, time.time() - t
+    t = sum(os.times()[:4]); r = chk(c); assert sum(os.times()[:4]) - t < 0.5, sum(os.times()[:4]) - t
 assert chk("eval $(echo " + B64 + " | base64 -d)") and chk("$(" * 2000 + "eval $(echo " + B64 + " | base64 -d)"), "B64EXEC must still block"
 assert chk("kubectl delete -n foo ns bar") and chk("kubectl delete --namespace=foo namespace bar")
 assert chk("kubectl delete -l a=b -n x ns bar")

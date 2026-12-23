@@ -4,7 +4,8 @@ twins, and scans a 20KB line fast. Skipped on purpose: L029 (a service-account p
 L038 (a sed replacement into a conf file) and L056 (a bare string argument to Session::new) have no shape of their own. Tokens are built at runtime
 with each credential-shaped literal split by a helper, so no contiguous token sits in this file. Offline.
 """
-import hashlib, importlib.util, pathlib, time
+import os
+import hashlib, importlib.util, pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("ss", ROOT / "scripts/secret_scan.py")
@@ -53,5 +54,5 @@ bad += [("twin", t) for t in ("recaptcha_secret_key = 6Le" + tok("d0", 37), "SIT
 assert not bad, bad
 # bounded: no ReDoS on 20KB lines of each rule's trigger text
 for pre in ("mysql -p", "ansible_become_pass: ", "?access_token=", '<add key="', "<password>", "$config['", "ansible-" * 500 + "x"):
-    t0 = time.time(); ids(pre * (20000 // len(pre))); assert time.time() - t0 < 1.5, pre
+    t0 = sum(os.times()[:4]); ids(pre * (20000 // len(pre))); assert sum(os.times()[:4]) - t0 < 1.5, pre
 print("secret extra rules w6: ok")
