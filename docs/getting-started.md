@@ -36,8 +36,10 @@ cd perun && shasum -a 256 -c SHA256SUMS   # Linux: sha256sum -c SHA256SUMS
 ./install.sh /path/to/your/project                   # review only (the default)
 ```
 
-Release tags lag the main branch, so this clones main; run `git rev-parse HEAD` and record the commit you reviewed. The checksum file ships in the same repository, so it catches a damaged copy, not a malicious one. Every
-line of the checksum output should end in `OK`.
+Release tags lag the main branch, so this clones main; run `git rev-parse HEAD` and record the commit you reviewed. The checksum file ships in the same repository, so it catches a damaged copy, not a malicious one. `SHA256SUMS`
+is rebuilt at each release: on a release commit every line ends in `OK`, and a
+`FAILED` there means stop. On main, a file changed since the last release prints
+`FAILED`.
 
 The default install copies `deep-code-review` into `.claude/skills/`,
 `.cursor/skills/`, and `.agents/skills/` of your project and creates or updates
@@ -77,17 +79,25 @@ Open the project in your agent and ask in plain words, or use the slash command
 where your agent supports one:
 
 ```
-run a deep code review DIFF origin/main    # just the changes on this branch
 /deep-code-review FILE src/auth.ts         # named files
 /deep-code-review FULL                     # the whole repository
+run a deep code review DIFF origin/main    # agents without /code-review: this branch's changes
 ```
 
-Start with `DIFF` or `FILE`: they read less and cost less than `FULL`. The
+In Claude Code, review a diff or pull request with `/code-review`
+([why](../README.md)). Use `FULL` for the whole repository; it reads and costs
+more than `FILE`. The typed `/perun:` commands exist only with the plugin
+([README](../README.md)). The
 agent first prints a short block stating the scope, the exact commit it pinned,
 and the project type, then works through the phases. You get a short summary
 in chat; the full findings table goes outside the repo unless you ask for it in
 a `code-review/` folder. A worked example:
 [`example-review-report.md`](example-review-report.md).
+
+**Audit many repositories:** start with the [org repo inventory](../.claude/skills/deep-code-review/references/tool-hub.md#org-repo-inventory-own-script-not-run-by-review_checkssh);
+the batch audit is described in the same section. For private repositories it reads
+`ORG_AUDIT_TOKEN`. The [settings audit](../.claude/skills/deep-code-review/references/tool-hub.md#repo-settings-own-script-not-run-by-review_checkssh) needs
+`install.sh --with-delivery`.
 
 ## 4. Update or remove
 

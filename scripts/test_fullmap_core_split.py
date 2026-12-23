@@ -25,6 +25,7 @@ REWORDED = {  # old line -> file that must hold its replacement start
     "6. **Rank ruthlessly.** Severity rubric below. Never bury a Critical under Nits.":('full-map-principles.md', '6. **Rank ruthlessly.** Severity rubric in `full-map.md`. Never bury a Critical under Nits.'),
     "| T | Multi-tenancy & isolation | `domain-t.md` (when one deployment serves multiple tenants) |": ('full-map.md', '| T | Multi-tenancy & isolation | `domain-t.md` (multi-tenant; Prisma: `tenant_scope_check`) |'),
     "`scripts/validate_status_claims.py`.": ('full-map-report.md', '  `scripts/validate_status_claims.py`; every findings claim for a mode (security, perf, a11y, privacy, reliability, correctness, ux) has a `mode: ran (N files)` or `mode: NOT RUN (reason)` entry.'),
+    "blast-radius 🚩: method = `compact-mode.md` only. Read no other reference or `INDEX.md`; run": ('full-map.md', '🚩 or high stakes: method=`compact-mode.md` only. Read no other reference or `INDEX.md`; run'),
 }
 # Narrowed lazy-load triggers: the broad "before any write, fix or fan-out" trigger must not return.
 TRIGGERS = (

@@ -251,6 +251,7 @@ Sequence the findings **already listed above** by what to do for the current
 ## Standards imprint (Phase 6, if opted in)
 - <what was added/merged into AGENTS.md (and peer pointers) / gates / templates,
   or "not requested">
+```
 
 ## Human-readable report (default out-of-tree; in-repo on request)
 
@@ -282,7 +283,7 @@ committed report (`feature/<redacted>`, "the client-integration branch") and kee
 the raw branch/PR triage in the session output, which is not committed. After
 writing, run the project's privacy/name gate over this file (Phase 5).
 
-Template for `code-review/review-YYYY-MM-DD.md`:
+Template `code-review/review-YYYY-MM-DD.md`:
 
 ```
 # Code review — <project>, <date>

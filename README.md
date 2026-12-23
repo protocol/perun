@@ -10,7 +10,7 @@ To review a diff or PR, run Claude Code's `/code-review`. On 22 public cases (20
 higher strict recall than Perun, 0.818 against 0.591 (Perun minus `/code-review` -0.227, interval -0.409 to -0.045);
 verified precision and F1 were ties; Perun cost $0.047 per case against $0.063. Use Perun for whole-repo audits and its
 domain checklists (security, data, CI, privacy); that value is not benchmarked (a 3-case security smoke, 2026-12-12, 1 run each, strict-regex scoring, anecdotal: hits `/code-review` 2, Perun 1, `/security-review` 1, which saw an empty diff in 2 of 3 calls; Perun cost 1.88x `/code-review`; the 20-case main run was not started). An older 34-case run (2026-10-12) had
-equal recall and verified precision 0.839 against 0.336. Directional evidence, not proof.
+equal verifier recall (0.529), lower strict recall (0.647 against 0.735) and verified precision 0.839 against 0.336. Directional evidence, not proof.
 On 3 small diffs (2026-12-11, `claude-sonnet-5-5`) `/deep-code-review`'s hand-off to `code-review` cost 2.16x `/code-review` alone; its native path cost 1.52x and missed 1 reference bug that a fresh `/code-review` run found (3 cases, 1 run each, 2026-12-12).
 
 **Install as a Claude Code plugin (fastest, no download):**
@@ -21,7 +21,9 @@ On 3 small diffs (2026-12-11, `claude-sonnet-5-5`) `/deep-code-review`'s hand-of
 ```
 
 The plugin installs every skill, while `install.sh` ([other ways](#other-hosts-and-installsh)) defaults to review-only.
-Then ask your agent: `run a deep code review DIFF origin/main`.
+Then ask your agent: `run a deep code review FULL` (the whole repository; it reads and costs more than a diff
+review). With the plugin you can also type `/perun:review`, `/perun:deliver`, `/perun:idea`, `/perun:critic`,
+`/perun:council`, `/perun:cost-retro`, `/perun:perun` or `/perun:perun-run`.
 
 ## What you get
 
@@ -76,7 +78,7 @@ Inbound webhook accepts unsigned body
 - **Against a plain prompt, a borderline gain.** 39 cases: recall 0.487 against 0.385 (+0.103, interval 0.000 to +0.231, lower end 0). [Tables](.claude/skills/deep-code-review/scripts/fixtures/bench-results.md)
 - **Against `/code-review`, it loses strict recall (2026-12-07).** 22 cases: 0.591 against 0.818 (-0.227, interval -0.409 to -0.045); precision, F1 tie.
 - **Ties.** On `claude-opus-5-5`, F1 0.777 against 0.772 for a plain prompt (interval -0.051 to +0.061). With tools, 50 cases: 0.601 against 0.563 (interval -0.006 to +0.086). Against three other review skills, 37 cases: 0.442 against 0.430, 0.451 and 0.422. [Rivals](docs/perun-vs-rivals.md#review-results-first-published-in-the-readme), [capability matrix](docs/capability-matrix.md).
-- **A caught bug costs more.** 22 patch-only cases: $0.093 per caught bug (review calls only) against $0.030 for the Anthropic toolkit reviewer, 3.1 times. Against that toolkit, Perun's edge is fewer false alarms, not a cheaper bug. [Cost](docs/review-cost-per-recall.md).
+- **A caught bug costs more.** 22 patch-only cases: $0.093 per caught bug (review calls only) against $0.030 for the Anthropic toolkit reviewer, 3.1 times. False alarms per case were the same (0.50). [Cost](docs/review-cost-per-recall.md).
 - **Large changes need spend, not a smarter reviewer.** 78 ranges: one pass found 31% with or without Perun; five passes 47%, chunked 46%, both 58%. [Details](docs/perun-vs-rivals.md#review-results-first-published-in-the-readme).
 - **Tokens and safety.** Instructions read before each review shrank by [19%](CHANGELOG.md). The sandbox advice's effect ([host safety](docs/host-safety.md)), time saved and money saved are not measured, so none is claimed ([leaders](docs/for-leaders.md)).
 
@@ -91,7 +93,7 @@ You need `git`, a terminal and an AI coding agent such as Claude Code or Cursor 
 - **Gemini CLI:** `gemini extensions install https://github.com/protocol/perun` (loads `AGENTS.md` as context only; not smoke-tested, the CLI is not installed here).
 - **GitHub Copilot CLI:** `copilot plugin marketplace add protocol/perun`; Copilot also reads the shipped `.claude-plugin/marketplace.json` (not smoke-tested).
 
-Script install. It copies text files only, with no admin rights, and adds files only inside your project's `.claude`, `.cursor` and `.agents` folders ([`install.sh`](install.sh)).
+Script install. It copies text files only, with no admin rights, and adds files inside your project's `.claude`, `.cursor` and `.agents` folders and a marked block in `AGENTS.md` ([`install.sh`](install.sh)).
 
 1. **Download Perun:** `git clone --depth 1 https://github.com/protocol/perun.git`
 2. **Install it into your project:** `perun/install.sh /path/to/your/project`
