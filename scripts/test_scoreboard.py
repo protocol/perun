@@ -55,6 +55,22 @@ class Scoreboard(unittest.TestCase):
         self.assertIn("2 narrative-only wins", head)
         self.assertIn("1 win not confirmed as outcome", head)
 
+    def test_lost_outcome_benches_have_rows(self):
+        rows = {(r["feature"].split(" (")[0], r["rival"].split(" (")[0]): r for r in sb.outcome_bench_rows()}
+        self.assertEqual({k: r["v"] for k, r in rows.items()}, {
+            ("growth-analytics", "marketingskills analytics and ab-testing"): "loss", ("idea-critic", "gstack plan-ceo-review"): "loss",
+            ("Status reports", "obra/superpowers"): "loss", ("Status reports", "addyosmani/agent-skills"): "not a win",
+            ("business-ops", "marketingskills pricing"): "not a win"})
+        # prompt + completion, as in the other rows; growth-analytics publishes no prompt tokens
+        self.assertEqual([r["tok"] for r in rows.values()], [sb.U, "0.22x", "0.93x", "0.46x", "0.87x"])
+        page = sb.build()
+        self.assertIn("-0.044 [-0.088, -0.002]", page)
+        self.assertIn("rival minus Perun +0.04 [-0.16, +0.24]", page)
+        self.assertTrue(all(r["q"] in page for r in sb.key_rows()))
+        self.assertIn("-0.250 [-0.380, -0.130], n=36", page)
+        sb.verify(sb.outcome_bench_rows() + sb.key_rows())
+        self.assertEqual([r["v"] for r in sb.key_rows()], [sb.NV] * 3)  # a pass count with no interval never becomes a win
+
     def test_h8_is_narrative_only(self):
         rows = sb.h8_rows()
         self.assertTrue(rows)
