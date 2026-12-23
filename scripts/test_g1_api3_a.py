@@ -4,6 +4,7 @@
 Inline tempdir fixtures (fictional names): >=4 seeded positives flagged at the seeded line, >=4 negatives clean.
 Rules are not edited to fit the seeds. A missing semgrep skips, never passes.
 """
+# semgrep-live-test
 import sys
 import unittest
 from pathlib import Path

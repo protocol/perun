@@ -4,6 +4,8 @@ params.length, n + 1, i * 2 + 1, args.push(x)), a quoted identifier (ident()/quo
 are not reported, while a value spliced into the SQL text still is. Fixtures use `// ruleid:` / `// ok:` (the NEXT line must / must not
 be a finding); all names are fictional. RULES=<dir|file> checks another copy. Without semgrep the live part prints SKIP and the
 offline regex check still runs."""
+# semgrep-live-test
+import sys
 import json, os, re, shutil, subprocess, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -61,6 +63,8 @@ if shutil.which("semgrep"):
     got = {x["start"]["line"] for x in r["results"] if x["check_id"].endswith(ID)}
     assert got == want, ("unexpected", sorted(got - want), "missed", sorted(want - got))
 else:
+    if os.environ.get("REQUIRE_SEMGREP") == "1":
+        sys.exit("FAIL: REQUIRE_SEMGREP=1 but semgrep is not installed")
     print("SKIP: semgrep not installed; the live fixture check did not run, the offline regex check below does")
 # Offline: the interpolation regex ($X) in both query shapes skips the safe forms and keeps the data forms (semgrep anchors at the start, like re.match).
 SRC = open(RULES if os.path.isfile(RULES) else os.path.join(RULES, "js.yml")).read()

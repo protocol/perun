@@ -5,8 +5,10 @@ perun.js.cors-credentials-any-origin (js.yml).
 Fixtures are annotated like semgrep's own tests: a `// ruleid: <id>` comment marks the NEXT line as a required finding, an
 `// ok: <id>` comment marks the next line as one that must stay clean, and every unannotated line must stay clean too (so must a
 copy of each fixture under a test path). All names and values are fictional. RULES=<dir> checks another copy of the rules (used to
-show the cases fail without them). The live check needs semgrep and prints SKIP without it (CI installs none); the offline checks
+show the cases fail without them). The live check needs semgrep and prints SKIP without it (CI sets REQUIRE_SEMGREP=1, which fails instead); the offline checks
 always run. Plain asserts."""
+# semgrep-live-test
+import sys
 import json, os, re, shutil, subprocess, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -616,7 +618,8 @@ if shutil.which("semgrep"):
             os.makedirs(os.path.dirname(os.path.join(d, p)), exist_ok=True)
             open(os.path.join(d, p), "w").write(body)
         env = dict(os.environ, HOME=d, SEMGREP_USER_HOME=d)
-        run = subprocess.run(["semgrep", "--config", RULES, "--metrics=off", "--disable-version-check", "--json", "--quiet", "--", *FILES, *SKIPPED],
+        # --timeout 60: the default 5 s per rule and file is wall-clock time, so a busy computer fails this on tiny fixtures
+        run = subprocess.run(["semgrep", "--config", RULES, "--metrics=off", "--disable-version-check", "--json", "--quiet", "--timeout", "60", "--", *FILES, *SKIPPED],
                              capture_output=True, text=True, env=env, cwd=d)
         r = json.loads(run.stdout)
     assert not r["errors"], r["errors"]
@@ -628,10 +631,12 @@ if shutil.which("semgrep"):
     want = {(p, ln, rid) for p, body in FILES.items() for ln, rid in annotated(body, "ruleid")}
     assert got == want, ("unexpected", sorted(got - want), "missed", sorted(want - got))
 else:
+    if os.environ.get("REQUIRE_SEMGREP") == "1":
+        sys.exit("FAIL: REQUIRE_SEMGREP=1 but semgrep is not installed")
     print("SKIP: semgrep not installed; the live fixture check did not run, the offline checks below do")
 
 # Offline: ids, severities, shared test-path exclusions, and the regexes (semgrep anchors metavariable-regex at the start,
-# as Python's re.match does) that carry the precision. CI installs no semgrep, so each guard the live fixtures prove is
+# as Python's re.match does) that carry the precision. A run without semgrep skips the live part, so each guard the live fixtures prove is
 # pinned here too: dropping one fails this file even when the live part is skipped.
 JS = open(os.path.join(RULES, "js.yml")).read()
 block = lambda rid: JS.split(f"- id: {rid}\n")[1].split("\n- id:")[0]

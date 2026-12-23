@@ -1661,9 +1661,22 @@ rules:
   severity: WARNING
   message: A field of a third-party or internal API response reaches a SQL string, file path, outbound URL or shell command unvalidated. Validate the type, shape and allowed values of response data first, and bind SQL parameters. A SQL string built by template interpolation or concatenation and passed to query(), raw() or $queryRawUnsafe/$executeRawUnsafe is left to perun.js.raw-sql-concat (CWE-89), so it goes unreported here wherever that rule skips it (allow-listed values, migration files). Known limit, only flows inside one file are followed, so a response read in one file and used in another is not reported.
   pattern-sources:
-  - pattern-either:
+  # Exact, so the response body is the source and the URL passed to its own fetch() is not. Both spellings are needed:
+  # semgrep 1.190.0 reads `await (x).json()` as a call to a function named await, so the plain form does not match inside
+  # the awaited one there; it does in 1.172.0.
+  - exact: true
+    pattern-either: &fetch_body
+    - pattern: await (await fetch(...)).json()
+    - pattern: await (await fetch(...)).text()
     - pattern: (await fetch(...)).json()
     - pattern: (await fetch(...)).text()
+  # An exact source keeps only the outermost of nested matches, so a body read inside the arguments of another fetch() needs
+  # its own.
+  - exact: true
+    patterns:
+    - pattern-either: *fetch_body
+    - pattern-inside: fetch(...)
+  - pattern-either:
     - pattern: (await axios(...)).data
     - patterns:
       - pattern: '{ ..., data: $D, ... } = await axios(...)'
@@ -1756,9 +1769,9 @@ rules:
         - metavariable-regex:
             metavariable: $P
             regex: '^(?:json|text|data|body)$'
-        - metavariable-regex:
+        - metavariable-regex: &awaited_call  # in `return await (await fetch(u)).json()` semgrep 1.190.0 binds $R with the outer await
             metavariable: $R
-            regex: '(?s)^\(?\s*await\s+(?:fetch\(|(?:axios|got|(?:.*\.)?\w*(?i:client|session|api|instance)\w*)\.\w+\()'
+            regex: '(?s)^(?:await\s*)?\(?\s*await\s+(?:fetch\(|(?:axios|got|(?:.*\.)?\w*(?i:client|session|api|instance)\w*)\.\w+\()'
       - patterns:
         - pattern-inside: |
             function $F(...) {
@@ -1826,9 +1839,7 @@ rules:
         - metavariable-regex:
             metavariable: $P
             regex: '^(?:json|text|data|body)$'
-        - metavariable-regex:
-            metavariable: $R
-            regex: '(?s)^\(?\s*await\s+(?:fetch\(|(?:axios|got|(?:.*\.)?\w*(?i:client|session|api|instance)\w*)\.\w+\()'
+        - metavariable-regex: *awaited_call
       - patterns:
         - pattern-inside: |
             const $F = async (...) => {
@@ -1908,9 +1919,7 @@ rules:
         - metavariable-regex:
             metavariable: $P
             regex: '^(?:json|text|data|body)$'
-        - metavariable-regex:
-            metavariable: $R
-            regex: '(?s)^\(?\s*await\s+(?:fetch\(|(?:axios|got|(?:.*\.)?\w*(?i:client|session|api|instance)\w*)\.\w+\()'
+        - metavariable-regex: *awaited_call
       - patterns:
         - pattern-inside: |
             class $C {
@@ -1999,9 +2008,7 @@ rules:
         - metavariable-regex:
             metavariable: $P
             regex: '^(?:json|text|data|body)$'
-        - metavariable-regex:
-            metavariable: $R
-            regex: '(?s)^\(?\s*await\s+(?:fetch\(|(?:axios|got|(?:.*\.)?\w*(?i:client|session|api|instance)\w*)\.\w+\()'
+        - metavariable-regex: *awaited_call
       - patterns:
         - pattern-inside: |
             class $C {
@@ -2638,7 +2645,7 @@ rules:
       - metavariable-regex: {metavariable: $M, regex: '^[A-Z][A-Z0-9_]*$'}
   - metavariable-regex: *sql_receiver  # anchored at perun.js.unsafe-api-consumption's hand-off, so the two rules hand off exactly the same receivers
   paths:
-    exclude: ["test", "tests", "__tests__", "spec", "fixtures", "mocks", "__mocks__", "e2e", "migrations/[0-9]*", "alembic/versions", "*.test.*", "*.spec.*"]
+    exclude: ["test", "tests", "__tests__", "spec", "fixtures", "mocks", "__mocks__", "e2e", "**/migrations/[0-9]*", "**/alembic/versions", "*.test.*", "*.spec.*"]
 - id: perun.js.orm-where-unchecked-input
   languages: [javascript, typescript]
   severity: WARNING
@@ -2882,4 +2889,4 @@ rules:
             ...
             function $H(...) { ... }
   paths:
-    exclude: ["test", "tests", "__tests__", "spec", "fixtures", "mocks", "__mocks__", "e2e", "*.test.*", "*.spec.*", "pages/api"]
+    exclude: ["test", "tests", "__tests__", "spec", "fixtures", "mocks", "__mocks__", "e2e", "*.test.*", "*.spec.*", "**/pages/api"]

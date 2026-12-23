@@ -3,6 +3,7 @@
 (CWE-639, LLM08:2025). Fixtures use `# ruleid: <id>` / `// ruleid: <id>` (next line must be a finding of that id) and `ok: <id>` (next
 line must stay clean). Every rule has a positive case and a clean twin; the live check also runs the JS fixture as .ts. Live check needs
 semgrep and prints SKIP without it. Fictional names only; the key-shaped literal is assembled at run time. RULES=<dir> checks another copy."""
+# semgrep-live-test
 import json, os, re, shutil, subprocess, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

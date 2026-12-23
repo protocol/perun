@@ -5,8 +5,10 @@ Fixtures are annotated like semgrep's own tests: a `# ruleid: <id>` comment mark
 `# ok: <id>` comment marks the next line as one that must stay clean, and every unannotated line must stay clean too (so
 must a copy of the workflow text outside the scanned paths). All names, users and values are fictional. RULES=<file|dir>
 checks another copy of the rules (used to show the cases fail without gha.yml). The live check needs semgrep (run offline,
-one job) and prints SKIP without it (CI installs none); the offline checks replay the rule's own regexes with Python's re
+one job) and prints SKIP without it (CI sets REQUIRE_SEMGREP=1, which fails instead); the offline checks replay the rule's own regexes with Python's re
 and always run. Plain asserts."""
+# semgrep-live-test
+import sys
 import json, os, re, shutil, subprocess, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -189,10 +191,12 @@ if shutil.which("semgrep"):
     want = {(p, ln) for p, b in FILES.items() for ln in annotated(b, "ruleid")}
     assert got == want, ("unexpected", sorted(got - want), "missed", sorted(want - got))
 else:
+    if os.environ.get("REQUIRE_SEMGREP") == "1":
+        sys.exit("FAIL: REQUIRE_SEMGREP=1 but semgrep is not installed")
     print("SKIP: semgrep not installed; the live fixture check did not run, the offline checks below do")
 
 # Offline: structural pins on the rule text, then the rule's own three regexes replayed with Python's re over every fixture
-# (the same PCRE subset in both engines). CI installs no semgrep, so dropping a guard (the comment-line skip, the step and job
+# (the same PCRE subset in both engines). A run without semgrep skips the live part, so dropping a guard (the comment-line skip, the step and job
 # boundary, a name hint, an operand form) fails this file even when the live part is skipped.
 SRC = open(RULES if os.path.isfile(RULES) else os.path.join(RULES, "gha.yml")).read()
 assert SRC.count("\n- id: ") == 1 and f"\n- id: {RID}\n" in SRC and "\n  severity: WARNING\n" in SRC

@@ -10,6 +10,7 @@ statement, so its annotation sits above that statement; the taint rules (Python,
 rows only across tools, so no other bundled rule of the class (CWE-434, or no cwe metadata and "upload" in its id) may report on a required line.
 All names are fictional. RULES=<dir> checks another copy of the rules. The live check needs semgrep:
 it prints SKIP and exits 0 without it, unless REQUIRE_SEMGREP=1, which fails instead. The offline pins always run. Plain asserts."""
+# semgrep-live-test
 import json, os, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

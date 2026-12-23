@@ -7,7 +7,9 @@ the NEXT line as a required finding, an `ok: <id>` comment marks the next line a
 unannotated line must stay clean too (so must a copy of a fixture under a test path or a test-runner config name). All names and
 values are fictional.
 RULES=<dir> checks another copy of the rules (used to show the cases fail without them). The live check needs semgrep and
-prints SKIP without it (CI installs none); the offline checks always run. Plain asserts."""
+prints SKIP without it (CI sets REQUIRE_SEMGREP=1, which fails instead); the offline checks always run. Plain asserts."""
+# semgrep-live-test
+import sys
 import json, os, re, shutil, subprocess, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -397,10 +399,12 @@ if shutil.which("semgrep"):
     want = {(p, ln, rid) for p, body in FILES.items() for ln, rid in annotated(body, "ruleid")}
     assert got == want, ("unexpected", sorted(got - want), "missed", sorted(want - got))
 else:
+    if os.environ.get("REQUIRE_SEMGREP") == "1":
+        sys.exit("FAIL: REQUIRE_SEMGREP=1 but semgrep is not installed")
     print("SKIP: semgrep not installed; the live fixture check did not run, the offline checks below do")
 
 # Offline: ids, severities, shared test-path exclusions, and the regexes (semgrep anchors metavariable-regex at the start,
-# as Python's re.match does) that carry the precision. CI installs no semgrep, so each guard the live fixtures prove is
+# as Python's re.match does) that carry the precision. A run without semgrep skips the live part, so each guard the live fixtures prove is
 # pinned here too: dropping one fails this file even when the live part is skipped.
 JS, PY = (open(os.path.join(RULES, f)).read() for f in ("js.yml", "py.yml"))
 block = lambda src, rid: src.split(f"- id: {rid}\n")[1].split("\n- id:")[0]
