@@ -1120,7 +1120,8 @@ FX["apps/g-ident/proxy.ts"] = gate(
 DEPKW = ("user", "auth", "token", "current", "bearer", "jwt", "api_key", "apikey", "verify", "login")  # one FastAPI route per Depends keyword
 FX["api/deps.py"] = "from fastapi import Depends, FastAPI\n\napp = FastAPI()\n" + "".join(
     '\n\n@app.post("/d-%s")\ndef d_%s(x=Depends(f_%s_dep)):\n    return 1\n' % (k, k, k) for k in DEPKW)
-GOLD += [("api/deps.py", '@app.post("/d-%s")' % k, "INFO: POST /d-%s auth=Depends(f_%s_dep)" % (k, k)) for k in DEPKW]
+GOLD += [("api/deps.py", '@app.post("/d-%s")' % k, "INFO: POST /d-%s auth=Depends(f_%s_dep)" % (k, k)) for k in DEPKW if k != "verify"]
+GOLD.append(("api/deps.py", '@app.post("/d-verify")', "MED: POST /d-verify auth=Depends(f_verify_dep); a name that says nothing about who calls: check it once"))  # an unknown verify dependency is a lead
 
 JSID = ("getServerSession", "getSession", "getToken", "getAuth", "auth", "currentUser", "getUser", "getCurrentUser", "requireAuth", "requireAuthLevel", "requireUserRole",
         "requireSessionX", "requireLoginX", "requireAdminX", "requireMemberX", "requireAccountX", "requireViewerX", "requirePrincipalX", "withAuth", "authMiddleware", "authGuard", "authenticate", "authenticateUser", "authorize", "authorizeRole",
@@ -1682,7 +1683,7 @@ MUTANTS = [
     *each(r"ensure(?:Auth|LoggedIn)\w*", "(?:", ")", "|"),
     (r"require(?:Auth|User|Session|Login|Admin|Member|Account|Viewer|Principal)\w*", r"require(?:Auth|User|Session|Login|Admin|Member|Account|Viewer|Principal)"),
     (r"ensure(?:Auth|LoggedIn)\w*", r"ensure(?:Auth|LoggedIn)"),
-    (r"authenticate\w*", "authenticate"), (r"authorize\w*", "authorize"), (r'verify\w*"', 'verify"'), (r'get_current_\w+"', 'get_current_"'),
+    (r"authenticate\w*", "authenticate"), (r"authorize\w*", "authorize"), (r'r")\w*"', r'r")"'), (r'get_current_\w+"', 'get_current_"'),
     # CALL / USE: a called or bare identity name, not the tail of a longer name or an object key
     (r"(?<![\w$])(%s)\(", r"(?<![\w])(%s)\("), (r"(?<![\w$])(%s)\(", r"(%s)\("), (r"(?<![\w$])(%s)\(", r"(?<![\w$])(%s)"),
     (r"(?<![\w$])(%s)\b(?!:)", r"(?<![\w])(%s)\b(?!:)"), (r"(?<![\w$])(%s)\b(?!:)", r"(%s)\b(?!:)"),
@@ -1695,9 +1696,9 @@ MUTANTS = [
     (r'(?!\.(?:%s|route)\()" % (ID, H))', r'(?!\.route\()" % ID)'),
     # DEP: Depends/Security with an identity-looking dependency
     (r"(?:Depends|Security)", "Depends"), (r"(?:Depends|Security)", "Security"),
-    (r"\(\s*[\w.]*(?:user", r"\([\w.]*(?:user"), (r"\(\s*[\w.]*(?:user", r"\(\s*(?:user"),
+    (r"[\w.]*(?:user", r"(?:user"), (r"\(\s*(?!(?-i", r"\((?!(?-i"),
     *each(r"(?:user|auth|token|current|bearer|jwt|api_?key|verify|login)", "(?:", ")", "|"),
-    (r"api_?key", "api_key"), (r"api_?key", "apikey"),
+    ("jwt|api_?key", "jwt|api_key"), ("jwt|api_?key", "jwt|apikey"),
     (r'login)\w*", re.I)', r'login)", re.I)'), (r'login)\w*", re.I)', r'login)\w*")'),
     # REQ: the request's user, not a mere import of the name
     (r'"\b((?:req', r'"((?:req'), (r'g\.user)\b")', r'g\.user)")'),
@@ -1756,7 +1757,7 @@ MUTANTS = [
     *each(r"(?:express|Router|Hono|Fastify|fastify|Elysia)", "(?:", ")", "|"),
     (r"=\s*(?:await\s+)?(?:new\s+)?(?:express", r"=\s*(?:new\s+)?(?:express"), (r"(?:await\s+)?(?:new\s+)?(?:express", r"(?:await\s+)?(?:express"), (r"\b(\w+)\s*(?::[^=\n]+)?=\s*(?:await", r"\b(\w+)\s*=\s*(?:await"),
     (r"""\b(\w+)\s*(?::[^=\n]+)?=\s*(?:[Ff]astify""", r"""\b(\w+)\s*=\s*(?:[Ff]astify"""), (r"=\s*(?:await\s+)?(?:require|import)", r"=\s*(?:require|import)"),
-    (r"^([ \t]*)@", r"^()@"), (r"@\w+\.(%s|route)", r"@\w\.(%s|route)"), (r'(%s|route)\(" % H, re.M)', r'(%s)\(" % H, re.M)'),
+    (r"^([ \t]*)@", r"^()@"), (r"@\w+\.(%s|route", r"@\w\.(%s|route"), (r'(%s|route|api_route)\(" % H, re.M)', r'(%s|api_route)\(" % H, re.M)'),
     (r'" % H, re.M)', r'" % H)'),
     (r"(?:%s|all)[(<]|use", r"(?:%s)[(<]|use"), (r"(?:%s|all)[(<]|use", r"(?:%s|all)\(|use"), (r"(?:%s|all)[(<]|use", r"(?:%s|all)[<]|use"), (r'|use server"', '"'),
     # pymask
@@ -1765,7 +1766,7 @@ MUTANTS = [
     ("(CALL, DECO, DEP, REQ)", "(DECO, DEP, REQ)"), ("(CALL, DECO, DEP, REQ)", "(CALL, DEP, REQ)"),
     ("(CALL, DECO, DEP, REQ)", "(CALL, DECO, REQ)"), ("(CALL, DECO, DEP, REQ)", "(CALL, DECO, DEP)"),
     ("((USE,) if bare else ())", "()"), ("((USE,) if bare else ())", "(USE,)"),
-    ("min(hits)[1]", "hits[0][1]"), ("min(hits)[1]", "max(hits)[1]"),
+    ("min(hits)", "hits[0]"), ("min(hits)", "max(hits)"),
     ("if rx is DEP else x.group(1)", "if rx is CALL else x.group(1)"),
     ('re.sub(r"\\s+", "", x.group(0)) + ")"', 'x.group(0) + ")"'),
     # tok
@@ -1910,7 +1911,7 @@ MUTANTS = [
     (r"|^export\s+const\s+(\w+)\s*=\s*async\b", r"|^export\s+const\s+(\w+)\s*=\s*"),
     ("hide = gone + list(fn.values())", "hide = gone"), ("hide = gone + list(fn.values())", "hide = list(fn.values())"),
     ("mod = ident(blank(m, hide))", "mod = ident(m)"),
-    ("+ [(mod, False)]", ""), ("+ [(mod, False)]", "+ [(mod, True)]"),
+    ("+ [(None if pos in inner else mod, False)]", ""), ("+ [(None if pos in inner else mod, False)]", "+ [(mod, True)]"),
     ('for a, b in spans + [fn[w] for w in sorted(set(re.findall(r"[\\w$]+", own))) if w in fn]]', "for a, b in spans]"),
     ("tok(mk[a:b])", "tok(m[a:b])"), ("ident(m[a:b])", "ident(m[a:b], True)"),
     ("u[0] == rcv and u[1] < pos and", "u[1] < pos and"), ("u[0] == rcv and u[1] < pos and", "u[0] == rcv and"),
@@ -2073,13 +2074,13 @@ MUTANTS = [
     ('m in ("GET", "ANY")', 'm in ("GET",)'), ('m in ("GET", "ANY")', 'm in ("ANY",)'), ('m in ("GET", "ANY")', 'm in ("GET", "ANY", "POST")'),
     ("        return 0\n    rows, files =", "        return 1\n    rows, files ="),
     (' and (r[0], r[1]) not in FWDROWS)', ')'),
-    ("    NESTSAFE.clear(); FWDROWS.clear()\n", ""),
+    ("    NESTSAFE.clear(); FWDROWS.clear(); HELPER.clear(); IDREAD.clear(); MWWEAK.clear()\n", ""),
     ('r[4] == "presence-check" and', 'r[4] != "x" and'),
     ('(r[4] == "none" or r[4] == "presence-check" and (r[0], r[1]) not in FWDROWS) and any(x != "GET" and (x not in ("HEAD", "OPTIONS") or (r[0], r[1]) not in NESTSAFE) for x in r[2].split("|"))', 'r[4] != "public" and any(x != "GET" for x in r[2].split("|"))'),
     ('(r[4] == "none" or r[4] == "presence-check" and (r[0], r[1]) not in FWDROWS) and any(x != "GET" and (x not in ("HEAD", "OPTIONS") or (r[0], r[1]) not in NESTSAFE) for x in r[2].split("|"))', 'r[4] == "none" and all(x != "GET" for x in r[2].split("|"))'),
     ('(r[4] == "none" or r[4] == "presence-check" and (r[0], r[1]) not in FWDROWS) and any(x != "GET" and (x not in ("HEAD", "OPTIONS") or (r[0], r[1]) not in NESTSAFE) for x in r[2].split("|"))', 'r[4] == "none" and any(x == "POST" for x in r[2].split("|"))'),
     ('(r[4] == "none" or r[4] == "presence-check" and (r[0], r[1]) not in FWDROWS) and any(x != "GET" and (x not in ("HEAD", "OPTIONS") or (r[0], r[1]) not in NESTSAFE) for x in r[2].split("|"))', 'any(x != "GET" for x in r[2].split("|"))'),
-    ('"%s:%d: %s: %s %s auth=%s" % (r[0], r[1], s, r[2], r[3], r[4])', '("%s:%d: %s: %s %s auth=%s" % (r[0], r[1], s, r[2], r[3], r[4]))[:-1]'),
+    ('"%s: %s %s auth=%s" % (sev, r[2], r[3], r[4])', '("%s: %s %s auth=%s" % (sev, r[2], r[3], r[4]))[:-1]'),
 ]
 
 
@@ -2157,7 +2158,7 @@ class RouteAuthMap(unittest.TestCase):
         res = run(SCRIPT, self.fx, "--paths")
         want = set()
         for g in self.gold:
-            m = re.search(r": (?:INFO|HIGH): (\S+) (\S+) auth=", g)
+            m = re.search(r": (?:INFO|MED|HIGH): (\S+) (\S+) auth=", g)
             if {"GET", "ANY"} & set(m.group(1).split("|")):
                 want.add(m.group(2))
         self.assertEqual(res.returncode, 0)
@@ -2200,7 +2201,9 @@ class RouteAuthMap(unittest.TestCase):
                 return g
 
             r = subprocess.run(["bash", str(RC), "--full", "--repo", str(repo("g", FX))], capture_output=True, text=True, env=env)
-            rows = [x for x in json.loads(r.stdout) if x["tool"] == "route-auth"]
+            every = [x for x in json.loads(r.stdout) if x["tool"] == "route-auth"]
+            self.assertEqual([x["message"][:5] for x in every if x["rule"] == "auth-unproven"], ["lead:"])  # the one unknown-verify fixture
+            rows = [x for x in every if x["rule"] != "auth-unproven"]
             want = {g.split(": HIGH: ")[0] + "|" + g.split(": HIGH: ")[1] for g in self.gold if ": HIGH: " in g}
             # --full folds byte-identical copies into one row whose hint names the others ("also: a, b").
             also = lambda x: [p for h in (x.get("hint") or "").split("; ") if h.startswith("also: ") for p in h[6:].split(", ")]
