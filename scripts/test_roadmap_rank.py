@@ -378,16 +378,17 @@ class PerunRoadmap(unittest.TestCase):
         r = ranked(d)
         self.assertEqual({i["id"] for i in fl}, {x["it"]["id"] for x in r["ranked"] if x["flight"]})
         text = " ".join(i["id"] + " " + i["title"] for i in fl).lower()
-        for needle in ("pr_state", "gate cache", "sandbox preflight", "host", "low-context", "review lenses", "url switch"):
+        for needle in ("host", "low-context", "review lenses"):
             self.assertIn(needle, text)
 
     def test_field_proven_items_are_present_with_real_sources(self):
         d = json.loads(self.inp.read_text())
         r = {x["it"]["id"]: x for x in ranked(d)["ranked"]}
-        self.assertIn("gate-cache-tree-sha", r)
-        # reach and impact cite the committed field page
-        self.assertEqual((r["gate-cache-tree-sha"]["conf"], r["gate-cache-tree-sha"]["asm"]), (1.0, ["effort"]))
-        for sid in ("autonomy-advisor", "zero-chat-lanes"):
+        # reach cites a committed page; impact and effort stay marked as assumed
+        self.assertEqual((r["low-context-skill-index"]["conf"], r["low-context-skill-index"]["asm"]), (0.5, ["impact", "effort"]))
+        for sid in ("gate-cache-tree-sha", "sandbox-preflight", "pr-state-one-shot", "url-switch", "autonomy-advisor",
+                    "zero-chat-lanes"):
+            self.assertNotIn(sid, r)
             shipped = [i for i in d["items"] if i["id"] == sid]
             self.assertTrue(shipped and shipped[0]["reject"].startswith("Already shipped"), sid)
         self.assertTrue((ROOT / "docs/peer-survey-2026-10-16.md").exists())

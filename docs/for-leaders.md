@@ -20,7 +20,7 @@ All numbers come from one test of held-out real bug fixes, one run per setup, de
 
 - Bugs found, on 89 cases: plain assistant 36.0%, Perun one pass 32.6% (-3.4 points, margin of error -10.1 to +3.4), Perun two merged passes 39.3% (+3.4 points, margin of error -2.2 to +9.0). No difference clears zero. Source: [bench90 results](bench/bench90-results.md).
 - Share of flagged issues that were real (checked by a verifier model): plain assistant 61.8%, Perun one pass 65.3% (+3.5 points, margin of error -3.8 to +10.5), two passes 65.3% (+3.5 points, margin of error -3.6 to +10.0). No difference clears zero. Source: [bench90 results](bench/bench90-results.md).
-- Cost per review: plain $0.043, Perun one pass $0.080 (1.9 times plain), two passes $0.163 (3.8 times plain). Source: [bench90 results](bench/bench90-results.md).
+- Cost per review, review only: plain $0.043, Perun one pass $0.080 (1.9 times plain), two passes $0.163 (3.8 times plain). With the benchmark's grading pass added (a second model judged each finding; your team does not run it): $0.082, $0.119 and $0.240. Source: [bench90 results](bench/bench90-results.md).
 - Other AI models: unmeasured for review recall, so do not assume the gain carries over.
 - Time saved, money saved, customer count: unmeasured. Nobody has measured these yet.
 
@@ -29,7 +29,7 @@ All numbers come from one test of held-out real bug fixes, one run per setup, de
 - **In plain numbers.** Imagine 100 hidden bugs. The plain assistant finds about 36, Perun with one pass about 33, two independent passes about 39; none of these gaps is distinguishable from zero. Source: [bench90 results](bench/bench90-results.md).
 - **Smaller to read, cheaper to run.** The text an agent must read before every review was cut 19% in v1.501.0, from 28,589 to 23,173 estimated tokens. Nothing was deleted; it moved to files read only when needed. Source: [`CHANGELOG.md`](../CHANGELOG.md), entry 1.501.0.
 - **Other models.** A portability check of the skills' own tests on four other models (26 cases) found no significant lift; it did not measure bug-finding. Source: [`CHANGELOG.md`](../CHANGELOG.md), entry 1.495.0.
-- **Your own estimate.** Fill in your numbers: (reviews per month) x (about $0.12 to $0.24 each) against (the cost of one bug that reaches customers) x (about 1 extra bug caught per 10 hidden bugs). The result is an estimate from your assumptions, not a measured saving. ([source](../.claude/skills/deep-code-review/references/method-situational.md))
+- **Your own estimate.** Fill in your numbers: (reviews per month) x (in the benchmark, about $0.080 each for one pass or $0.163 for two) against (the cost of one bug that reaches customers) x (the extra bugs your own pilot finds; the benchmark showed no measurable gain). The result is an estimate from your assumptions, not a measured saving. ([source](bench/bench90-results.md))
 
 ## Risks and controls
 
@@ -91,7 +91,7 @@ Inbound webhook accepts unsigned body
 | **Engineer** | A repeatable review of a PR, a branch or a whole repo, with evidence per finding, in any language. | [Install in 60 seconds](../README.md), [`SKILL.md`](../.claude/skills/deep-code-review/SKILL.md) |
 | **Engineering manager** | A report ranked by severity and a measured view (each area PASS, below target, FAIL or UNMEASURED), so "reviewed" has a visible meaning. | [Example report](example-review-report.md) |
 | **Security** | Checks against public web, AI-model and agent security guidance, with `unverified` marked rather than asserted. It complements scanners and human review; it does not replace them. | [`standards-index.md`](standards-index.md), [Limits](#limits) |
-| **Finance** | No licence fee. The only spend is your assistant's model usage: about $0.12 per case for one pass in the benchmark, about $0.24 for two. Your own cost depends on size and model. | [Measured numbers](#measured-numbers), [FAQ](#faq) ([source](../.claude/skills/deep-code-review/references/method-situational.md)) |
+| **Finance** | No licence fee. The only spend is your assistant's model usage: about $0.080 per case for one pass in the benchmark, about $0.163 for two. Your own cost depends on size and model. | [Measured numbers](#measured-numbers), [FAQ](#faq) ([source](bench/bench90-results.md)) |
 | **Product and marketing** | A plain-language summary of risk and the decisions that need an owner, without reading code. Optional skills help test a positioning or a metric as hypotheses to check with real users. They never invent market data. | [Optional skills](../README.md#what-you-get) |
 | **Running many agents at once** | Rules written as scripts that fail loudly: a cap on how long helpers may report back, proof that "done" means done. | [`docs/for-fleets.md`](for-fleets.md) |
 

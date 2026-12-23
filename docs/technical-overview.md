@@ -2,7 +2,7 @@
 
 Read this when you want the engineering detail that used to sit in the top-level
 [`README.md`](../README.md): the mechanisms table, the full "what you get" list,
-fleet rules, how a review runs, token and context efficiency, and recent releases.
+fleet rules, how a review runs, token and context efficiency, and a link to the release notes.
 
 Nothing here is new; it moved out of the README so the README can be read by
 anyone. Relative links below point at the repository root's neighbours.
@@ -130,10 +130,4 @@ keeps that load small:
 
 ## What's new
 
-The latest five releases; full detail in [`CHANGELOG.md`](../CHANGELOG.md).
-
-- **1.461.0** — Critical work only: agents spend tokens just on the objective.
-- **1.460.0** — Field-feedback wave: allowlist filters, load tests prove identity, heap slope.
-- **1.459.0** — Deferred asks reported, never silently queued; build and interaction gates; per-row N+1.
-- **1.458.0** — Renamed controls read as relabels, not removals; pre-push reuses a verified result for the same commit; stacked lanes branch from the local ref.
-- **1.457.0** — Minimum-cost CI & token profile: integration branches skip hosted CI for a local deterministic gate; cost-vs-quality guardrails (tier gate, lane cap, escaped-defect trailers).
+Release notes are in [`CHANGELOG.md`](../CHANGELOG.md).

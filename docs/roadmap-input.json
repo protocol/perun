@@ -35,7 +35,7 @@
   {
    "id": "gate-cache-tree-sha",
    "title": "Shared tree-SHA gate cache with gate_map and light-lane weighting",
-   "status": "in_flight",
+   "reject": "Already shipped: shared tree-keyed gate cache, stage map and light-lane weighting (CHANGELOG.md 1.587.0; gate_cache.py, gate_map.py, pre-push-verify.sh asks the cache, lane_weight() in perun_policy.py). The hook-cycle numbers in the metric were not re-measured here.",
    "evidence": [
     "survey:2026-10-16#P1",
     "survey:2026-10-16#P2",
@@ -50,14 +50,14 @@
    "impact": 3,
    "impact_src": "docs/peer-survey-2026-10-16.md#f1",
    "effort": 3,
-   "effort_src": "assumed: in flight, remaining effort unknown",
+   "effort_src": "assumed: estimate made before it shipped",
    "vision": "aligned",
    "vision_reason": "Delivery: field-proven, a 47-minute hook cycle fell to 30 seconds once gate runs on one tree were deduplicated (F1)."
   },
   {
    "id": "sandbox-preflight",
    "title": "Sandbox preflight for gh, Chromium, Postgres and tsx IPC, with the reply-cap code-block exemption",
-   "status": "in_flight",
+   "reject": "Already shipped: sandbox preflight advisor and the reply-cap code-block exemption (CHANGELOG.md 1.587.0; sandbox_preflight.py, handback_cap.py, terse_reply_check.py), with runtime probes for gh, Chromium, Postgres and tsx in sandbox_probe.py (CHANGELOG.md 1.601.0). The before and after counts in the metric were not measured here.",
    "evidence": [
     "survey:2026-10-16#P3",
     "survey:2026-10-16#P8",
@@ -74,14 +74,14 @@
    "impact": 2,
    "impact_src": "docs/peer-survey-2026-10-16.md#f2",
    "effort": 2,
-   "effort_src": "assumed: in flight, remaining effort unknown",
+   "effort_src": "assumed: estimate made before it shipped",
    "vision": "aligned",
    "vision_reason": "Delivery: the sandbox blocks gh, Chromium, Postgres and tsx IPC (P3) and costs about 5 retries per session (F2)."
   },
   {
    "id": "pr-state-one-shot",
    "title": "pr_state: one command for a PR's checks, mergeability and review state",
-   "status": "in_flight",
+   "reject": "Already shipped: one command for a PR's checks, mergeability, review state and train membership, with a curl fallback when gh cannot connect (CHANGELOG.md 1.587.0; pr_state.py, tested by scripts/test_pr_state.py).",
    "evidence": [
     "survey:2026-10-16#P6",
     "survey:2026-10-16#P10",
@@ -95,7 +95,7 @@
    "impact": 1,
    "impact_src": "assumed: saves a few calls per PR, not a new outcome",
    "effort": 1,
-   "effort_src": "assumed: in flight, one command",
+   "effort_src": "assumed: estimate made before it shipped, one command",
    "vision": "aligned",
    "vision_reason": "Delivery: one call for PR state instead of several, also after a compaction (P6, P10)."
   },
@@ -166,14 +166,14 @@
   {
    "id": "url-switch",
    "title": "URL switch to protocol/perun and the plugin rename",
-   "status": "in_flight",
+   "reject": "Already shipped: every in-repo URL points at protocol/perun and the plugin is named perun (CHANGELOG.md 1.587.0; .claude-plugin/plugin.json). The previous URL remains on purpose in the auto-update migration path, its test and a benchmark fixture.",
    "evidence": [
     "README.md",
     ".claude-plugin/plugin.json",
     ".claude/skills/agentic-delivery/scripts/perun_auto_update.py",
     "owner:2026-10-16"
    ],
-   "metric": "Lines naming the previous repository URL in tracked files outside CHANGELOG.md: 23 in 14 files (git grep at c097d01f) to 0 outside fixtures and tests that name it on purpose; plugin name still deep-code-review in .claude-plugin/plugin.json.",
+   "metric": "Lines naming the previous repository URL in tracked files outside CHANGELOG.md: 23 in 14 files (git grep at c097d01f) to 0 outside fixtures and tests that name it on purpose; the plugin was still named deep-code-review before the switch and is now named perun.",
    "risks": "The release train and auto-update read the remote: re-check perun_auto_update.py after the switch.",
    "lever": "polish",
    "reach": 5,
@@ -181,7 +181,7 @@
    "impact": 1,
    "impact_src": "assumed: links and names, not behaviour",
    "effort": 2,
-   "effort_src": "assumed: in flight, remaining effort unknown",
+   "effort_src": "assumed: estimate made before it shipped",
    "vision": "partial",
    "vision_reason": "Identity and distribution: not one of the five areas, but every user sees the old URL."
   },
@@ -704,7 +704,7 @@
   {
    "id": "rederive-state-after-compaction",
    "title": "Re-derive state after compaction (survey P10) as a new feature",
-   "reject": "Already shipped: auto-compact with handoff re-inject (CHANGELOG.md 1.586.0, handoff_inject.py) and the task ledger (task_ledger.py). The remaining gap is PR state, covered by the in-flight pr-state-one-shot.",
+   "reject": "Already shipped: auto-compact with handoff re-inject (CHANGELOG.md 1.586.0, handoff_inject.py) and the task ledger (task_ledger.py). The remaining gap is PR state, covered by pr_state.py (see pr-state-one-shot).",
    "evidence": [
     "survey:2026-10-16#P10",
     "CHANGELOG.md",
