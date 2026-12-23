@@ -6,6 +6,7 @@ check) and perun.js.guard-allows-missing-token / perun.py.guard-allows-missing-t
 Fixtures use `// ruleid: <id>` / `# ruleid: <id>` (the NEXT line must be a finding) and `// ok: <id>` / `# ok: <id>` (the next line
 must stay clean); all names are fictional. RULES=<dir> checks another copy of the rules. Needs semgrep: without it the live check
 prints SKIP (REQUIRE_SEMGREP=1 turns that into a failure); the rule-presence asserts always run."""
+# semgrep-live-test
 import json, os, re, shutil, subprocess, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

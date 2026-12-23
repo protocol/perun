@@ -8,6 +8,7 @@ copy of each fixture under a test path). PARSER_HELD_OUT uses a library (yaml-fr
 use. All names and values are fictional. RULES=<dir> checks another copy of the rules. The live check needs semgrep and prints
 SKIP without it; the gate check stubs semgrep and runs review_checks.sh on a throwaway repo; the offline checks always run.
 Plain asserts."""
+# semgrep-live-test
 import json, os, re, shutil, subprocess, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -388,7 +389,7 @@ pb, eb = block(PARSER), block(EXPRESS4)
 for rid, b, sev, cwe in ((PARSER, pb, "ERROR", "CWE-94"), (EXPRESS4, eb, "WARNING", "CWE-248")):
     assert JS.count(f"- id: {rid}\n") == 1 and f"  severity: {sev}\n" in b and f'"{cwe}: ' in b, rid
     assert base and set(base) <= set(excl(b)), f"{rid} skips the shared test paths"
-assert set(excl(pb)) - set(base) == {"scripts", "*.config.*"} and set(excl(eb)) - set(base) == {"pages/api"}
+assert set(excl(pb)) - set(base) == {"scripts", "*.config.*"} and set(excl(eb)) - set(base) == {"**/pages/api"}
 rx = lambda b, mv: re.findall(rf"metavariable: \${mv}\n\s+regex: (.*)", b)
 (fsa,) = rx(pb, "A")
 assert all(re.match(fsa, s) for s in ('path.join("content", slug)', "file", "postsDir + name")), fsa

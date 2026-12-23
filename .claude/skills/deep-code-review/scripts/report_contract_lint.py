@@ -54,7 +54,7 @@ CLAIMS = [
     r"\b(is|are|was|were|looks|appears|remains|seems|deemed|considered)\b[\s,]+(?:(?!not\b|without\b(?!\s+(?:exception|doubt|question)\b))[\w'-]+[\s,]+){0,5}?(secure|safe|hardened|bulletproof|production[- ]ready|invulnerable|vulnerability[- ]free)\b",
     r"\b(vulnerability|exploit|bug|risk)[- ]free\b",
     r"\b(attack|hack)[- ]proof\b|\bbulletproof\b|\brock[- ]solid\b|\bimpenetrable\b",
-    r"\b(safe|ready|cleared?|good) (to|for) (deploy|ship|release|launch|merge|production|use)\b",
+    r"(?<!\bnot )\b(safe|ready|cleared?|good) (to|for) (deploy|ship|release|launch|merge|production|use)\b",
     r"\bclean bill of health\b|\bnothing (exploitable|wrong|to fix|to worry)\b",
     r"\bcannot be (hacked|exploited|breached|compromised)\b|\bimpossible to (hack|exploit|breach)\b",
     r"\b(fully|completely|entirely|totally)\s+(secure[d]?|protected|safe|hardened|mitigated)\b",

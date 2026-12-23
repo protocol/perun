@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Tests for the bundled semgrep hardcoded-credential rules (js.yml, py.yml). Lines tagged HIT must be flagged, all others must stay clean. Plain asserts; needs semgrep, else prints SKIP (also in CI, which installs none)."""
+"""Tests for the bundled semgrep hardcoded-credential rules (js.yml, py.yml). Lines tagged HIT must be flagged, all others must stay clean. Plain asserts; needs semgrep, else prints SKIP (with REQUIRE_SEMGREP=1, as in CI, it fails instead)."""
+# semgrep-live-test
 import json, os, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -97,7 +98,9 @@ def gate(request, password, bypass, token_type, token, pwd, PWD, hmac, secrets):
 FILES = {"app/gate.ts": JS, "app/gate.py": PY, "tests/gate.ts": JS, "app/gate.spec.ts": JS,
          "app/test_gate.py": PY, "app/gate_test.py": PY, "app/__tests__/gate.js": JS, "fixtures/gate.py": PY}
 
-if not shutil.which("semgrep"):  # CI installs no semgrep (ci.yml pip-installs only hypothesis), so this skips there too
+if not shutil.which("semgrep"):  # CI sets REQUIRE_SEMGREP=1, so a missing semgrep fails there
+    if os.environ.get("REQUIRE_SEMGREP") == "1":
+        sys.exit("FAIL: REQUIRE_SEMGREP=1 but semgrep is not installed")
     print("SKIP: semgrep not installed; the regex-identity check ran, the live-rule check did not")
     sys.exit(0)
 d = tempfile.mkdtemp()

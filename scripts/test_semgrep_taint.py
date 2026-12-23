@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the bundled semgrep taint rules and security_verify.py's native semgrep JSON input (plain asserts)."""
+# semgrep-live-test
 import json, os, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

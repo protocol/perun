@@ -12,6 +12,7 @@ query()/raw()/$queryRawUnsafe (lines tagged `HIT raw-sql-format` / `HIT raw-sql-
 Known uncovered: a helper defined in another file of the same case (OSS semgrep taint is single-file), a helper
 defined after its caller in the same block, a response that arrives through an unnamed client.
 """
+# semgrep-live-test
 import sys
 import unittest
 from pathlib import Path

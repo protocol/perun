@@ -3,6 +3,7 @@
 Psych.unsafe_load of a params[...] value is a finding; safe_load and a literal or file argument stay clean. Fixtures use
 `# ruleid: <id>` (next line must be a finding) and `# ok: <id>` (next line must stay clean). Live check needs semgrep and prints
 SKIP without it. RULES=<dir> checks another copy."""
+# semgrep-live-test
 import json, os, re, shutil, subprocess, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

@@ -7,6 +7,7 @@ the same verdict. Fixtures use `// ruleid: <id>` / `# ruleid: <id>` (next line m
 line must stay clean); a finding is reported on the first line of the handler (decorators included). Live check needs semgrep and prints
 SKIP without it. Excluded-path files (tests/, *.test.*, *.spec.*, test_*.py, *_test.go, testdata, vendor) carry no annotation and must yield zero findings; semgrep runs with
 --x-ignore-semgrepignore-files so its default ignores cannot hide a missing exclude. Fictional names only. RULES=<dir> checks another copy."""
+# semgrep-live-test
 import json, os, re, shutil, subprocess, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

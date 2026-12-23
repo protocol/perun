@@ -4,6 +4,8 @@ Read this when writing a whole-project security audit report, or when `scripts/r
 
 A report that claims coverage must say what ran and what did not. `scripts/report_contract_lint.py REPORT.md --root REPO` checks the contract below and exits 1 with one line per violation.
 
+The final answer opens with the "In one line" and "The top fixes" sections of the human-readable report in [`report-format.md`](report-format.md).
+
 ## Template
 
 ```markdown
