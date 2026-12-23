@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "scripts"
 RUNNER = SCRIPTS / "semgrep-live-tests.sh"
 MARK = "# semgrep-live-test"
-FLOOR = 34  # number of live tests today; raise it with a new one, never lower it
+FLOOR = 35  # number of live tests today; raise it with a new one, never lower it
 CALLS = re.compile(r"""which\(\s*['"](?:semgrep|opengrep)['"]|\bsemgrep_hits\b|\[\s*['"](?:semgrep|opengrep)['"]\s*,"""
                    r"""|^\s*from test_(?:g1|semgrep)\w* import""", re.M)
 CALLS_SH = re.compile(r"(?:^\s*|\$\(\s*|\b\w+=\S*[ \t]+)(?:semgrep|opengrep) (?:scan |test |-)|command -v (?:semgrep|opengrep)\b", re.M)

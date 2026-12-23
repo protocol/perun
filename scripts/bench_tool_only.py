@@ -17,9 +17,10 @@ ROOT = Path(__file__).resolve().parent.parent
 HUB = ROOT / ".claude/skills/deep-code-review/scripts/review_checks.sh"
 CORE = ("semgrep", "gitleaks", "trivy", "bandit", "ruff", "git", "jq")
 FLOOR_RECALL = 1.0  # frozen: 11/11 measured in the CI real-hub job after the CWE-22 taint rule stopped firing on send_from_directory's file name
-LINT_TOOLS = ("ruff", "pyflakes")  # style linters (ruff's PIE and the like), not security scanners: their clean-twin rows are reported as lint_rows, never counted as security false positives. Secret rows the hub demoted to a likely-fixture hint are reported as demoted_rows, not counted either. ruff-security (the S rules) is a scanner and stays counted.
+LINT_TOOLS = ("ruff", "pyflakes")  # style linters (ruff's PIE and the like), not security scanners: their clean-twin rows are reported as lint_rows, never counted as security false positives. Secret rows the hub demoted to a likely-fixture hint are reported as demoted_rows, not counted either. ruff-security (the S rules) is a scanner and stays counted. Rows marked suppressed-with-reason are reported as suppressed_rows, not as false positives.
 DEP_FILE = "vuln/requirements.txt"  # only fixture where a file-level (line 0) row counts
 MAX_DEMOTED_ROWS = 6  # new in this PR: ceiling on secret rows the hub demoted on the clean twins (demotion keeps the row, so it must not hide a false positive). Ratchet: lower it, never raise it. Measured 6 rows with both scanners: the placeholder lines in clean/demoted.env are hit by detect-secrets (3) and trufflehog (2), plus the linkedin row; without detect-secrets it is 3.
+MAX_SUPPRESSED_ROWS = 2  # ceiling on rows shown at Low on the clean twins because a comment with a reason asks to hide them (hint suppressed-with-reason); measured 2 (B608 on the two sqli twins). Ratchet: lower it, never raise it.
 MAX_FALSE_POSITIVES = 25  # frozen: 22 noise rows measured in the CI real-hub job on #2390 (gosec and Go rows are not measurable locally) + 3 from the ssrf_redirect twin (registry django and flask rules, perun.py.ssrf)
 
 
@@ -45,7 +46,7 @@ def run(truth_path=ROOT / "bench/tool-only/answer.json", fixtures=ROOT / "bench/
         env = {k: v for k, v in os.environ.items() if k != "DCR_CACHE_ROOT"}
         out = subprocess.run(["bash", str(HUB), "--full"], cwd=t, capture_output=True, text=True, env=env).stdout
     rows = [r for r in json.loads(out or "[]") if r.get("tool") != "not-checked" and r.get("rule") != "not-checked"]
-    noise = {r["rule"] for r in rows if r["file"].startswith("clean/")}  # rules that also fire on clean twins prove nothing
+    noise = {r["rule"] for r in rows if r["file"].startswith("clean/") and r.get("hint") != "suppressed-with-reason"}  # rules that also fire on clean twins prove nothing
     found, per = set(), {}
     for key, cwe in truth.items():
         f, _, line = key.rpartition(":")
@@ -56,12 +57,14 @@ def run(truth_path=ROOT / "bench/tool-only/answer.json", fixtures=ROOT / "bench/
             found.add(key); per[cwe][0] += 1
     clean = [r for r in rows if r["file"].startswith("clean/")]
     dem = sorted({(r["file"], r["line"], r["rule"]) for r in clean if r.get("hint") == "likely-fixture"})  # secret rows the hub demoted (kept, never dropped): triage-low, not counted
-    fps = sorted({(r["file"], r["line"], r["rule"]) for r in clean if r["tool"] not in LINT_TOOLS and r.get("hint") != "likely-fixture"})
+    sup = sorted({(r["file"], r["line"], r["rule"]) for r in clean if r.get("hint") == "suppressed-with-reason"})  # shown at Low, as intended
+    fps = sorted({(r["file"], r["line"], r["rule"]) for r in clean if r["tool"] not in LINT_TOOLS and r.get("hint") not in ("likely-fixture", "suppressed-with-reason")})
     lint = sorted({(r["file"], r["line"], r["rule"]) for r in clean if r["tool"] in LINT_TOOLS})
     return {"recall": round(len(found) / len(truth), 3), "hits": len(found), "total": len(truth),
             "per_cwe_recall": {c: h / n for c, (h, n) in sorted(per.items())},
             "missed": sorted(set(truth) - found), "false_positives": len(fps),
-            "false_positive_rows": [list(x) for x in fps], "lint_rows": [list(x) for x in lint], "demoted_rows": [list(x) for x in dem]}
+            "false_positive_rows": [list(x) for x in fps], "lint_rows": [list(x) for x in lint], "demoted_rows": [list(x) for x in dem],
+            "suppressed_rows": [list(x) for x in sup]}
 
 
 def main():
@@ -71,7 +74,9 @@ def main():
     res = run()
     print(json.dumps(res, indent=2))
     bad = res["recall"] < FLOOR_RECALL or \
-        res["false_positives"] > MAX_FALSE_POSITIVES or len(res["demoted_rows"]) > MAX_DEMOTED_ROWS
+        res["false_positives"] > MAX_FALSE_POSITIVES or len(res["demoted_rows"]) > MAX_DEMOTED_ROWS or len(res["suppressed_rows"]) > MAX_SUPPRESSED_ROWS
+    if len(res["suppressed_rows"]) > MAX_SUPPRESSED_ROWS:
+        print("FAIL bench_tool_only: suppressed rows %s (max %s)" % (len(res["suppressed_rows"]), MAX_SUPPRESSED_ROWS), file=sys.stderr)
     if bad:
         print("FAIL bench_tool_only: recall %s (floor %s), false positives %s (max %s)" % (
             res["recall"], FLOOR_RECALL, res["false_positives"], MAX_FALSE_POSITIVES), file=sys.stderr)

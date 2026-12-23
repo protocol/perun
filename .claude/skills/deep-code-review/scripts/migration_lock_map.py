@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """migration_lock_map.py DIR -- deterministic lead-finder for Postgres migration statements that lock or rewrite a table an EARLIER migration created. Report-only, stdlib only.
 
-Usage: python3 -I migration_lock_map.py DIR
+Usage: python3 -I migration_lock_map.py [--collapse-old] DIR
 
 Read this when you review SQL migrations: a plain index build, a validating constraint, SET NOT NULL or a column type change holds a lock that blocks writes (or all access) while it scans or rewrites a table that already holds data.
 Rows are `file<TAB>line<TAB>rule<TAB>message`; stderr gets one summary line. Rules, each on a table created by an earlier migration file (files sorted by path; a table created in the SAME file is empty and never reported):
@@ -10,9 +10,12 @@ Rows are `file<TAB>line<TAB>rule<TAB>message`; stderr gets one summary line. Rul
 - `sql-set-not-null`: `ALTER COLUMN c SET NOT NULL`;
 - `sql-alter-column-type`: `ALTER COLUMN c [SET DATA] TYPE`.
 Only `.sql` files whose path contains `migrat` are read; `down`/`rollback`/`revert` files are skipped. A file that sets `lock_timeout` is skipped (the lock wait is already bounded by design). A row is a lead, never a finding: a small table makes the lock brief, and a runner that cannot split a file may make the fix a larger change. SILENCE IS NOT PROOF of a safe migration.
+--collapse-old (the hub's --full): when more than 3 rows sit in files that no commit dated in the last 90 days touches, they become one
+`sql-old-migration-summary` row with the count and that date (REVIEW_FIXTURE_ROWS=all keeps every row). A shallow copy, no git,
+a git error, an unreadable commit date, an untracked file or an uncommitted edit keeps the rows.
 ponytail: text scan with comments and `$$` bodies blanked; schemas are dropped from names, so two schemas sharing a table name merge; ordering is path order, not the runner's.
 """
-import os, re, stat, sys
+import datetime, os, re, stat, subprocess, sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -74,15 +77,50 @@ def scan(docs):
     return rows
 
 
+def old_files(root, days=90):
+    """Paths under root, tracked at HEAD, that no commit dated in the last `days` days touched (a merge commit is compared
+    with each parent and counts on its own date) and that have no uncommitted change. Empty when history cannot prove it: shallow
+    copy, no git, an unreadable commit date, any git error. A fast-forward leaves no record, so it cannot be seen. Reads only."""
+    def git(*a):
+        return os.fsdecode(subprocess.run(["git", "-C", root, "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-c", "log.showRoot=true", *a],
+                                          capture_output=True, check=True, env=dict(os.environ, GIT_NO_LAZY_FETCH="1")).stdout)
+
+    def names(*a):
+        return {x.lstrip("\n") for x in git(*a).split("\0")}
+    try:
+        if git("rev-parse", "--is-shallow-repository").strip() != "false": return set()
+        if not all(d.strip("0").isdigit() for d in git("log", "--format=%ct", "HEAD").split("\n")[:-1]): return set()  # unreadable date
+        # --since-as-filter, not --since: one commit with an old clock must not stop the walk and hide newer changes below it
+        recent = names("log", "--diff-merges=separate", "--since-as-filter=%d.days" % days, "--no-renames", "--relative", "--name-only", "--format=", "-z", "HEAD")
+        dirty = names("diff-index", "--name-only", "--no-renames", "--relative", "-z", "HEAD")
+        return names("ls-tree", "-r", "--name-only", "-z", "HEAD") - recent - dirty
+    except (OSError, subprocess.CalledProcessError):
+        return set()
+
+
+def collapse(rows, old, days=90):
+    """rows with those in `old` files replaced by one count row; unchanged when there are 3 or fewer of them."""
+    hit = [r for r in rows if r[0] in old]
+    if len(hit) <= 3: return rows
+    since = datetime.date.today() - datetime.timedelta(days=days)
+    msg = "%d migration-lock hits in old migrations (showing 3 of %d; REVIEW_FIXTURE_ROWS=all for every row): %s; no commit dated after %s touches these files (a fast-forward of an old branch cannot be seen)" % (
+        len(hit), len(hit), ", ".join("%s:%d" % (relpath(r[0], "."), r[1]) for r in hit[:3]), since.isoformat())
+    return [r for r in rows if r[0] not in old] + [(".", 0, "sql-old-migration-summary", msg)]
+
+
 def main(argv):
+    old = argv[1:2] == ["--collapse-old"]
+    if old: argv = argv[:1] + argv[2:]
     if len(argv) != 2 or not os.path.isdir(argv[1]):
-        print("usage: migration_lock_map.py DIR", file=sys.stderr); return 2
+        print("usage: migration_lock_map.py [--collapse-old] DIR", file=sys.stderr); return 2
     root, docs = argv[1], []
     for rel in files(root):
         t = read(root, rel)
         if t is not None: docs.append((rel, t))
-    rows = [(relpath(os.path.join(root, a), root), b, c, d) for a, b, c, d in scan(docs)]
-    for r in rows: print("%s\t%d\t%s\t%s" % r)
+    rows = scan(docs)
+    shown = collapse(rows, old_files(root)) if old and rows and os.environ.get("REVIEW_FIXTURE_ROWS", "").lower() not in ("all", "1", "true") else rows
+    shown = [(a if a == "." else relpath(os.path.join(root, a), root), b, c, d) for a, b, c, d in shown]
+    for r in shown: print("%s\t%d\t%s\t%s" % r)
     print("migration-lock: %d files, %d leads; silence is not proof of a safe migration" % (len(docs), len(rows)) if docs else "migration-lock: no migration files", file=sys.stderr)
     return 0
 

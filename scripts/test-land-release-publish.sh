@@ -21,6 +21,8 @@ cat >"$WORK/gh" <<'S'
 #!/usr/bin/env bash
 echo "$*" >>"$STUB_LOG"
 case "$1 $2" in
+  "pr list") echo '[]' ;;
+  "repo view") echo '{"isFork":false}' ;;
   "release view") [ -f "$STUB_LOG.created" ] ;;
   "release create") touch "$STUB_LOG.created"; shift 2; while [ $# -gt 0 ]; do [ "$1" = --notes-file ] && cp "$2" "$STUB_LOG.notes"; shift; done ;;
   "release edit") shift 2; while [ $# -gt 0 ]; do [ "$1" = --notes-file ] && cp "$2" "$STUB_LOG.notes"; shift; done ;;
@@ -41,6 +43,23 @@ out=$(pub); rc=$?
 grep -q 'publish test' "$STUB_LOG.notes" && grep -q 'Full changelog: https://github.com/acme/example/blob/main/CHANGELOG.md' "$STUB_LOG.notes" && ! grep -q '^## \[' "$STUB_LOG.notes"; ok $? "notes = CHANGELOG section for $exp plus full-changelog link"
 out=$(pub); rc=$?
 [ $rc -eq 0 ] && grep -q "^release edit v$exp --notes-file" "$STUB_LOG" && [ "$(grep -c '^release create' "$STUB_LOG")" -eq 1 ]; ok $? "re-run updates notes (no second create), exit 0"
+# leftover branches: silent at zero, one warning line otherwise, never a failed publish
+! grep -q 'open pull request' <<<"$out"; ok $? "no leftover branch: no warning line"
+g push -q origin HEAD:refs/heads/leftover
+out=$(pub); rc=$?
+[ $rc -eq 0 ] && [ "$(grep -c '^warning: 1 branch(es) on origin without an open pull request; list them: ' <<<"$out")" -eq 1 ]; ok $? "leftover branch: one warning line, exit 0"
+cp "$WORK/gh" "$WORK/gh-nolist"; sed -i.bak "s/\"pr list\") echo '\[\]'/\"pr list\") exit 1/" "$WORK/gh-nolist"
+out=$(GH="$WORK/gh-nolist" pub); rc=$?
+[ $rc -eq 0 ] && grep -q '^warning: .*NOT CHECKED' <<<"$out"; ok $? "pull request list fails: NOT CHECKED line, exit 0"
+git -C "$WORK/origin.git" update-ref -d refs/heads/leftover
+# REMOTE other than origin: the line counts that remote and names a command that lists it
+git clone -q --bare "$WORK/origin.git" "$WORK/up.git"; g remote add upstream "$WORK/up.git"
+git -C "$WORK/up.git" update-ref refs/heads/only-upstream main
+out=$(REMOTE=upstream pub); rc=$?
+cmd=$(sed -n 's/^warning: 1 branch(es) on upstream without an open pull request; list them: //p' <<<"$out")
+list=$(cd "$R" && GH="$WORK/gh" STUB_LOG="$STUB_LOG" $cmd)
+[ $rc -eq 0 ] && [ -n "$cmd" ] && grep -q ' only-upstream  ->' <<<"$list"; ok $? "REMOTE=upstream: the printed command lists upstream's branches"
+g remote remove upstream
 # gh failure on first run leaves a tag but no release; the re-run completes it
 git -C "$WORK/origin.git" tag -d "v$exp" >/dev/null; g tag -d "v$exp" >/dev/null; rm -f "$STUB_LOG" "$STUB_LOG.created"
 out=$(GH=false pub); rc=$?

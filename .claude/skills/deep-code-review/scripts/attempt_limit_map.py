@@ -75,7 +75,7 @@ PROVIDER, STRONG, LIMIT = re.compile(PROVIDER_SRC), re.compile(STRONG_SRC), re.c
 TIERS = (("provider call", PROVIDER, False, False), ("attempt-limit code in this file", LIMIT, False, False),  # (kind, regex, whole package, route-only candidates only)
          ("attempt-limit code in this package", STRONG, True, False), ("provider call in this package", PROVIDER, True, True))
 MISSING = ("%s: no attempt limit, lockout or auth provider found in this file or its package (a gateway, host or auth service may still limit attempts); "
-           "confirm on a running instance with dynamic_probe.py --rate-endpoint")
+           "confirm on a running instance with dynamic_probe.py --rate-endpoint (add --data JSON for a POST endpoint)")
 FOUND = "%s: %s found (%s at %s:%d); check it covers this route"
 
 

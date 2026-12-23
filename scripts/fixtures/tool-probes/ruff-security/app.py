@@ -1,3 +1,3 @@
 def run(cmd):
-    # ruff does not honor nosec, so only the ruff-security row survives the bandit twin dedupe
+    # bandit and ruff report the same line, so the ruff-security row is folded into the bandit row ("also")
     return eval(cmd)  # nosec

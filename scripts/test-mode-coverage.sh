@@ -72,7 +72,7 @@ grep -qE 'NOT RUN: .*gitleaks \(exit 2\)' "$T/err"; chk $? "crashed gitleaks is 
 printf 'y\n' >b.txt && git add . && git -c user.email=t@example.com -c user.name=t commit -q -m more
 printf '#!/usr/bin/env bash\ncase "$*" in *app.txt*) exit 124 ;; esac\nexit 0\n' >"$T/stub/gitleaks"
 PATH="$T/stub:$PATH" bash "$RC" --base base >"$T/out" 2>"$T/err"
-ran=$(sed -n 's/.*analyzers ran: \([^;]*\);.*/\1/p' "$T/err"); grep -qw gitleaks <<<"$ran"; [ $? -ne 0 ]; chk $? "a later good file does not re-list a failed tool as ran"
+ran=$(sed -n 's/.*analyzers ran: \([^;]*\);.*/\1/p' "$T/err"); tr ',' '\n' <<<"$ran" | tr -d ' ' | grep -qx gitleaks; [ $? -ne 0 ]; chk $? "a later good file does not re-list a failed tool as ran" # exact name: gitleaks-history, the commit pass, is its own entry
 grep -q 'not-checked' "$T/out" && grep -q '"tool": "gitleaks"' "$T/out"; chk $? "a skipped non-hub tool lands a not-checked row on stdout"
 printf '#!/usr/bin/env bash\nexit 124\n' >"$T/stub/gitleaks"
 PATH="$T/stub:$PATH" bash "$RC" --base base >"$T/out" 2>"$T/err"
