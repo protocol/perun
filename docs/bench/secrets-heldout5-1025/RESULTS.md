@@ -12,6 +12,8 @@
 | gitleaks v8.30.1 (ported) | n/a | 23 | 3 |
 | Perun banlist only | n/a | 19 | 1 |
 
+Two commits in the blind-rows table are not on GitHub. 607661844: the host refused its tag `archive/land/secret-precision` because its files hold made-up keys that look real. 7c2c9dd66: no tag or branch kept it.
+
 The gitleaks and banlist rows are recomputed by `score.py` on every run; the gate rows at other commits are historical and cannot be recomputed from this tree.
 
 **In-sample after row (this change).**

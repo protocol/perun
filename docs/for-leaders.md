@@ -23,6 +23,7 @@ Unless a line names another test, all numbers come from one test of held-out rea
 - Bugs found, on 89 cases: plain assistant 36.0%, Perun one pass 32.6% (-3.4 points, margin of error -10.1 to +3.4), Perun two merged passes 39.3% (+3.4 points, margin of error -2.2 to +9.0). No difference clears zero. Source: [bench90 results](bench/bench90-results.md).
 - Share of flagged issues that were real (checked by a verifier model): plain assistant 61.8%, Perun one pass 65.3% (+3.5 points, margin of error -3.8 to +10.5), two passes 65.3% (+3.5 points, margin of error -3.6 to +10.0). No difference clears zero. Source: [bench90 results](bench/bench90-results.md).
 - Cost per review, review only: plain $0.043, Perun one pass $0.080 (1.9 times plain), two passes $0.163 (3.8 times plain). With the benchmark's grading pass added (a second model judged each finding; your team does not run it): $0.082, $0.119 and $0.240. Source: [bench90 results](bench/bench90-results.md).
+- Time per run: median 1.7 minutes with Perun's entry text only, 1.3 plain (46 cases, exploratory, [whole-repository audit](perun-vs-rivals.md#h16-whole-repository-security-audit-blind-2026-12-23-exploratory-not-preregistered-not-a-win)); a full audit that loads the checks or runs scanners was not timed.
 - Open models (30 cases, one run): the full skill showed no clear gain over a plain prompt ([xmodel2](bench/xmodel2-summary.md)).
 - Time saved, money saved, customer count: unmeasured. Nobody has measured these yet.
 
@@ -38,13 +39,13 @@ Unless a line names another test, all numbers come from one test of held-out rea
 - **An agent running commands on a machine.** Control: run it inside the operating-system sandbox where the tool offers one; per-tool status is in [host safety](host-safety.md). Some tools have none, so use a container or virtual machine for those.
 - **Private data leaking into code, commits or reports.** Control: an opt-in [privacy hook](../.claude/skills/agentic-delivery/scripts/privacy_guard.py) checks the title and text of GitHub pull requests and issues against your banned-word list (`.banlist.txt` or `.banlist.local.txt`; with no list it does nothing) before they are sent; it does not scan code or commits. It is not in the review-only install; it comes with `--with-delivery` (or `--full`), which applies its settings snippet when `jq` is installed (without `jq` you merge it by hand).
 - **Changes published without anyone looking.** Control: apart from the exceptions below, Perun does not push, merge or open requests by itself; a human does the last step. See the contribution rules in [SKILL.md](../.claude/skills/contribution/SKILL.md). First, `agentic-delivery`, if installed, honors a written [standing grant](../.claude/skills/agentic-delivery/SKILL.md) from the repository owner. Second, if your team commits the Perun copy of a `--with-delivery` or `--full` install, its [background update](../.claude/skills/agentic-delivery/references/host-enforcement.md#committed-perun-copy-stays-current-auto-update-pr) pushes a branch and opens a pull request without asking, and never merges it; `"auto_update_pr": "off"` in `.perun/policy.json` turns this off on that machine only (the file is hidden from git), so set it on each machine that ran the installer. Third, an [unattended run](../.claude/skills/agentic-delivery/references/unattended-operating-mode.md) that the owner starts may push its own feature branches, open pull requests and merge into an integration branch; a push to a shared branch or a merge into the default branch still needs a human or a standing grant. Separately, the opt-in [PR review workflow](for-fleets.md) posts automated findings before anyone has read them; it creates no pull request review and never merges.
-- **Overconfidence.** Perun misses most bugs. Keep your normal human review.
+- **Overconfidence.** Perun misses bugs ([how many](#limits)). Keep your normal human review.
 
 ## Three-step pilot
 
 1. **Pick one team and one repository.** Have an engineer run `git clone --depth 1 https://github.com/protocol/perun.git`, then `perun/install.sh /path/to/repo` (review only; [other hosts](../README.md#other-hosts-and-installsh)), and turn the sandbox on ([host safety](host-safety.md)).
-2. **Run it on every change for a few weeks, alongside normal review.** Record how many real problems it found that people missed, and the extra usage cost. Both are unmeasured for your code until you do this.
-3. **Decide with your own numbers.** Keep it if the problems found are worth more than the extra cost; drop it if not. Cost tips: [token cost tips](token-cost-tips.md).
+2. **Review the whole repository once.** Ask for `run a deep code review FULL` and have people judge each finding.
+3. **Compare on pull requests, then decide.** Run `/code-review` and `run a deep code review DIFF origin/main native` on the same changes; without `native`, Perun hands a small change over to `/code-review` and you would compare it with itself. Decide by a rule you set before the start. Cost tips: [token cost tips](token-cost-tips.md).
 
 ## The story: one change, five steps
 
@@ -99,7 +100,7 @@ Inbound webhook accepts unsigned body
 
 ## Limits
 
-- **It misses most bugs.** Perun caught about 1 in 3 of the benchmark's bugs, so most were missed. Treat a clean report as "no evidence of problems found", not "no problems". ([source](bench/bench90-results.md))
+- **It misses bugs.** With Claude models Perun missed about 20 to 70% of known bugs, depending on the test ([tests](../README.md#does-it-work)); with three open models 80 to 93% ([30 cases](bench/xmodel2-summary.md)). On the 89-case benchmark one pass caught about 1 in 3 ([source](bench/bench90-results.md)). Treat a clean report as "no evidence of problems found", not "no problems".
 - **It is not a replacement** for human review, tests, or a security scanner. It
   checks what an assistant can read; it cannot see production behaviour.
 - **One corpus, one model family.** The main benchmark is held-out cases measured once each with one model family. Results are directional, and the intervals include zero. One case of 90 was excluded because a run returned no usable answer. ([source](bench/bench90-results.md))

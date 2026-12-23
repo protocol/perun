@@ -4,6 +4,8 @@
 
 **Method.** Corpora were committed as 8068504a6 (prereg/heldout3) before any scoring; `SHA256-frozen.txt` pins them. The rules (the banlist at the base commit and the vendored gitleaks v8.30.1 config) were frozen before scoring and nothing changed after seeing a row; this was scored once. Before scoring two rows gained an `@@` marker (L053, D037), disclosed as ledger amendments; stripped content and scores are unaffected. Run: `python3 -I docs/bench/security-gates-heldout3-1024/score.py`, which drives the real `ci-gates.sh privacy` for the union and asserts union equals banlist OR gitleaks on every row. Pins: `scripts/test_security_gates_heldout3.py`.
 
+**Availability.** The registration commit 8068504a6 (tag `archive/prereg/heldout3`) is not on GitHub, because the host refuses made-up keys that look real. The corpus rows on `main` are the same except for added `@@` markers, so the two hashes first frozen in `SHA256-frozen.txt` do not match the copies here; the last amendment hash appended for each file does.
+
 | System | Leaks found (60) | Decoys flagged (60) |
 |---|---|---|
 | Perun union (banlist + gitleaks rules, the shipped gate) | 54 | 16 |
