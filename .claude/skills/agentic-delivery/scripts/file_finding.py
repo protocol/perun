@@ -30,7 +30,7 @@ def words(s: str) -> set:
 
 
 def norm(s: str) -> str:
-    return " ".join(re.findall(r"[a-z0-9]+", s.lower()))
+    return " ".join(re.findall(r"[^\W_]+", s.lower()))  # letters of every alphabet: by a-z alone, two titles that share only "API" are equal
 
 
 def keywords(kws: list) -> list:
