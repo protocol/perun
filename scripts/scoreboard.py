@@ -446,9 +446,20 @@ def key_rows():
     return out
 
 
+def blind_audit_rows():
+    """Perun audit vs a plain review by the same model, 46 known flaws, 2026-12-23 (H16): paired interval tested against 0."""
+    m = re.search(r"Perun minus plain review is (-[.\d]+) \[(-[.\d]+), ([+][.\d]+)\]", VS)
+    if not m:
+        sys.exit("perun-vs-rivals.md: missing H16 sentence 'Perun minus plain review is ...'")
+    return [row("Whole-repository security audit (46 known flaws)", "Plain review, same model", "outcome", verdict(float(m[2]), float(m[3]), 0),
+                f"found 37 of 46 vs 38 of 46, paired difference {m[1]} [{m[2]}, {m[3]}], n=46", date="2026-12-23",
+                proofs=[("docs/perun-vs-rivals.md", ["37 of 46", "38 of 46", *(x.lstrip("+-") for x in m.groups())])],
+                caveat="exploratory, not preregistered, one run per case, same-vendor judge; no run opened the check files")]
+
+
 def build():
     h2h = h2h_rows()
-    rows = h2h + outcome_rows(h2h) + review_rows() + review_1207_rows() + outcome_bench_rows() + key_rows() + h14_rows() + token_voice_rows() + h8_rows() + matrix_rows()
+    rows = h2h + outcome_rows(h2h) + review_rows() + review_1207_rows() + blind_audit_rows() + outcome_bench_rows() + key_rows() + h14_rows() + token_voice_rows() + h8_rows() + matrix_rows()
     verify(rows)
     c = {}
     for r in rows:

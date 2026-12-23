@@ -26,6 +26,12 @@ class Review1207(unittest.TestCase):
     def test_row_on_page(self):
         self.assertIn("| Claude Code /code-review | loss (outcome): strict recall 0.591 vs 0.818", sb.build())
 
+    def test_blind_audit_row_is_not_a_win(self):
+        (r,) = sb.blind_audit_rows()
+        self.assertEqual(r["v"], "not a win")  # interval wider than the 0.10 margin: neither a loss nor a tie
+        self.assertIn("found 37 of 46 vs 38 of 46", r["q"])
+        sb.verify([r])
+
 
 if __name__ == "__main__":
     unittest.main()

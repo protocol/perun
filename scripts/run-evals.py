@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Split-rubric eval runner — the execution layer over every skill's evals.json.
 
-`docs/roadmap.md` Loop 2 wants two graders: a deterministic predicate on the
+`docs/self-improvement.md` wants two graders: a deterministic predicate on the
 *hard* axes (fabrication / boundary — where a fluent wrong answer fools an LLM
 judge) and a decorrelated LLM judge on the *soft* axes. `scripts/eval_predicates.py`
 already built the hard half (deterministic predicates + a golden good/red

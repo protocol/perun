@@ -7,7 +7,7 @@ release.**
 This page covers both, plus updating and removal. Perun is a suite:
 deep code review, token and cost tools, gated agentic delivery, an idea critic and
 product, growth, positioning, business-ops and output-safety specialists. What it
-is and which skills exist: [the README](../README.md) and the [skill catalog](#skill-catalog) below.
+is and which skills exist: [the README](../README.md) and the [commands by task](#commands-by-task) below.
 
 ## 1. Try it without installing
 
@@ -58,18 +58,31 @@ The installer prints, for example (shortened): `installed: deep-code-review 1.53
 | `--minimal` | only `.claude/skills/` + `AGENTS.md` |
 | `--claude-only` | only `.claude/skills/`, no `AGENTS.md` |
 
-Add overlay skills with the flags in the
-[skill catalog](#skill-catalog); `--full` adds delivery, critic, and
+Add overlay skills with the flags in the README's
+[What you get](../README.md#what-you-get) table; `--full` adds delivery, critic, and
 comms in one go. `./install.sh --help` is the authoritative list.
 
-### Skill catalog
+### Commands by task
 
-Only `deep-code-review` installs by default. The rest are opt-in flags on
-`./install.sh`.
+Run the script commands from your project's root. A command that names a file under `.claude/skills/` needs the script install
+above, because a plugin install keeps these files in its own folder. Rows marked "plugin" need the plugin install, rows marked "delivery" need
+`--with-delivery`; the README's [What you get](../README.md#what-you-get) table has every skill with its flag.
 
-The README's [What you get](../README.md#what-you-get) table lists every skill, what it is for and its install flag.
+| I want to | Run | I get |
+|---|---|---|
+| Review a diff or pull request | `/code-review` in Claude Code; elsewhere `run a deep code review DIFF origin/main` | Findings with severity, file and line |
+| Audit a whole repository | `run a deep code review FULL` | A ranked report that also names what was not checked |
+| Run the scanners without an agent | `bash .claude/skills/deep-code-review/scripts/review_checks.sh --repo . --full` | Findings of every installed scanner; missing scanners are named. Looks up dependency names online unless `REVIEW_OFFLINE=1` is set |
+| Check dependencies for known holes | `bash .claude/skills/deep-code-review/scripts/supply_chain_check.sh --online .` | One result per check; a missing tool counts as incomplete. `--online` sends package names and versions to api.osv.dev |
+| See which routes have no sign-in check | `python3 -I .claude/skills/deep-code-review/scripts/route_auth_map.py .` | One line per route with the check it found |
+| Check a GitHub repository's settings | `python3 .claude/skills/agentic-delivery/scripts/repo_settings_audit.py OWNER/NAME` (delivery) | One row per weak setting; some need an administrator's token |
+| Attack a plan before you decide | `/perun:critic "<plan>"` (plugin) | HOLD, REVISE or pass, with reasons |
+| Build a change with the checks included | `/perun:deliver "<change>"` (plugin) | A tested, reviewed change; push and merge wait for your approval |
+| See what a session cost | `/perun:cost-retro` (plugin) | The spend and what would have been cheaper |
+| Check an install | `python3 scripts/perun_doctor.py /path/to/your/project`, from the Perun clone | What is wired, stale or missing |
 
-Details only this page used to give: `deep-code-review` can also quality-gate, `agentic-delivery` is gated and multi-role, `idea-critic` attacks a plan before it reaches a decision maker, `communication-structure` writes a short, direct report, `agentic-ceo` also sizes the effort, `positioning` shapes a value proposition as a testable hypothesis, `product-output-safety` covers your product's own AI outputs, and `contribution` turns a lesson into the pull request.
+Which scanner covers which class of flaw: [standards coverage](../.claude/skills/deep-code-review/references/standards-coverage.md).
+What each scanner needs: [tool hub](../.claude/skills/deep-code-review/references/tool-hub.md).
 
 If you already run another delivery framework, keep it and install review only.
 

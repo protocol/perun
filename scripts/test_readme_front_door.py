@@ -161,6 +161,33 @@ class ReadmeFrontDoor(unittest.TestCase):
         for c in CHECKS:
             self.assertEqual(c(self.text), [], c.__name__)
 
+    def test_links_of_every_page_resolve(self):
+        for page in [ROOT / "CONTRIBUTING.md", ROOT / "SECURITY.md", *sorted((ROOT / "docs").glob("*.md"))]:
+            text = re.sub(r"```.*?```|`[^`\n]*`", "", page.read_text(encoding="utf-8"), flags=re.S)
+            with self.subTest(page.name):
+                self.assertEqual(check_links(text, page.parent), [])
+
+    def test_readme_leads_to_the_commands_and_the_plan(self):
+        for target in ("docs/getting-started.md#commands-by-task", "docs/roadmap.md"):
+            self.assertIn(f"]({target})", self.text)
+
+    def test_tie_numbers_are_on_a_linked_page(self):
+        ties = next(ln for ln in self.text.splitlines() if ln.startswith("- **Ties.**"))
+        pages = "".join((ROOT / t.split("#")[0]).read_text(encoding="utf-8") for t in LINK.findall(ties))
+        self.assertEqual([n for n in re.findall(r"0\.\d{3}", ties) if n not in pages], [])
+
+    def test_skill_path_commands_name_the_install_they_need(self):
+        page = (ROOT / "docs/getting-started.md").read_text(encoding="utf-8")
+        intro, table = page.split("### Commands by task")[1].split("\n|", 1)
+        self.assertIn(".claude/skills/", table)
+        self.assertIn("`.claude/skills/` needs the script install", " ".join(intro.split()))
+
+    def test_update_decision_names_the_install_that_updates_itself(self):
+        page = (ROOT / "docs/decisions.md").read_text(encoding="utf-8")
+        row = next(ln for ln in page.splitlines() if "update themselves" in ln)
+        for need in ("operating layer", "`--with-delivery`", "`--full`", "getting-started.md#update-now"):
+            self.assertIn(need, row)
+
     def test_planted_bad_readmes_fail_each_check(self):
         pad = "\n".join(f"Filler line {i}." for i in range(40))
         top, rest = self.text.split("\n## ", 1)

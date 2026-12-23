@@ -1,15 +1,14 @@
 # Contributing
 
-Thanks for improving the deep code-review skill. The engineering standards, the
+Thanks for improving Perun. The engineering standards, the
 definition of done, and the hard rules for this repository live in
 **[`CLAUDE.md`](CLAUDE.md)** — it is the single source of truth and governs every
 change. Read it first; the essentials are only summarized here.
 
 ## The essentials
 
-- **One deliverable, one home.** The skill lives only in
-  `.claude/skills/deep-code-review/`. Never create a second copy — `install.sh`
-  copies *from* there.
+- **One home per skill.** Each skill lives only in `.claude/skills/<name>/`. Never
+  create a second copy: `install.sh` copies from there.
 - **No duplication.** `SKILL.md` holds the map and the concise checklists; each
   `references/*.md` holds the depth `SKILL.md` doesn't. Link, don't restate — and
   every reference must be routed from `SKILL.md`.
@@ -66,14 +65,29 @@ Parallel lanes must not bump the version: each one claims "main + 1" and all but
   (generated-file conflicts are regenerated, anything else aborts), stamps the next minor across the
   lockstep set, folds the fragments into `CHANGELOG.md`, regenerates, and commits. Push and merge as
   usual. A lane that lands second re-runs the same command: no hand rebump, no force-push.
+- **Batch:** when several pull requests are ready, run it only on the last one. A version stamp needs no pull request of its own.
 - **PR body:** one `Closes #N` line per issue. `Closes #a, #b` closes only `#a`.
 - **Check:** `bash scripts/test-land-release.sh` lands two fragment branches back-to-back.
+
+## Where work lives
+
+| What | Where |
+|---|---|
+| Plan | The open issues in the four [milestones](https://github.com/protocol/perun/milestones). An open issue without a milestone is not planned. |
+| State | Pull requests. No page repeats it. |
+| Shipped | [Releases](https://github.com/protocol/perun/releases) and [`CHANGELOG.md`](CHANGELOG.md). |
+| Decisions | [`docs/decisions.md`](docs/decisions.md). |
+| Numbers | [`docs/scoreboard.md`](docs/scoreboard.md), generated. The raw benchmark runs are at the tags `v1.697.0` and `v1.698.0`. |
+| Evidence | The tags `archive/*` and `g1-frozen/*`. |
+| A security problem in Perun | A private report, as [`SECURITY.md`](SECURITY.md) says. An issue only if the problem is already public. |
+| Findings about other repositories | Never here. |
+
+A new page replaces an old one or names its reader. How Perun is run on itself: [`docs/self-improvement.md`](docs/self-improvement.md).
 
 ## Before you open a PR
 
 CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) is the one blocking run of the full suite
-(`scripts/test-ci-gates.sh`: 10m27s of a 12m46s CI run, measured in
-[`docs/bench/pipeline-1016/`](docs/bench/pipeline-1016/README.md)). Run the quick tier below before you push; the
+(`scripts/test-ci-gates.sh`; `pipeline_hub.py` in `.claude/skills/agentic-delivery/scripts/` prints current run times). Run the quick tier below before you push; the
 push hook only checks conflict markers, the privacy scan of changed files, that every commit email is a noreply form (`git config user.email <id>+<user>@users.noreply.github.com`), and your configured tier. Repeating the full suite locally buys no extra safety and costs more
 than the CI run it could save, so run it yourself only when you change `scripts/ci-gates.sh`,
 `scripts/test-ci-gates.sh` or `dcr-gates.sh`.

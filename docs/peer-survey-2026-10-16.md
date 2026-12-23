@@ -1,6 +1,6 @@
 # Peer survey and field measurements, 2026-10-16
 
-The roadmap in [roadmap.md](roadmap.md) cites this page as the source for peer-reported pain points. It is a relay, not a measurement made in this repository: the operator who ran the survey supplied the rows and numbers below. They are not independently verified and carry no per-item counts of how many peers named each row. A roadmap input that cites a row here is "sourced" only in the sense that a peer reported it.
+Peer-reported pain points. This page is a relay, not a measurement made in this repository: the operator who ran the survey supplied the rows and numbers below. They are not independently verified and carry no per-item counts of how many peers named each row.
 
 ## Survey rows
 
