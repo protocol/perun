@@ -13,9 +13,13 @@ loud exit 2 and no TSV: a failed listing is never zero repos. Pagination follows
 else stops on the first short page. --api-url must be https (http only for localhost, for tests); the token is never sent
 to another host (redirects drop it, a cross-host Link is an error).
 --previous TSV (an earlier inventory; must have the exact header and at least one row, else exit 2) prints added and
-removed repo counts and names. --results-dir DIR prints `NOT CHECKED: org/repo` for every repo with no non-empty file
-`<org>__<repo>.*` in DIR modified within --max-age-days (default 30), and exits 1 if any exist (0 = every repo has a fresh
-result). Exit codes: 0 ok, 1 unchecked repos, 2 usage/API error.
+removed repo counts and names. --results-dir DIR (an org_audit_driver.py --out) counts each repo as covered, partial,
+failed or not run, prints `NOT CHECKED: org/repo (state)` for every repo that is not covered, then one `coverage:` total
+line, and exits 1 if any is not covered. The state comes from the newest `summary-YYYYMMDD.tsv` in DIR, modified within
+--max-age-days (default 30), that names the repo: OK = covered, PARTIAL = partial, FAILED = failed. OK counts only when
+that run's `<org>__<repo>-YYYYMMDD.json` is as fresh and holds a JSON array (`[]` is a clean scan); no row, or no such
+file, is not run. Names match case-sensitively. Covered does not mean every tool ran: read the summary's not-checked column.
+Exit codes: 0 ok, 1 unchecked repos, 2 usage/API error.
 Side effects: network GETs to the API only; writes only the inventory TSV under --out (default $TMPDIR/org-inventory).
 """
 import argparse, csv, datetime, glob, json, os, re, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
@@ -95,10 +99,33 @@ def list_org(api, org, token):
     return rows
 
 
-def fresh(results_dir, org, repo, max_age_days):
+def coverage(results_dir, max_age_days):
+    """{"owner/repo": covered|partial|failed|not run} from org_audit_driver.py output in results_dir.
+
+    Edge cases: summaries are read oldest date first, so the newest row for a repo wins; a stale or misnamed summary is
+    ignored; an OK row whose result file is missing, stale or not a JSON array is "not run". A repo absent from the map
+    was never run. Read-only.
+    """
     cutoff = time.time() - max_age_days * 86400
-    pat = os.path.join(glob.escape(results_dir), glob.escape(f"{org}__{repo}") + ".*")
-    return any(os.path.getsize(p) > 0 and os.path.getmtime(p) >= cutoff for p in glob.glob(pat))
+    state = {}
+    for p in sorted(glob.glob(os.path.join(glob.escape(results_dir), "summary-*.tsv"))):
+        m = re.fullmatch(r"summary-(\d{8})\.tsv", os.path.basename(p))
+        if not m or os.path.getmtime(p) < cutoff:
+            continue
+        with open(p, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                repo, status = (line.rstrip("\n").split("\t") + [""])[:2]
+                if status in ("PARTIAL", "FAILED"):
+                    state[repo] = status.lower()
+                elif status == "OK":
+                    res = os.path.join(results_dir, f"{repo.replace('/', '__')}-{m[1]}.json")
+                    try:
+                        with open(res, "rb") as rf:
+                            ok = os.path.getmtime(res) >= cutoff and isinstance(json.load(rf), list)
+                    except (OSError, ValueError):
+                        ok = False
+                    state[repo] = "covered" if ok else "not run"
+    return state
 
 
 def _main():
@@ -152,13 +179,18 @@ def _main():
         for tag, items in (("added", added), ("removed", removed)):
             for o, r in items:
                 print(f"{tag}: {o}/{r}")
-    bad = 0
-    if a.results_dir:
-        for r in rows:
-            if not fresh(a.results_dir, r[0], r[1], a.max_age_days):
-                print(f"NOT CHECKED: {r[0]}/{r[1]}")
-                bad += 1
-    return 1 if bad else 0
+    if not a.results_dir:
+        return 0
+    state = coverage(a.results_dir, a.max_age_days)
+    counts = dict.fromkeys(("covered", "partial", "failed", "not run"), 0)
+    for r in rows:
+        name = f"{r[0]}/{r[1]}"
+        s = state.get(name, "not run")
+        counts[s] += 1
+        if s != "covered":
+            print(f"NOT CHECKED: {name} ({s})")
+    print(f"coverage: {len(rows)} repos: " + ", ".join(f"{n} {s}" for s, n in counts.items()))
+    return 0 if counts["covered"] == len(rows) else 1
 
 
 def main():
