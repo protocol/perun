@@ -1707,7 +1707,7 @@ if [ "$full" = 1 ]; then
   fi
   # header_config.py: header-not-found and not-checked rows; header-found and header-middleware rows stay in the script's own output. SKIPPED when no supported web app is found.
   if have python3 && run_one header-config python3 -I "$here/header_config.py" "$PWD" && scan_ok header-config; then
-    if grep -q 'header-config: no supported web app found' "$out"; then skip header-config "SKIPPED: no supported web app"
+    if grep -qx 'header-config: no supported web app found' "$out"; then skip header-config "SKIPPED: no supported web app"
     else
       grep -E '^header-config: ' "$out" >&2 || true
       while IFS=$'\t' read -r f l r m; do case "$r" in header-not-found|not-checked) add header-config "$f" "$l" "$r" "$m" ;; esac; done <"$out"
@@ -1715,7 +1715,7 @@ if [ "$full" = 1 ]; then
   fi
   # attempt_limit_map.py: missing-attempt-limit rows (a password, one-time-code or reset-code check with no attempt-limit evidence); attempt-limit-evidence rows stay in the script's own output. SKIPPED when no credential check or sign-in route is found.
   if have python3 && run_one attempt-limit python3 -I "$here/attempt_limit_map.py" "$PWD" && scan_ok attempt-limit; then
-    if grep -q 'attempt-limit: no credential check or sign-in route found' "$out"; then skip attempt-limit "SKIPPED: no credential check or sign-in route"
+    if grep -qx 'attempt-limit: no credential check or sign-in route found' "$out"; then skip attempt-limit "SKIPPED: no credential check or sign-in route"
     else
       grep -E '^attempt-limit: ' "$out" >&2 || true
       while IFS=$'\t' read -r f l r m; do case "$r" in missing-attempt-limit) add attempt-limit "$f" "$l" "$r" "$m" ;; esac; done <"$out"
@@ -1723,7 +1723,7 @@ if [ "$full" = 1 ]; then
   fi
   # cost_limit_map.py: missing-cost-limit rows (a costly or unbounded endpoint with no rate or quota limit evidence); cost-limit-evidence rows stay in the script's own output. SKIPPED when no HTTP handler is found.
   if have python3 && run_one cost-limit python3 -I "$here/cost_limit_map.py" "$PWD" && scan_ok cost-limit; then
-    if grep -q 'cost-limit: no HTTP handler found' "$out"; then skip cost-limit "SKIPPED: no HTTP handler"
+    if grep -qx 'cost-limit: no HTTP handler found' "$out"; then skip cost-limit "SKIPPED: no HTTP handler"
     else
       grep -E '^cost-limit: ' "$out" >&2 || true
       while IFS=$'\t' read -r f l r m; do case "$r" in missing-cost-limit|unbounded-body) add cost-limit "$f" "$l" "$r" "$m" ;; esac; done <"$out"
@@ -1731,7 +1731,7 @@ if [ "$full" = 1 ]; then
   fi
   # insecure_defaults.py: rows for a security flag that defaults off, an auth check that fails open, TLS/JWT verification off, debug on by default, wildcard CORS with credentials. SKIPPED when no source file is found.
   if have python3 && run_one insecure-defaults python3 -I "$here/insecure_defaults.py" "$PWD" && scan_ok insecure-defaults; then
-    if grep -q 'insecure-defaults: no source files' "$out"; then skip insecure-defaults "SKIPPED: no source files"
+    if grep -qx 'insecure-defaults: no source files' "$out"; then skip insecure-defaults "SKIPPED: no source files"
     else
       grep -E '^insecure-defaults: ' "$out" >&2 || true
       while IFS=$'\t' read -r f l r m; do case "$r" in *-*) [ -n "$l" ] && add insecure-defaults "$f" "$l" "$r" "$m" ;; esac; done <"$out"
@@ -1739,7 +1739,7 @@ if [ "$full" = 1 ]; then
   fi
   # http_timeout_map.py: http-no-timeout rows (a server-side fetch with no signal, or an axios/got call with no timeout, in any JS/TS server file). Leads. SKIPPED when it finds no JS/TS source.
   if have python3 && run_one http-timeout python3 -I "$here/http_timeout_map.py" "$PWD" && scan_ok http-timeout; then
-    if grep -q 'http-timeout: no source files' "$out"; then skip http-timeout "SKIPPED: no source files"
+    if grep -qx 'http-timeout: no source files' "$out"; then skip http-timeout "SKIPPED: no source files"
     else
       grep -E '^http-timeout: ' "$out" >&2 || true
       while IFS=$'\t' read -r f l r m; do case "$r" in http-no-timeout) add http-timeout "$f" "$l" "$r" "$m" ;; esac; done <"$out"
@@ -1747,7 +1747,7 @@ if [ "$full" = 1 ]; then
   fi
   # migration_lock_map.py: sql-* rows (a plain index build, validating constraint, SET NOT NULL or column type change on a table an earlier migration created). Leads. Under --full, leads in migrations unchanged for 90 days become one count row. SKIPPED when it finds no migration SQL.
   if have python3 && run_one migration-lock python3 -I "$here/migration_lock_map.py" --collapse-old "$PWD" && scan_ok migration-lock; then
-    if grep -q 'migration-lock: no migration files' "$out"; then skip migration-lock "SKIPPED: no migration SQL"
+    if grep -qx 'migration-lock: no migration files' "$out"; then skip migration-lock "SKIPPED: no migration SQL"
     else
       grep -E '^migration-lock: ' "$out" >&2 || true
       while IFS=$'\t' read -r f l r m; do case "$r" in sql-*) add migration-lock "$f" "$l" "$r" "$m" ;; esac; done <"$out"
@@ -1755,7 +1755,7 @@ if [ "$full" = 1 ]; then
   fi
   # sql_policy_map.py: open-write-policy, anon-insert-policy and definer-dynamic-sql rows (leads) from every .sql file. SKIPPED when there is none; a crash or an unread file is a not-checked row.
   if have python3 && run_one sql-policy python3 -I "$here/sql_policy_map.py" "$PWD" && scan_ok sql-policy; then
-    if grep -q 'sql-policy: no SQL files' "$out"; then skip sql-policy "SKIPPED: no SQL files"
+    if grep -qx 'sql-policy: no SQL files' "$out"; then skip sql-policy "SKIPPED: no SQL files"
     else
       grep -E '^sql-policy: ' "$out" >&2 || true
       while IFS=$'\t' read -r p l r m; do add sql-policy "$p" "$l" "$r" "lead: $m"; done < <(sed -nE 's/^(.+):([0-9]+): (HIGH|MED): ([a-z-]+): (.*)$/\1\t\2\t\4\t\5/p' "$out")
@@ -1764,7 +1764,7 @@ if [ "$full" = 1 ]; then
   fi
   # csrf_cookie_map.py: missing-csrf-protection rows (a cookie-session POST/PUT/PATCH/DELETE handler with no anti-forgery token, Origin check or CSRF layer) and missing-cookie-flags rows (a session cookie set without Secure, HttpOnly or SameSite). SKIPPED when it finds no handler or cookie.
   if have python3 && run_one csrf-cookie python3 -I "$here/csrf_cookie_map.py" "$PWD" && scan_ok csrf-cookie; then
-    if grep -q 'csrf-cookie: no HTTP handler or cookie found' "$out"; then skip csrf-cookie "SKIPPED: no HTTP handler or cookie"
+    if grep -qx 'csrf-cookie: no HTTP handler or cookie found' "$out"; then skip csrf-cookie "SKIPPED: no HTTP handler or cookie"
     else
       grep -E '^csrf-cookie: ' "$out" >&2 || true
       while IFS=$'\t' read -r f l r m; do case "$r" in missing-csrf-protection|missing-cookie-flags) add csrf-cookie "$f" "$l" "$r" "$m" ;; esac; done <"$out"
@@ -1772,7 +1772,7 @@ if [ "$full" = 1 ]; then
   fi
   # pii_data_map.py: plaintext-national-id (SSN-shaped literal or national-id key with a quoted digit string), unencrypted-national-id-column (Python model attribute) and raw-pii-to-third-party (raw email or phone sent to an analytics host) rows; values are never printed. SKIPPED when it finds no source file.
   if have python3 && run_one pii-data python3 -I "$here/pii_data_map.py" "$PWD" && scan_ok pii-data; then
-    if grep -q 'pii-data: no source file found' "$out"; then skip pii-data "SKIPPED: no source file"
+    if grep -qx 'pii-data: no source file found' "$out"; then skip pii-data "SKIPPED: no source file"
     else
       grep -E '^pii-data: ' "$out" >&2 || true
       while IFS=$'\t' read -r f l r m; do case "$r" in plaintext-national-id|unencrypted-national-id-column|raw-pii-to-third-party) add pii-data "$f" "$l" "$r" "$m" ;; esac; done <"$out"
