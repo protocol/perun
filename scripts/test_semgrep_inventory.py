@@ -3,6 +3,7 @@
 
 Each rule has seeded bad fixtures marked `ruleid: <id>` on the line before and a clean twin (an environment-gated setup) that must stay
 silent: recall 100%, zero hits on the twins and on test paths. The live check needs semgrep and prints SKIP without it. All names are fictional."""
+# semgrep-live-test
 import json, os, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -166,6 +167,7 @@ try:
         want |= {(f"bad/{rel}", i + 2, l.split("ruleid: ")[1]) for i, l in enumerate(lines) if "ruleid: " in l}
     run = subprocess.run(["semgrep", "--config", CFG, "--metrics=off", "--disable-version-check", "--json", "--quiet", "--", "."],
                          cwd=d, capture_output=True, text=True)
+    assert run.stdout.startswith("{"), f"semgrep printed no JSON (exit {run.returncode}): {run.stderr}"
     out = json.loads(run.stdout)
     got = {(r["path"], r["start"]["line"], re.search(r"perun\.(?:py|js|yaml|generic)\..*$", r["check_id"])[0]) for r in out["results"]}
     assert got == want, f"missing {sorted(want - got)} extra {sorted(got - want)}"

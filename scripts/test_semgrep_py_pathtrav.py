@@ -6,6 +6,8 @@ os.path.basename and safe_join are safe.
 Fixtures are annotated like semgrep's own tests: `# ruleid: <id>` marks the NEXT line as a required finding, `# ok: <id>` marks the
 next line as one that must stay clean, and every unannotated line must stay clean too. All names and values are fictional. RULES=<dir>
 checks another copy of the rules. The live check needs semgrep and prints SKIP without it; the offline pins always run. Plain asserts."""
+# semgrep-live-test
+import sys
 import json, os, re, shutil, subprocess, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -180,5 +182,7 @@ if shutil.which("semgrep"):
     assert got == want, ("unexpected", sorted(got - want), "missed", sorted(want - got))
     print("semgrep-py-pathtrav: live ok")
 else:
+    if os.environ.get("REQUIRE_SEMGREP") == "1":
+        sys.exit("FAIL: REQUIRE_SEMGREP=1 but semgrep is not installed")
     print("SKIP: semgrep not installed (offline pins only)")
 print("semgrep-py-pathtrav: ok")
