@@ -20,7 +20,7 @@ def _read(root, path, ref):
     if ref:
         if ref.startswith("-"):
             return None
-        r = subprocess.run(["git", "-C", root, "show", f"{ref}:./{path}"], capture_output=True, text=True)
+        r = subprocess.run(["git", "-C", root, "show", f"{ref}:./{path}"], capture_output=True, encoding="utf-8", errors="replace")
         return r.stdout if r.returncode == 0 else None
     p = os.path.realpath(os.path.join(root, path))
     if not p.startswith(os.path.realpath(root) + os.sep) or not os.path.isfile(p):

@@ -56,3 +56,5 @@ python3 ../../scripts/test_idea_critic_calibration.py
 ```
 
 `run MODEL` regenerates missing outputs (it skips existing ones); outputs are in `outputs/<model>/<arm>/`, call records in `ledger.jsonl`.
+
+Removed from this tree: the 324 single model answers of the dev set in `dev/outputs/`, kept at [the release tag v1.698.0](https://github.com/protocol/perun/tree/v1.698.0/docs/idea-critic-calibration-1019/dev/outputs); restore them with `git restore --source=v1.698.0 -- docs/idea-critic-calibration-1019/dev/outputs` (in a shallow clone first run `git fetch --depth 1 origin tag v1.698.0`) before `dev run` or `dev report`: without them `run` generates the answers again and `report` scores every answer as invalid and overwrites `dev/results-*.json` with accuracy 0.0. Restored files stay untracked; do not commit them again.

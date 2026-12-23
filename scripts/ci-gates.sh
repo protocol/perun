@@ -18,7 +18,7 @@
 #   size --config <file> <root>          every shipped SKILL.md/references/*.md is within its frozen size-budgets.tsv byte budget
 #   size-ratchet --base <ref> --config <file> <root>
 #                                        no size-budgets.tsv row may increase vs <ref> without a `size-budget-raise:` marker (fail closed on unresolvable base)
-#   bench-size --config <file> <root>    tracked files and bytes of the raw benchmark folder stay at or under the baseline unless a dated acknowledgement row raises it
+#   bench-size --config <file> <root>    tracked files and bytes of the raw benchmark folder and of docs stay at or under the baseline unless a dated acknowledgement row raises it
 #   fragments [--config <file>] <dir>    every <dir>/*.md changelog fragment: its `size-budget-raise:` lines are the exact marker size-ratchet greps (path a row of <file>), no "## " heading
 #   binaries <root>                    no git-tracked file at a banned image/media/archive/build-output extension (allowlist: scripts/binaries-allowlist.tsv)
 #   mustload --config <file> <root>      every SKILL.md load-map archetype's MUST-LOAD token-est total is within its frozen mustload-budgets.tsv ceiling; the Phase 0-2 floor equals its pin exactly, and every " when " ref is a pinned phase-conditional row

@@ -56,3 +56,5 @@ equal on task success within noise (all pass CIs overlap; no pass diff is below 
 `python3 run_claude.py --samples 2 --jobs 6 --cap 12` re-runs the paid calls (needs `claude` CLI auth; about $0.40).
 Calls: `claude -p --model haiku --system-prompt <frozen prompt> --tools "" --setting-sources ""`, `MAX_THINKING_TOKENS=0`.
 Spend: $0.39 of the $15 lane cap. The 5h plan-utilization gate was never approached at this volume.
+
+Removed from this tree: the per-run log `runs.jsonl` (1 file), kept at [the release tag v1.698.0](https://github.com/protocol/perun/tree/v1.698.0/docs/bench/token-voice-1026/runs.jsonl); restore it with `git restore --source=v1.698.0 -- docs/bench/token-voice-1026/runs.jsonl` (in a shallow clone first run `git fetch --depth 1 origin tag v1.698.0`) before `results.py` or `cost.py`; `run_claude.py` also resumes from that file and repeats the paid calls without it. The restored file stays untracked; do not commit it again.

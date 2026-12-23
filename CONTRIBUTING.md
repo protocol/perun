@@ -49,7 +49,7 @@ Parallel lanes must not bump the version: each one claims "main + 1" and all but
   so run it before pushing instead of just your own new test.
   Raw benchmark runs are not in the tree: `bash scripts/fetch-bench.sh` restores them from tag `v1.697.0`
   (without them, the checks that recompute recorded results print `SKIP`, or fail under `REQUIRE_BENCH=1` as in CI).
-  Inputs frozen by landed benches (`SHA256-frozen.txt`) stay in the tree, as does all of `docs/bench/comms-r5-1017` (its frozen list has an unreadable line). The evil-twin recorded runs stay too: their driver is hash-frozen, so it cannot check for missing data itself. Never move or delete tag `v1.697.0`: it holds the only tree-level copy of those runs.
+  Inputs frozen by landed benches (`SHA256-frozen.txt`) stay in the tree, as does all of `docs/bench/comms-r5-1017` (its frozen list has an unreadable line). The evil-twin recorded runs stay too: their driver is hash-frozen, so it cannot check for missing data itself. Never move or delete tag `v1.697.0`: it holds the only tree-level copy of those runs. Never move or delete tag `v1.698.0` either: the folder READMEs restore removed raw output from it.
   `bash scripts/ci-gates.sh fragments --config scripts/size-budgets.tsv changelog.d` checks the fragment's marker
   lines and headings (the pre-commit and pre-push hooks, land and CI run it), so a malformed fragment fails your
   commit instead of the release.
