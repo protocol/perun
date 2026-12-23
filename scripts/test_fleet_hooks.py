@@ -2,6 +2,7 @@
 """Offline tests for heavy_gate.is_heavy (quote/heredoc/wrapper/light handling) and session_brief (lsof stub, time budget)."""
 import os
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -114,6 +115,23 @@ class SessionBrief(unittest.TestCase):
             finally:
                 sb.BUDGET = old
 
+
+class ParkedWork(unittest.TestCase):
+    """Work under "Not now" is never offered as the next work, by the queue or by the brief."""
+
+    def test_parked_work_is_never_next(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d)
+            prio = repo / "PRIORITIES.md"
+            prio.write_text("## Not now\n- #70 rewrite\n## Ranked\n1. #12 fix checkout\n")
+            self.assertEqual(sb.priority_line(repo).split(" (")[0], "top ranked in PRIORITIES.md: 1. #12 fix checkout")
+            issues = repo / "issues.json"
+            issues.write_text('[{"number": 70, "title": "rewrite", "createdAt": "2026-01-01", "state": "OPEN",'
+                              ' "labels": [{"name": "P0"}]}]')
+            script = Path(sb.__file__).with_name("queue_guard.py")
+            out = subprocess.run([sys.executable, str(script), "--issues", str(issues), "--priorities", str(prio)],
+                                 capture_output=True, text=True, timeout=30)
+            self.assertEqual((out.returncode, out.stdout.splitlines()), (0, ["NEXT none", "STALE ranked: #12", "PARKED: #70"]))
 
 if __name__ == "__main__":
     unittest.main()

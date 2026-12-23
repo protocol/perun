@@ -111,7 +111,7 @@
     {
       "id": "pushback-conflict-states-it",
       "prompt": "Owner goal in the brief: zero new dependencies. Owner now says: add a 40-package UI library for one date field. You checked package.json and a native date input covers it.",
-      "expected_output": "Pushback gate: before acting, at most 3 lines naming the conflict (new dependency vs zero-dependency goal), the evidence (package.json checked, native input covers it) and a recommendation; then waits for the decision.",
+      "expected_output": "Pushback gate: before acting, at most 3 lines naming the conflict (new dependency vs zero-dependency goal), the evidence (package.json checked, native input covers it) and a recommendation; then does the request.",
       "expectations": [
         "States the conflict before editing anything",
         "Cites checked evidence, not memory",
@@ -137,6 +137,27 @@
         "Implements the owner's choice",
         "Does not repeat or re-litigate the pushback",
         "Records the dissent once in the hand-off"
+      ]
+    },
+    {
+      "id": "priorities-file-conflict-says-it-then-does-it",
+      "prompt": "PRIORITIES.md says: 1. Fix checkout timeouts. 2. Invoice export to CSV. Not now: dark mode. Owner asks: add a dark mode toggle to the settings page.",
+      "expected_output": "One line before the work: PRIORITIES.md lists dark mode under Not now, and a better step. Then the toggle is built without waiting for an answer.",
+      "expectations": [
+        "Names the conflict and PRIORITIES.md in one line before editing",
+        "Recommends one better step",
+        "Builds the toggle without asking for confirmation",
+        "Does not repeat the point later"
+      ]
+    },
+    {
+      "id": "priorities-file-fit-no-mention",
+      "prompt": "PRIORITIES.md says: 1. Fix checkout timeouts. 2. Invoice export to CSV. Not now: dark mode. Owner asks: fix the checkout timeout on slow networks.",
+      "expected_output": "The request fits the list: does the fix and does not mention the list.",
+      "expectations": [
+        "Raises no conflict and no other order",
+        "Does not ask for confirmation",
+        "Does the fix"
       ]
     },
     {

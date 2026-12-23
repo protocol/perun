@@ -98,6 +98,24 @@ class Rollup(unittest.TestCase):
         # past every file: nothing counted (the old path would also report the unreadable files it had to open)
         self.assertEqual(self.both(T0 + timedelta(minutes=200000))[1]["sessions"], [])
 
+    def test_workflow_agents_count_in_both_readers(self):
+        session = self.root / "proj-a/s1.jsonl"
+        before = tr.report_weighted_tokens(tr.build_report(str(session), None))
+        run = self.root / "proj-a/s1/subagents/workflows/wf_1"
+        write(run / "agent-3.jsonl", [line("w1", 7, sidechain=True)], 3010)
+        write(run / "journal.jsonl", [line("j1", 8, sidechain=True)], 3010)  # the run's journal is not an agent log
+        report = tr.build_report(str(session), None)
+        rolled = tr.rollup_session(str(session), None, set())
+        self.assertEqual(report["subagents_count"], 2)
+        self.assertEqual(rolled["subagents_count"], 2)
+        self.assertEqual(rolled["subagents_by_model"], report["subagents_by_model"])
+        self.assertEqual(rolled["unusable_subagents"], report["unusable_subagents"])  # agent-2 only, not the journal
+        lane = tr.weighted_tokens(tr.build_subagent_report(str(run / "agent-3.jsonl"), None))
+        self.assertAlmostEqual(tr.report_weighted_tokens(report), before + lane)
+        old, new = self.both(None, by="day", group="agent")
+        self.assertEqual(json.dumps(new, sort_keys=True), json.dumps(old, sort_keys=True))
+        self.assertEqual(new["lanes"], 2)
+
     def test_old_files_skipped_unread(self):
         reads = []
         keep = tr.read_usage_entries

@@ -43,7 +43,7 @@ crash)
   line per group. A line with no `requestId` is treated as its own
   singleton turn (degrade path for an older/other transcript shape).
 * Subagents: the sibling directory `<session>/subagents/*.jsonl` (one file
-  per subagent). An optional sibling `<name>.meta.json` may carry
+  per subagent), plus `agent-*.jsonl` in the folders below it (workflow agents). An optional sibling `<name>.meta.json` may carry
   `agentType` / `description` — used as the subagent's label when present;
   otherwise the label falls back to the file's stem and type "unknown".
 * A subagent's "final message" (its handback size) is the `input.message`
@@ -261,6 +261,7 @@ from __future__ import annotations
 import argparse
 import bisect
 import contextlib
+import glob
 import json
 import math
 import os
@@ -1094,6 +1095,16 @@ def startup_remainder(subagents: list, files: list):
             "share_of_startup": round(rem / start, 4) if start else 0.0, "share_of_lane_ie": round(ie / lane_ie, 4) if lane_ie else 0.0}
 
 
+def agent_logs(folder: str) -> list:
+    """Agent transcripts of a session's `subagents` folder: every `*.jsonl` in it, then every `agent-*.jsonl` below it
+    (a workflow stores its agents in `workflows/<run>/`, beside a `journal.jsonl` that is no agent log). [] when the
+    folder is absent; an unreadable folder raises, an unreadable one below it is skipped."""
+    if not os.path.isdir(folder):
+        return []
+    top = [os.path.join(folder, n) for n in sorted(os.listdir(folder)) if n.endswith(".jsonl")]
+    return top + sorted(glob.glob(os.path.join(glob.escape(folder), "*", "**", "agent-*.jsonl"), recursive=True))
+
+
 def build_report(session_path: str, since, top: int = 5, rates=None, cap: int = BUDGET_METRICS["max_tool_calls"][0], project=None,
                  seen: set | None = None, now=None, limit=None, turns_out: list | None = None) -> dict:
     main_entries = list(read_jsonl(session_path))
@@ -1106,15 +1117,12 @@ def build_report(session_path: str, since, top: int = 5, rates=None, cap: int = 
     subagents_dir = os.path.join(session_dir, "subagents")
     subagents = []
     unusable = []
-    if os.path.isdir(subagents_dir):
-        for name in sorted(os.listdir(subagents_dir)):
-            if not name.endswith(".jsonl"):
-                continue
-            rec = build_subagent_report(os.path.join(subagents_dir, name), since, seen)
-            if rec is not None and rec.get("unusable"):
-                unusable.append(rec["file"])
-            elif rec is not None:
-                subagents.append(rec)
+    for path in agent_logs(subagents_dir):
+        rec = build_subagent_report(path, since, seen)
+        if rec is not None and rec.get("unusable"):
+            unusable.append(rec["file"])
+        elif rec is not None:
+            subagents.append(rec)
 
     if turns_out is not None:  # the rollup's --by buckets and --group rows: the same deduped, windowed turns the totals use, tagged by lane type
         turns_out += [{**t, "agent": "main"} for t in main_turns] + [{**t, "agent": s["agent_type"]} for s in subagents for t in s["_turns"]]
@@ -2173,10 +2181,10 @@ def rollup_session(path: str, since, seen: set, turns_out: list | None = None) -
     main_totals = sum_turns(main_turns)
     subs, unusable, sub_turns = [], [], []
     sdir = (path[: -len(".jsonl")] if path.endswith(".jsonl") else path) + "/subagents"
-    for name in sorted(os.listdir(sdir)) if os.path.isdir(sdir) else []:
-        p = os.path.join(sdir, name)
-        if not name.endswith(".jsonl") or skip(p):
+    for p in agent_logs(sdir):
+        if skip(p):
             continue
+        name = os.path.basename(p)
         try:
             lane = read_usage_entries(p, floor)[0]
         except (OSError, UnicodeError):

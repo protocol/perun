@@ -56,8 +56,8 @@ revised without bothering the owner.
 For `owner-request` work (attacked, never held). When a request conflicts with
 a stated goal, constraint, or verified evidence, say so **before acting**, in
 at most 3 lines: the conflict, the evidence (a file, number or prior statement
-you checked, not a recollection), your recommendation. Then follow the owner's
-decision; if they confirm, comply and carry the dissent in the hand-off. No
+you checked, not a recollection), your recommendation. If the request is
+reversible, do it without waiting and carry the dissent in the hand-off. No
 conflict, no pushback; never repeat one the owner overruled. A destructive or
 irreversible conflict (data loss, force-push, deleting shared state) keeps its
 human gate until the owner confirms that specific action. Opt-in primitive:

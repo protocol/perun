@@ -87,10 +87,8 @@ def perun_spend(roll: dict) -> dict:
 
 
 def transcript_bytes(path: str) -> int:
-    """Bytes build_report reads for one session: its main transcript plus every lane under `<session>/subagents`."""
-    sdir = os.path.join(path[: -len(".jsonl")], "subagents")
-    lanes = [os.path.join(sdir, n) for n in os.listdir(sdir) if n.endswith(".jsonl")] if os.path.isdir(sdir) else []
-    return sum(os.path.getsize(p) for p in [path, *lanes])
+    """Bytes build_report reads for one session: its main transcript plus every lane under `<session>/subagents`, workflow agents too."""
+    return sum(os.path.getsize(p) for p in [path, *tr.agent_logs(os.path.join(path[: -len(".jsonl")], "subagents"))])
 
 
 def waste(sessions: list, projects: str, since: datetime, top: int, limit: int, max_bytes: int) -> dict:

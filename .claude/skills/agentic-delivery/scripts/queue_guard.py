@@ -10,9 +10,14 @@ USAGE: queue_guard.py --issues issues.json --priorities PRIORITIES.md [--max-unr
   issues.json   `gh issue list --json number,title,createdAt,labels,state` output.
   PRIORITIES.md the first `#N` on each list line (`-`, `*`, or `1.`) is a ranked item,
                 best first. Other lines are prose and ignored.
+                Parked work is never next: `Not now` or `Out of scope`, as a heading, alone on
+                a line or on a line that ends with a colon, parks every `#N` below it up to the
+                next heading of the same or a higher level; `Not now: #70` parks only its own
+                numbers. A number also ranked stays ranked.
 Output: `NEXT #N title` (or `NEXT none`), then `TAG p0:unranked: #a #b` for unranked P0s
 not yet tagged, `STALE ranked: #n` for ranked ids that are not open P0s, and
-`INFLATED` when the unranked P0 count exceeds N (default 5).
+`INFLATED` when the unranked P0 count exceeds N (default 5), and `PARKED: #n` for
+parked open P0s (left out of everything above).
 Exit 0 ok, 1 inflated, 2 bad input (missing or unparseable file: fails closed).
 Edge cases: closed issues are ignored; a `p0:unranked` label counts as P0 and is
 unranked unless the id is listed in PRIORITIES.md; label match is case-insensitive.
@@ -23,16 +28,46 @@ import json, re, sys
 LIST_LINE = re.compile(r"^\s*(?:[-*]|\d+[.)])\s.*?#(\d+)")
 
 
-def ranked_ids(text):
-    out = []
+LABEL = re.compile(r"\W*(?:\d+[.)]\W*)?(?:not now|out of scope)\b", re.I)
+HEADING = re.compile(r"\s{0,3}(#{1,6})\s")
+
+
+def _lines(text):
+    """(line, is_parked) for every line of PRIORITIES.md."""
+    below = 0  # level of the label that parks the lines below it: 1-6 a heading, 7 a plain line, 0 none
     for line in text.splitlines():
-        m = LIST_LINE.match(line)
-        if m and int(m.group(1)) not in out:
-            out.append(int(m.group(1)))
-    return out
+        label, head = LABEL.match(line), HEADING.match(line)
+        level = len(head.group(1)) if head else 7
+        if head and level <= below:
+            below = 0
+        if label and (head or not re.search(r"\w", line[label.end():]) or line.rstrip(" *_").endswith(":")):
+            below = below or level
+        yield line, bool(below or label)
 
 
-def plan(issues, ranked, max_unranked=5):
+def ranked(text):
+    """[(number, line)] of the ranked items, best first; parked lines never rank."""
+    out = {}
+    for line, parked in _lines(text):
+        m = None if parked else LIST_LINE.match(line)
+        if m:
+            out.setdefault(int(m.group(1)), line.strip())
+    return list(out.items())
+
+
+def ranked_ids(text):
+    """The numbers of `ranked(text)`."""
+    return [n for n, _ in ranked(text)]
+
+
+def parked_ids(text):
+    """Set of numbers on parked lines that are not also ranked."""
+    found = {int(n) for line, parked in _lines(text) if parked for n in re.findall(r"#(\d+)", line)}
+    return found - set(ranked_ids(text))
+
+
+def _open_p0(issues):
+    """{number: (issue, is_tagged_unranked)} for the open P0s."""
     p0 = {}
     for i in issues:
         if i.get("state", "open").lower() != "open":
@@ -40,6 +75,11 @@ def plan(issues, ranked, max_unranked=5):
         names = {(l["name"] if isinstance(l, dict) else l).lower() for l in i.get("labels", [])}
         if names & {"p0", "p0:unranked"}:
             p0[i["number"]] = (i, "p0:unranked" in names)
+    return p0
+
+
+def plan(issues, ranked, max_unranked=5):
+    p0 = _open_p0(issues)
     first = [p0[n][0] for n in ranked if n in p0]
     rest = sorted((v[0] for n, v in p0.items() if n not in ranked), key=lambda i: (i["createdAt"], i["number"]))
     return {
@@ -61,6 +101,8 @@ def render(r, max_unranked):
         lines.append("TAG p0:unranked: " + " ".join("#%d" % n for n in r["untagged"]))
     if r["stale"]:
         lines.append("STALE ranked: " + " ".join("#%d" % n for n in r["stale"]))
+    if r.get("parked"):
+        lines.append("PARKED: " + " ".join("#%d" % n for n in r["parked"]))
     return "\n".join(lines)
 
 
@@ -78,6 +120,15 @@ def selftest():
     assert r["inflated"] and r["unranked"] == 2, r
     assert plan(iss, [], 5)["next"]["number"] == 2  # no ranking: oldest P0
     assert plan([mk(4, "2026-01-04", "bug")], [], 5)["next"] is None
+    for park in ("## Not now\n- #2\n", "## **Out of scope**\n#2\n", "**Not now**\n\n- #2 later\n", "- Not now\n- #2\n",
+                 "Not now: #2\n", "- NOT NOW: #2\n", "2. Not now: #2\n",
+                 "## Not now\n### Mobile\n- #2\n", "## Not now\n### Out of scope\n### Mobile\n- #2\n",
+                 "Not now (after launch):\n- #2\n", "**Not now**, until spring:\n- #2\n"):
+        text = park + "## Ranked\n1. #1 first\n"
+        assert ranked_ids(text) == [1] and parked_ids(text) == {2}, (park, ranked_ids(text), parked_ids(text))
+    assert ranked_ids("Not now: #2\n- #3\n") == [3]  # an inline label parks its own line only
+    assert ranked_ids("- #1\n- Not nowadays #4\n") == [1, 4]
+    assert parked_ids("1. #1\n## Not now\n- #1\n") == set()  # also ranked: stays ranked
     # CLI fixture: gh-shaped JSON + PRIORITIES.md -> exit codes (0 ok, 1 inflated, 2 missing file)
     import tempfile, os
     with tempfile.TemporaryDirectory() as d:
@@ -102,8 +153,10 @@ def main(argv):
         with open(a["--issues"]) as f:
             issues = json.load(f)
         with open(a["--priorities"]) as f:
-            ranked = ranked_ids(f.read())
-        r = plan(issues, ranked, mx)
+            text = f.read()
+        parked = parked_ids(text)
+        r = plan([i for i in issues if i.get("number") not in parked], ranked_ids(text), mx)
+        r["parked"] = sorted(_open_p0([i for i in issues if i.get("number") in parked]))
     except (KeyError, OSError, ValueError, TypeError, AttributeError) as e:
         print("queue_guard: bad input (%s: %s)" % (type(e).__name__, e), file=sys.stderr)
         return 2
