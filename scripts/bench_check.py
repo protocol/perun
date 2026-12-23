@@ -39,10 +39,12 @@ Old benches lack ledgers, so only dirs named on the command line are checked; --
 names the docs/bench dirs absent from BASE (default origin/main), so CI gates only new
 benches; a missing BASE is an error. For a dir that BASE already holds, --changed fails only
 when the diff since the merge base touches (edits, deletes or renames) SHA256-frozen.txt or a
-listed file inside that dir. The list is read from BASE, so dropping it does not unfreeze its
-inputs, and paths follow BASE's symlinks with every link counted, so a post-freeze driver edit
-cannot ride into an old bench while notes, ledger appends and results still can. Listed files outside the dir
-(shared scripts, SKILL.md) keep evolving; snapshot them into the bench dir to freeze them.
+listed file inside that dir. It also fails, in any dir, when a file that some SHA256*frozen*.txt
+anywhere under docs/bench names is deleted or renamed, or is changed and sits under docs/bench. Lists
+are read from BASE, so dropping one does not unfreeze its inputs, and paths follow BASE's symlinks
+with every link counted, so a post-freeze driver edit cannot ride into an old bench while notes,
+ledger appends and unlisted results still can. Listed files outside docs/bench (shared scripts,
+SKILL.md) keep evolving; snapshot them into the bench dir to freeze them.
 
 The disjointness corpus (rules a, d) is every other docs/bench dir in the working tree plus
 every dir at --against REF (default origin/main when it exists) that the tree lacks, so a
@@ -54,7 +56,10 @@ strings, so a frozen line rewritten to a hash that some later ledger event also 
 passes, and committed file bytes are not re-hashed against SHA256-frozen.txt. A single
 scenario file with no tune/held file name, "split" field or tune/held id is treated as
 unsplit, so no tune/held check runs on it. In a bench dir that already exists on BASE,
---changed gates only the frozen list and the frozen in-dir inputs (see above). Files a SHA256-frozen.txt line lists are re-hashed (rule e); files it never
+--changed gates only the frozen list, the frozen in-dir inputs and the files frozen lists name (see
+above). It compares commits, so uncommitted edits are not seen; hash lists not named
+SHA256*frozen*.txt (SHA256-prereg.txt, reuse-allow.txt) and paths named only in prose are not read,
+and in another dir a list line that is not "<sha256>  <path>" is skipped. Files a SHA256-frozen.txt line lists are re-hashed (rule e); files it never
 lists are not.
 """
 import argparse, collections, hashlib, io, json, os, re, subprocess, sys, tarfile, tempfile
@@ -307,13 +312,30 @@ def in_repo(*cands):
     return out
 
 
-def base_links(base):
-    """{repo path: target} for every symlink in the tree at BASE (one ls-tree; targets read only for links)."""
-    out = {}
+def base_tree(base):
+    """({repo path: blob id} for every entry in the tree at BASE, {path: target} for its symlinks). One ls-tree."""
+    tree, links = {}, []
     for e in filter(None, git("ls-tree", "-r", "-z", base).stdout.split("\0")):
         meta, path = e.split("\t", 1)
+        tree[path] = meta.split()[2]
         if meta.startswith("120000"):
-            out[path] = git("cat-file", "blob", meta.split()[2]).stdout
+            links.append(path)
+    text = blobs(tree[p] for p in links)
+    return tree, {p: text[tree[p]] for p in links}
+
+
+def blobs(ids):
+    """{blob id: text} through one git cat-file --batch, decoded as git() does; an id git cannot read is left out."""
+    ids = list(dict.fromkeys(ids))
+    raw = subprocess.run(["git", "-C", str(REPO), "cat-file", "--batch"], input="".join(i + "\n" for i in ids).encode(),
+                         capture_output=True, check=True).stdout
+    out, at = {}, 0
+    for i in ids:  # one "<id> <type> <size>\n<bytes>\n" record, or "<id> missing\n", per input line, in order
+        end = raw.index(b"\n", at)
+        head, at = raw[at:end].split(), end + 1
+        if len(head) == 3:
+            size = int(head[2])
+            out[i], at = raw[at:at + size].decode("utf-8", "surrogateescape"), at + size + 1
     return out
 
 
@@ -355,38 +377,57 @@ bench dir matches.
     return seen | {final}, final
 
 
-def frozen_touched(base, touched):
-    """Errors for benches landed at BASE whose frozen list or listed in-dir inputs the diff (repo-relative paths) touches.
+def frozen_touched(base, changes):
+    """Errors for frozen lists at BASE that CHANGES ({repo path: diff status letter A, M, D or T}) breaks.
 
-    Reads each list from BASE, so a deleted or renamed list still guards what it froze. Listed paths
-    (repo-root or bench-dir relative) are followed through BASE's symlinks, and every link on the way
-    counts too, so neither editing an aliased file nor retargeting a link slips past. Files outside the
-    bench dir (shared tools, SKILL.md) may evolve. A list line that is not "<sha256>  <path>" fails closed
-    once the diff touches that dir, since what it froze cannot be told.
+    Lists are every SHA256*frozen*.txt anywhere under docs/bench, read from BASE, so a deleted or renamed
+    list still guards what it froze. No list may itself be deleted, renamed or edited. Listed paths
+    (repo-root or list-dir relative) are followed through BASE's symlinks, and every link on the way counts
+    too, so neither editing an aliased file nor retargeting a link slips past.
+
+    Two rules. A bench's own docs/bench/<name>/SHA256-frozen.txt is immutable, as are the inputs it lists
+    inside that dir; a line that is not "<sha256>  <path>" fails closed once the diff touches that dir,
+    since what it froze cannot be told. Any list, for any file it names: deleting (or renaming) it fails,
+    and so does changing it when it is under docs/bench. Files outside docs/bench (shared tools, SKILL.md)
+    may still evolve. Adding a missing file (a restore) passes, unless a bench's own list names it inside
+    that bench's folder.
     """
-    out, links = [], base_links(base)
-    for p in filter(None, git("ls-tree", "--name-only", "-z", base, "docs/bench/").stdout.split("\0")):
-        rel = f"{p}/SHA256-frozen.txt"
-        names, final = aliases(rel, links.get)
-        lst = git("show", f"{base}:{final}")
-        if lst.returncode:
-            continue
-        if names & touched:
-            out.append(f"{rel}: touched after the freeze (a landed bench's frozen list is immutable)")
-        hit = any(t.startswith(p + "/") for t in touched)
-        for n, l in enumerate(lst.stdout.splitlines(), 1):
+    out, touched = [], set(changes)
+    tree, links = base_tree(base)
+    lists = {}  # list path as named -> (bench dir when it is that bench's own list, else None; real path)
+    for p in sorted({"/".join(f.split("/")[:3]) for f in tree if f.startswith("docs/bench/")}):
+        names, final = aliases(f"{p}/SHA256-frozen.txt", links.get)
+        if final in tree:
+            lists[f"{p}/SHA256-frozen.txt"] = (p, final)
+            if names & touched:
+                out.append(f"{p}/SHA256-frozen.txt: touched after the freeze (a landed bench's frozen list is immutable)")
+    for f in tree:
+        if f not in lists and re.fullmatch(r"docs/bench/(.*/)?SHA256[\w.-]*frozen[\w.-]*\.txt", f):
+            names, final = aliases(f, links.get)
+            lists[f] = (None, final)
+            if names & touched:  # or dropping the list first would unfreeze its files in a later change
+                out.append(f"{f}: frozen list touched (a landed frozen list is immutable)")
+    text = blobs(tree[final] for _, final in lists.values() if final in tree)
+    for rel, (p, final) in sorted(lists.items()):
+        d = rel.rsplit("/", 1)[0]
+        hit = p is not None and any(t.startswith(p + "/") for t in touched)
+        for n, l in enumerate(text.get(tree.get(final), "").splitlines(), 1):
             m = re.fullmatch(r"[0-9a-fA-F]{64} [ *](.+)", l)
             if not m:
                 if hit:
                     out.append(f"{rel}: line {n} is not '<sha256>  <path>', so this landed bench cannot be checked")
                 continue
-            hits = False
-            for c in (m.group(1), f"{p}/{m.group(1)}"):
-                names, final = aliases(c, links.get)
-                # an in-dir link or file, or any link on a path that lands in the dir
-                hits |= any(n in touched and (n.startswith(p + "/") or final.startswith(p + "/")) for n in names)
-            if hits:
-                out.append(f"{rel}: {m.group(1)} touched after the freeze (a landed bench's inputs are immutable)")
+            path = m.group(1)
+            cands = [aliases(c, links.get) for c in (path, f"{d}/{path}")]
+            # own-bench rule: an in-dir link or file, or any link on a path that lands in the dir
+            if p and any(x in touched and (x.startswith(p + "/") or end.startswith(p + "/"))
+                         for names, end in cands for x in names):
+                out.append(f"{rel}: {path} touched after the freeze (a landed bench's inputs are immutable)")
+                continue
+            # any list: the one file the line names at BASE, resolved as rule e does (bare name: list dir first)
+            names = next((names for names, end in (cands if "/" in path else cands[::-1]) if end in tree), ())
+            if any(changes.get(x) == "D" or changes.get(x) in ("M", "T") and x.startswith("docs/bench/") for x in names):
+                out.append(f"{rel}: {path} changed or deleted after this list froze it")
     return out
 
 
@@ -415,11 +456,11 @@ def main(argv=None):
         new = [d for d in sorted(root.iterdir()) if d.is_dir()
                and not git("ls-tree", a.changed, f"docs/bench/{d.name}/").stdout.strip()]
         dirs += new
-        diff = git("diff", "--name-only", "--no-renames", "-z", "--merge-base", a.changed, "HEAD")
+        diff = git("diff", "--name-status", "--no-renames", "-z", "--merge-base", a.changed, "HEAD")
         if diff.returncode:
             sys.exit(f"bench_check: no merge base with {a.changed} (fetch full history)")
-        touched = set(filter(None, diff.stdout.split("\0")))
-        errs = frozen_touched(a.changed, touched)
+        fields = diff.stdout.split("\0")[:-1]  # status, path, status, path, ...
+        errs = frozen_touched(a.changed, dict(zip(fields[1::2], fields[::2])))
     else:
         errs = []
     ref = a.against or ("origin/main" if not git("rev-parse", "--verify", "-q", "origin/main").returncode else None)
