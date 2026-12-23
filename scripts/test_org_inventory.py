@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests: org_inventory.py against a fake in-process GitHub API (no network, fictional acme-org data): pagination, Link header paging, TSV columns, --previous reconcile and malformed-previous exit 2, --results-dir NOT CHECKED (missing, stale, empty, wrong-name files), count mismatch, empty listing, HTTP and unexpected errors all exit 2 with no TSV, https-only --api-url, page cap, off-host Link, and redirect auth stripping."""
 import contextlib
+import datetime
 import http.client
 import importlib.util
 import io
@@ -109,10 +110,13 @@ def main():
         c, so, se = run("--org", "acme-org", "--out", out, "--previous", prev)
         check("added 1, removed 1" in so and "added: acme-org/repo-102" in so
               and "removed: acme-org/gone-repo" in so, f"reconcile: {so}")
+        day = datetime.date.today().strftime("%Y%m%d")  # driver naming: <owner>__<repo>-<day>.json + summary-<day>.tsv
+        with open(os.path.join(res, f"summary-{day}.tsv"), "w") as fh:
+            fh.write("repo\tstatus\tfindings\tnot_checked_or_reason\n" + "".join(f"acme-org/repo-{i:03d}\tOK\t0\t-\n" for i in range(103)))
         for i in range(102):
-            with open(os.path.join(res, f"acme-org__repo-{i:03d}.json"), "w") as fh:
-                fh.write("{}")
-        old = os.path.join(res, "acme-org__repo-005.json")
+            with open(os.path.join(res, f"acme-org__repo-{i:03d}-{day}.json"), "w") as fh:
+                fh.write("[]")
+        old = os.path.join(res, f"acme-org__repo-005-{day}.json")
         os.utime(old, (time.time() - 40 * 86400,) * 2)
         c, so, se = run("--org", "acme-org", "--out", out, "--results-dir", res)
         check(c == 1 and so.count("NOT CHECKED") == 2 and "NOT CHECKED: acme-org/repo-005" in so
@@ -139,14 +143,14 @@ def main():
                 fh.write(body if name != "hdr" else "\t".join(["org", "repo", "visibility", "archived", "fork", "has_wiki", "pushed_at"]) + "\n")
             c, so, se = run("--org", "acme-org", "--out", o4, "--previous", p)
             check(c == 2 and "malformed" in se, f"--previous {name} must exit 2: {c} {se}")
-        with open(os.path.join(res, "acme-org__repo-102.json"), "w"):
+        with open(os.path.join(res, f"acme-org__repo-102-{day}.json"), "w"):
             pass  # zero-byte result is not a result
         c, so, se = run("--org", "acme-org", "--out", o4, "--results-dir", res)
         check("NOT CHECKED: acme-org/repo-102" in so, "empty result file must not count")
-        with open(os.path.join(res, "repo-102.json"), "w") as fh:
+        with open(os.path.join(res, f"repo-102-{day}.json"), "w") as fh:
             fh.write("{}")  # bare repo name (old naming) must not match either
         c, so, se = run("--org", "acme-org", "--out", o4, "--results-dir", res)
-        check("NOT CHECKED: acme-org/repo-102" in so, "only org__repo.* matches")
+        check("NOT CHECKED: acme-org/repo-102" in so, "only the driver's org__repo-day.json matches")
         spec = importlib.util.spec_from_file_location("oi", S)
         m = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(m)

@@ -18,7 +18,7 @@ import json, sys
 
 RANK = {"blocker": -1, "critical": 0, "high": 1, "medium": 2, "low": 3, "nit": 4, "info": 4}
 BASE = {"id", "title", "area", "tag", "polarity", "confidence", "confidence_score", "latent", "mechanism_unproven", "observation",
-        "evidence", "snippet", "mechanism", "fix", "compounds", "prior_id", "prior_status", "resolves_with", "grounded", "ground_reason"}
+        "evidence", "snippet", "mechanism", "fix", "compounds", "prior_id", "prior_status", "resolves_with", "grounded", "ground_reason", "merged_into"}
 EXTRA = {"verdict", "severity", "root_cause", "demonstrated_impact", "hunter", "verifier", "rechecked_by", "blockers",
          "validation_plan", "reject_reason"}
 FIELDS = BASE | EXTRA
