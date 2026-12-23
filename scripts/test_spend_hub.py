@@ -130,6 +130,18 @@ class Waste(TmpCase):
         for cap, measured in ((total, 1), (total - 1, 0), (main.stat().st_size + 1, 0)):  # a cap on the main file alone would measure the last two
             self.assertEqual(report(self.projects, max_bytes=cap)["waste"]["measured"], measured, cap)
 
+    def test_workflow_agent_bytes_count_toward_the_cap(self):
+        main = Path(self.projects) / "p1/s1.jsonl"
+        before = hub.transcript_bytes(str(main))
+        run = Path(self.projects) / "p1/s1/subagents/workflows/wf_1"
+        run.mkdir(parents=True)
+        (run / "agent-w.jsonl").write_text(synth("claude-opus-5-5", 2, "w"))
+        (run / "journal.jsonl").write_text("{}\n")  # build_report does not read it
+        total = before + (run / "agent-w.jsonl").stat().st_size
+        self.assertEqual(hub.transcript_bytes(str(main)), total)
+        w = report(self.projects, max_bytes=total - 1)["waste"]
+        self.assertEqual((w["measured"], w["skipped_over_cap"]), (0, 1))
+
     def test_top_limits_levers(self):
         self.assertEqual(len(report(self.projects, top=2)["waste"]["levers"]), 2)
 

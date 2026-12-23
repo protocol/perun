@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -457,12 +458,53 @@ class Hub(unittest.TestCase):
                              ((1, "", "HTTP 502: " + body), "Server Error (HTTP 502)"),  # the curl fallback keeps the body: last line is "}"
                              ((1, "", body), "Server Error"),  # no status in the text: none is invented
                              ((1, "", "gh: HTTP 502\nsecond line"), "second line"),  # no message at all: the last line, as before
+                             ((1, "", 'Get "https://api.github.com/search/issues?q=repo%3Ao%2Fr": dial tcp: timeout'),
+                              "api.github.com: dial tcp: timeout"),  # the host, not an address that fills the line
                              ((1, "", " \n"), "gh api failed")):  # blank stderr: a fixed text, not an IndexError
             with mock.patch.object(hub.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "", "")), \
                     mock.patch.object(hub.gh_rest, "fallback", return_value=triple):
                 with self.assertRaises(OSError) as c:
                     hub.gh_get("/repos/o/r/x")
             self.assertEqual(str(c.exception), want)
+
+    def test_gh_get_signed_out_gives_a_short_reason(self):
+        text = "To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable"
+        with mock.patch.object(hub.subprocess, "run", return_value=subprocess.CompletedProcess([], 4, "", text)), \
+                self.assertRaises(OSError) as c:
+            hub.gh_get("/repos/o/r/x")
+        self.assertEqual(str(c.exception), "gh is not signed in")
+
+    def test_window_stats_reads_at_once_and_stops_a_long_search(self):
+        gate, clock = threading.Barrier(8, timeout=20), [0]  # reads one after another would break the barrier
+
+        def first(path, params):
+            gate.wait()
+            return {"total_count": 0, "incomplete_results": False, "items": []}
+        self.assertEqual([w["runs"] for w in hub.window_stats("o/r", [("a", "b"), ("c", "d")], first)], [[0, 0, 0]] * 2)
+
+        def slow(path, params):
+            if "page" not in params:
+                return {"total_count": 1}
+            clock[0] += 25
+            pull = {"number": params["page"], "created_at": "2026-01-01T00:00:00Z", "pull_request": {"merged_at": "2026-01-01T01:00:00Z"}}
+            return {"total_count": 1000, "incomplete_results": False, "items": [pull] * 100}
+        with mock.patch.object(hub, "time", mock.Mock(monotonic=lambda: clock[0])):
+            self.assertEqual(hub.window_stats("o/r", [("a", "b")], slow), [{"merged": "no full answer in 60 s", "runs": [1, 1, 1]}])
+        self.assertEqual(clock, [75])  # three pages, then no further one
+
+    def test_gh_get_timeout_and_missing_gh_give_a_short_reason(self):
+        late = subprocess.TimeoutExpired(["gh"], 20)
+        for boom, want in ((late, "no answer in 20 s"), (FileNotFoundError(2, "No such file"), "gh is not installed")):
+            with mock.patch.object(hub.subprocess, "run", side_effect=boom), self.assertRaises(OSError) as c:
+                hub.gh_get("/repos/o/r/x", timeout=20)
+            self.assertEqual(str(c.exception), want)
+        tls = subprocess.CompletedProcess([], 1, "", "tls: failed to verify certificate: x509: OSStatus -26276")
+        cut = (1, "", "gh_rest: curl fallback failed: Command '['curl']' timed out after 20 seconds")
+        with mock.patch.object(hub.subprocess, "run", return_value=tls) as run, \
+                mock.patch.object(hub.gh_rest, "fallback", return_value=cut) as fb, self.assertRaises(OSError) as c:
+            hub.gh_get("/repos/o/r/x", timeout=20)
+        self.assertEqual((str(c.exception), run.call_args[1]["timeout"], fb.call_args[1]["timeout"]),
+                         ("no answer in 20 s", 20, 20))
 
     def test_cli_offline_json(self):
         for args, repo in (([], "o/r"), (["--repo", "O/r"], "O/r")):  # --repo defaults to the origin; case is ignored

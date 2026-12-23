@@ -172,11 +172,10 @@ def priority_line(repo: Path):
         return None
     import queue_guard
     text = f.read_text()
-    ids = queue_guard.ranked_ids(text)
-    if not ids:
+    items = queue_guard.ranked(text)
+    if not items:
         return None
-    title = next((l.strip() for l in text.splitlines() if queue_guard.LIST_LINE.match(l)), "")
-    return f"top ranked in PRIORITIES.md: {title[:120]} (claim status not checked offline)"
+    return f"top ranked in PRIORITIES.md: {items[0][1][:120]} (claim status not checked offline)"
 
 
 TOKEN_REPORT = HERE.parent.parent / "agentic-ceo/scripts/token_report.py"  # sibling skill; absent -> no spend line

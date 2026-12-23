@@ -44,7 +44,9 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gh_rest  # noqa: E402
@@ -52,6 +54,8 @@ import pipeline_profile as pp  # noqa: E402
 
 RERUN_FLAG = 0.10  # a workflow re-run in more than this share of runs is called out
 LEAD_SHARE = 0.25  # post-green wait above this share of the PR lead time is called out
+FINISHED = ("success", "failure", "timed_out")  # a run's results that count; cancelled and skipped are noise
+SEARCH_S = 60  # window_stats asks for no further search page after this many seconds
 DUP_FLOOR_S = 5.0  # a duplicate whose dropped copies all cost less than this is listed, not recommended
 RED_FLAG = 0.15  # a job red in more than this share of runs (and over a minute long) is called out
 CHECK = re.compile(r"test|typecheck|(?<![a-z])(?:lint|check|gate|verify|audit|scan|valid|spec|e2e|unit|cover|fmt|format"
@@ -66,8 +70,9 @@ def is_check(key):
 
 def api_error(err):
     """One line for a failed `gh api` call's stderr: gh's own `<message> (HTTP nnn)` line, else the JSON body's
-    "message" (what the curl fallback keeps, after `HTTP nnn:`) with that status, else the last line. Never the bare
-    `}` that ends a multi-line body. Blank stderr gives "gh api failed"."""
+    "message" (what the curl fallback keeps, after `HTTP nnn:`) with that status, else the last line, where the host
+    stands for the whole `Get "<url>"` of a connection error. Never the bare `}` that ends a multi-line body. Blank
+    stderr gives "gh api failed"."""
     err = (err or "").strip() or "gh api failed"
     m = re.search(r"^gh: (.+ \(HTTP \d+\))$", err, re.M)
     if m:
@@ -76,17 +81,26 @@ def api_error(err):
     if m:
         st = re.match(r"HTTP (\d+)", err)
         return (m.group(1) + (" (HTTP %s)" % st.group(1) if st else ""))[:300]
-    return err.splitlines()[-1][:300]
+    return re.sub(r'^Get "https?://([^/"]+)[^"]*"', r"\1", err.splitlines()[-1])[:300]
 
 
-def gh_get(path, params=None):
+def gh_get(path, params=None, timeout=None):
     """GET one REST page through bare `gh api` (curl fallback on gh's macOS-sandbox TLS failure) -> parsed JSON.
-    A failure raises OSError with `api_error`'s one-line reason."""
+    A failure raises OSError with `api_error`'s one-line reason, "gh is not installed", "gh is not signed in", or,
+    past `timeout` seconds per attempt (None: no limit of its own), "no answer in N s"."""
     args = ["gh", "api", path + ("?" + urllib.parse.urlencode(params) if params else "")]
-    p = subprocess.run(args, capture_output=True, text=True)
-    rc, out, err = gh_rest.fallback(args, p.returncode, p.stdout, p.stderr)
-    if rc:
-        raise OSError(api_error(err))
+    late = "no answer in %s s" % timeout
+    try:
+        p = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+    except FileNotFoundError:
+        raise OSError("gh is not installed") from None
+    except subprocess.TimeoutExpired:
+        raise OSError(late) from None
+    if p.returncode == 4:  # gh's exit code for "requires authentication"; the last line of its text names only GH_TOKEN
+        raise OSError("gh is not signed in")
+    rc, out, err = gh_rest.fallback(args, p.returncode, p.stdout, p.stderr, **({"timeout": timeout} if timeout else {}))
+    if rc:  # the curl fallback reports its own timeout as text, not as an exception
+        raise OSError(late if timeout and "timed out after" in err else api_error(err))
     return json.loads(out)
 
 
@@ -137,7 +151,7 @@ def workflow_stats(bundle):
     re-run share, and re-runs that ended green (flake suspects). Cancelled and skipped runs are excluded."""
     by = {}
     for r in bundle.get("runs") or []:
-        if r.get("conclusion") in ("success", "failure", "timed_out"):
+        if r.get("conclusion") in FINISHED:
             by.setdefault(r["name"], []).append(r)
     out = []
     for name, rs in by.items():
@@ -164,7 +178,7 @@ def job_stats(bundle):
 
     for rid, jobs in (bundle.get("jobs") or {}).items():
         for j in jobs if rid in wf else []:
-            if j.get("conclusion") not in ("success", "failure", "timed_out"):
+            if j.get("conclusion") not in FINISHED:
                 continue
             a = slot(wf[rid], j["name"])
             a["gap"] |= rid in gap
@@ -281,6 +295,53 @@ def lead_stats(bundle):
     return {"prs": len(d), "open_to_merge_p50_s": pp.med(d), "open_to_merge_p90_s": pp.p90(d),
             "first_push_to_merge_s": m["first_push_to_merge_s"], "post_green_wait_s": m["post_green_wait_s"],
             "merged_per_day": m["merged_per_day"]}
+
+
+def window_stats(slug, windows, get):
+    """Merged pull requests and finished pull-request runs of `slug` for each (start, end) UTC timestamp pair.
+    -> one {"merged": lead_stats of the merged PRs, "runs": counts in FINISHED order} per window. A value that cannot
+    be read is its reason instead (a str of at most 100 characters), so one failed read costs only that value.
+    Unknown, not truncated: an incomplete search, more than 1,000 search results, or 1,000 or more runs of one result
+    (GitHub returns at most 1,000 results for a filtered list), or a search still unread after SEARCH_S seconds.
+    Read-only `get(path, params)` calls, 8 at a time."""
+    stop = time.monotonic() + SEARCH_S
+
+    def merged(start, end):
+        pulls, page = [], 0
+        while True:
+            if time.monotonic() > stop:
+                raise OSError("no full answer in %d s" % SEARCH_S)
+            page += 1
+            got = get("/search/issues", {"q": "repo:%s is:pr is:merged merged:%s..%s" % (slug, start, end),
+                                         "per_page": 100, "page": page})
+            if got["total_count"] > 1000:
+                raise OSError("more than 1,000 results")
+            pulls += [{"number": i["number"], "created_at": i["created_at"],
+                       "merged_at": i["pull_request"]["merged_at"]} for i in got["items"]]
+            done = len(pulls) >= got["total_count"]
+            if got["incomplete_results"] or not (done or got["items"]):
+                raise OSError("GitHub search is incomplete")
+            if done:
+                return lead_stats({"pulls": pulls})
+
+    def count(start, end, status):
+        n = get("/repos/%s/actions/runs" % slug, {"event": "pull_request", "status": status,
+                                                  "created": "%s..%s" % (start, end), "per_page": 1})["total_count"]
+        if n >= 1000:
+            raise OSError("1,000 runs or more")
+        return n
+
+    def read(result):
+        try:
+            return result()
+        except (KeyError, TypeError, ValueError):  # ValueError: the reply is not JSON
+            return "unexpected reply"
+        except OSError as e:
+            return str(e)[:100]
+
+    with ThreadPoolExecutor(8) as pool:
+        jobs = [(pool.submit(merged, a, b), [pool.submit(count, a, b, s) for s in FINISHED]) for a, b in windows]
+    return [{"merged": read(m.result), "runs": read(lambda: [f.result() for f in runs])} for m, runs in jobs]
 
 
 def recommend(wfs, jobs, dups, lead, flake_jobs=None):
