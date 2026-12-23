@@ -90,7 +90,7 @@ echo "(python assertion block rc=$rc)"
 
 ! grep -q "perun-review" "$ROOT/install.sh"; ok $? "install.sh never references the template (opt-in)"
 ! grep -q "pull_request_target" <(grep -v '^ *#' "$WF"); ok $? "no pull_request_target outside comments"
-! grep -qE 'actions/(checkout|upload-artifact|download-artifact)@[0-9a-f]{40} # v4\.' "$WF"; ok $? "no action release that runs on Node.js 20"
+! grep -qE 'uses: actions/[a-z-]+@[0-9a-f]{40} # v4\.' "$WF"; ok $? "no action release that runs on Node.js 20"
 
 # pr_findings.py end to end: a real git repository, the real gates and a stub `gh`.
 python3 - "$ROOT" <<'PY'
