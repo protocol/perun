@@ -16,6 +16,7 @@ A line ending in the HIT marker must be flagged by the named rule; every other l
 names only. A missing semgrep skips, never passes.
 Known uncovered: a helper defined in another file of the same case (OSS semgrep taint is single-file).
 """
+# semgrep-live-test
 import sys
 import unittest
 from pathlib import Path

@@ -3,6 +3,7 @@
 `target[key] = ...` with no guard on the key is a finding; a loop that compares the key with "__proto__" or a blocklist
 `.includes(key)`, and an assignment outside a loop, stay clean. Fixtures use `// ruleid: <id>` (next line must be a finding) and
 `// ok: <id>` (next line must stay clean). Live check needs semgrep and prints SKIP without it. RULES=<dir> checks another copy."""
+# semgrep-live-test
 import json, os, re, shutil, subprocess, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

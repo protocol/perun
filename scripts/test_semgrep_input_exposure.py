@@ -4,6 +4,7 @@ and perun.py.secret-field-in-response (CWE-200). Fixtures use semgrep's `// rule
 convention, which marks the NEXT line. Also three class seeds (vulnerable, renamed mutant, fixed twin) per language: the vulnerable
 and mutant seeds must report, the fixed twin must not. Fictional values only. The live check needs semgrep: without it the test
 prints SKIP and exits 0, unless REQUIRE_SEMGREP=1, which fails instead. Plain asserts."""
+# semgrep-live-test
 import json, os, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

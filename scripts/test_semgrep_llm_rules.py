@@ -4,6 +4,7 @@ and llm-output.yml (OWASP LLM05: LLM completion text reaching eval/exec/Function
 Every rule has a positive and a clean twin. Fixtures use `# ruleid: <id>` / `// ruleid: <id>` (next line must be a finding) and `# ok: <id>` /
 `// ok: <id>` (next line must stay clean); any finding of these rules on an unannotated line fails. Each rule must carry cwe and owasp-llm metadata.
 Live check needs semgrep and prints SKIP without it. Fictional names only. RULES=<dir> checks another copy."""
+# semgrep-live-test
 import json, os, re, shutil, subprocess, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
