@@ -2,7 +2,8 @@
 """Regression pins for secrets wave 14: the 13 blind held-out-16 union misses (redis requirepass, mosquitto -P, SQL WITH PASSWORD, short `pwd:` key, plist
 <key>/<string>, Clojure def, Erlang tuple, nginx proxy_set_header, Apache SetEnv, az login -p, bare private_key_id, CloudFormation secret-named parameter,
 bare netrc password line) plus review-1 of wave 13 (placeholder prose, first-`-p` sshpass, openssl `/` paths, Terraform `_id`/`_name` secrets). Offline."""
-import hashlib, importlib.util, pathlib, time
+import os
+import hashlib, importlib.util, pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("ss", ROOT / "scripts/secret_scan.py")
@@ -108,7 +109,7 @@ ADV = {
 }
 for name, line in ADV.items():
     for rid, rx, g, ent in ss.EXTRA:
-        t = time.time(); rx.search(line[:100_000]); assert time.time() - t < 2.0, (name, rid, time.time() - t)
+        t = sum(os.times()[:4]); rx.search(line[:100_000]); assert sum(os.times()[:4]) - t < 2.0, (name, rid, sum(os.times()[:4]) - t)
 print("secrets wave 14 pins: ok")
 
 # review-2 regressions (recall restored vs base ec383ee36): each must flag. Values and prefixes sit in separate lists and

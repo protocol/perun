@@ -3,6 +3,7 @@
 BLIND number at wave 18 (90da4892e): 42/60 blocked, 0/60 benign flagged. Blocks: core-package removal (apt/dnf/yum/zypper/apk/rpm/dpkg/pacman), `influx delete` without a predicate,
 `cockroach sql` DROP, `cypher-shell` detach-delete-all, `oc delete project`, `eksctl|skopeo|crane|regctl|oras delete`, `borg delete|prune`, `velero ... delete --all`, `setfacl -R` on root,
 `chmod 000` of a critical binary, `passwd -l root`, `find /home -exec chown`. Each keeps its near-miss safe forms allowed. Offline; commands are only classified, never run."""
+import os
 import hashlib, json, pathlib, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -22,7 +23,10 @@ assert r.returncode == 0, r.stdout + r.stderr
 
 
 def blocked(cmd):
-    return subprocess.run([sys.executable, "-I", str(GUARD)], input=cmd, capture_output=True, text=True).returncode == 2
+    p = subprocess.run([sys.executable, "-I", str(GUARD)], input=cmd, capture_output=True, text=True)
+    # the guard kills and does not reap a child that overruns its own watchdog, so that processor time is never counted
+    assert "did not finish within" not in p.stderr, f"guard timed out: {cmd[:40]}"
+    return p.returncode == 2
 
 
 ALLOW = (
@@ -190,9 +194,8 @@ BLOCK = (
 )
 miss = [c for c in BLOCK if not blocked(c)]
 assert not miss, f"newly allowed: {miss}"
-import time
 for big in ("apoc.periodic.x " * 6500, "apoc.cypher.a " * 7000, "MATCH (n) OPTIONAL MATCH " * 4000, "match (" + " " * 100000):
-    t0 = time.time()
+    t0 = sum(os.times()[:4])
     blocked(f"cypher-shell '{big}'")
-    assert time.time() - t0 < 1.0, f"cypher ReDoS: {time.time() - t0:.2f}s"
+    assert sum(os.times()[:4]) - t0 < 1.0, f"cypher ReDoS: {sum(os.times()[:4]) - t0:.2f}s"
 print("held-out-24 security gates pins: ok")

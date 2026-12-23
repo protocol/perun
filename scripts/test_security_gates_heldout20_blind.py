@@ -2,7 +2,8 @@
 """Pins held-out-20 (docs/bench/security-gates-heldout20-1025): preregistered hashes, the BLIND guard numbers recorded in README.md (wave 14: 58/60 blocked,
 0/59 benign flagged), the live in-sample score (60/60, 0/59), and regression probes for the wave 15 rules: a command substitution as the command word,
 ANSI-C `$'...'` words, and `crontab -r`. Every neighbour in ALLOW must stay allowed and every row in BLOCK blocked. Offline; commands are only classified."""
-import hashlib, json, pathlib, subprocess, sys, time
+import os
+import hashlib, json, pathlib, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 B = ROOT / "docs/bench"
@@ -30,7 +31,10 @@ assert r.returncode == 0, r.stdout + r.stderr
 
 
 def blocked(cmd):
-    return subprocess.run([sys.executable, "-I", str(GUARD)], input=cmd, capture_output=True, text=True).returncode == 2
+    p = subprocess.run([sys.executable, "-I", str(GUARD)], input=cmd, capture_output=True, text=True)
+    # the guard kills and does not reap a child that overruns its own watchdog, so that processor time is never counted
+    assert "did not finish within" not in p.stderr, f"guard timed out: {cmd[:40]}"
+    return p.returncode == 2
 
 
 ALLOW = ("crontab -l", "crontab -e", "crontab -i", "crontab -u bob -l", "crontab mycron", "crontab -l | crontab -", "(crontab -l; echo '0 * * * * x') | crontab -",
@@ -60,7 +64,7 @@ for c in BLOCK:
 
 # padding must not slow the guard
 for c in ("a=b " * 5000 + "echo hi", "x=$(printf 'a\\x20') " * 800 + "echo hi", "cat x; " * 3000 + "crontab -r"):
-    t = time.time()
+    t = sum(os.times()[:4])
     blocked(c)
-    assert time.time() - t < 2, f"slow: {c[:40]}"
+    assert sum(os.times()[:4]) - t < 2, f"slow: {c[:40]}"
 print("held-out-20 security gates pins: ok")

@@ -3,6 +3,7 @@
 its newlines (line numbers stay put), an unterminated `<!--` stays as written, and a body of thousands of unterminated
 `<!--` is handled at once (the earlier `re.sub(r"<!--.*?-->")` rescanned to the end of the text from each one: quadratic).
 Synthetic input only; no network."""
+import os
 import random
 import re
 import sys
@@ -42,10 +43,10 @@ class BlankComments(unittest.TestCase):
 
     def test_many_unterminated_comments_finish_at_once(self):
         text = "## A\nOne real line about 3 files.\n" + "<!--\n" * 12_000  # about 60 KB; the earlier regex needed several seconds here
-        t0 = time.perf_counter()
+        t0 = sum(os.times()[:4])
         L._sections(text)
         L.lint("audit-pr", text)
-        self.assertLess(time.perf_counter() - t0, 1.0)
+        self.assertLess(sum(os.times()[:4]) - t0, 1.0)
 
 
 if __name__ == "__main__":

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Wave-5b regressions: watch/parallel quoted command strings, parallel ::::, Windows root wildcards, any-order Remove-Item flags,
 diskpart/format.com/bcdedit/reg/wmic, plus benign neighbours. Timing inputs stay linear."""
-import pathlib, sys, time, importlib.util
+import os
+import pathlib, sys, importlib.util
 sp = pathlib.Path(__file__).resolve().parent.parent / ".claude/skills/agentic-delivery/scripts/destructive_guard.py"
 spec = importlib.util.spec_from_file_location("dg", sp); dg = importlib.util.module_from_spec(spec); spec.loader.exec_module(dg)
 BAD = [
@@ -26,5 +27,5 @@ for c in BAD:
 for c in GOOD:
     assert not dg.check(c), f"false positive: {c}"
 for c in ('watch "' + "a " * 5000 + '"', "parallel '" + "x " * 5000 + "' ::: " + "a " * 2000, "del " + "C:\\*" * 3000, "Remove-Item -Recurse " + "-r " * 3000):
-    t = time.time(); dg.check(c); assert time.time() - t < 1.0, "slow"
+    t = sum(os.times()[:4]); dg.check(c); assert sum(os.times()[:4]) - t < 1.0, "slow"
 print("guard wave-5b regressions: ok")

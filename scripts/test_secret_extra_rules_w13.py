@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Regression pins for secrets wave 13 (review of wave 12): case-insensitive `ApiKey` scheme, linear Laravel/CLI regexes, letters-only and spaced
 CLI/openssl/gpg/PowerShell literals, Terraform metadata-name and nested-block handling, CloudFormation NoEcho comment/CRLF/JSON forms. Offline."""
-import hashlib, importlib.util, pathlib, time
+import os
+import hashlib, importlib.util, pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("ss", ROOT / "scripts/secret_scan.py")
@@ -59,5 +60,5 @@ ADV = {  # worst-case 100KB lines; LINE_MAX caps the live scanner, so time the r
 }
 for name, line in ADV.items():
     for rid, rx, g, ent in ss.EXTRA:
-        t = time.time(); rx.search((line * 25 if name == "laravel" else line)[:100_000]); assert time.time() - t < 2.0, (name, rid, time.time() - t)
+        t = sum(os.times()[:4]); rx.search((line * 25 if name == "laravel" else line)[:100_000]); assert sum(os.times()[:4]) - t < 2.0, (name, rid, sum(os.times()[:4]) - t)
 print("secrets wave 13 pins: ok")

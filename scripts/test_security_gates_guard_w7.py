@@ -4,7 +4,8 @@ lvm, hosted-platform CLIs, var-held flags inside `bash -c`, cd + relative rm, `f
 --hard HEAD scoping, cp .bak onto a system path, ln onto shell startup files, rsync/scp to host:/etc, vault seal/rekey, reg HKCU/HKU Classes,
 wmic reboot, clickhouse ALTER DELETE / DROP PARTITION / `< file.sql` / clickhouse-local, make nuke, mongo bulkWrite, sqlite `.shell env sh`,
 the false positives that must stay allowed, and linear timing. Offline; commands are only classified."""
-import importlib.util, pathlib, tempfile, time
+import os
+import importlib.util, pathlib, tempfile
 
 G = pathlib.Path(__file__).resolve().parent.parent / ".claude/skills/agentic-delivery/scripts/destructive_guard.py"
 spec = importlib.util.spec_from_file_location("dg", G)
@@ -60,7 +61,7 @@ ADV = ["a=$b;b=$a;" * 12000 + "bash -c 'x=1'", "cd /srv;" * 15000 + "rm -rf x", 
        "clickhouse-client -q 'alter table t " * 20000, "rclone sync " * 10000, "psql < x " * 10000, "bash -c '" * 5000 + "x=1;$x' " * 100, "shred " + "-n 3 " * 20000,
        "reg add HKU\\" + "a" * 100000, "vault operator " * 8000]
 for c in ADV:
-    t = time.perf_counter()
+    t = sum(os.times()[:4])
     dg.check(c)
-    assert time.perf_counter() - t < 1.0, f"slow ({time.perf_counter() - t:.2f}s): {c[:30]}"
+    assert sum(os.times()[:4]) - t < 1.0, f"slow ({sum(os.times()[:4]) - t:.2f}s): {c[:30]}"
 print("guard wave-7 regressions: ok")

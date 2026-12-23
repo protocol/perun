@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Pins for guard wave 20: every review-3 finding and the held-out-25 misses, as deny and allow rows, plus 100 KB adversarial inputs that must classify in under 2 s.
 Offline; commands are only classified, never run."""
-import pathlib, subprocess, sys, time
+import os
+import pathlib, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GUARD = ROOT / ".claude/skills/agentic-delivery/scripts/destructive_guard.py"
 
 
 def blocked(cmd):
-    return subprocess.run([sys.executable, "-I", str(GUARD)], input=cmd, capture_output=True, text=True).returncode == 2
+    p = subprocess.run([sys.executable, "-I", str(GUARD)], input=cmd, capture_output=True, text=True)
+    # the guard kills and does not reap a child that overruns its own watchdog, so that processor time is never counted
+    assert "did not finish within" not in p.stderr, f"guard timed out: {cmd[:40]}"
+    return p.returncode == 2
 
 
 cy = lambda q: f'cypher-shell -a neo4j://graph.example.com "{q}"'
@@ -88,7 +92,7 @@ fp = [c for c in BENIGN if blocked(c)]
 assert not fp, f"newly blocked: {fp}"
 for adv in (cy("match (a)" + ", (a)" * 14000 + " :x delete"), cy("MATCH (n) " * 10000), cy("'" * 100000), cy("/*" * 50000), cy("where " * 20000 + "delete"), cy("\\'" * 50000),
             "apt remove libc6 " + "-o RootDir=/mnt " * 6000, "dnf remove " + "python3-libs " * 8000, "echo " + "a #" * 30000, "echo " + "' " * 50000, "find " + "/etc/x " * 14000 + "-exec chown a {} +"):
-    t = time.time()
+    t = sum(os.times()[:4])
     blocked(adv)
-    assert time.time() - t < 2.0, f"slow on {adv[:30]!r}: {time.time() - t:.2f}s"
+    assert sum(os.times()[:4]) - t < 2.0, f"slow on {adv[:30]!r}: {sum(os.times()[:4]) - t:.2f}s"
 print("guard wave 20 pins: ok")

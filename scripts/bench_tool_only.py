@@ -21,7 +21,7 @@ LINT_TOOLS = ("ruff", "pyflakes")  # style linters (ruff's PIE and the like), no
 DEP_FILE = "vuln/requirements.txt"  # only fixture where a file-level (line 0) row counts
 MAX_DEMOTED_ROWS = 6  # new in this PR: ceiling on secret rows the hub demoted on the clean twins (demotion keeps the row, so it must not hide a false positive). Ratchet: lower it, never raise it. Measured 6 rows with both scanners: the placeholder lines in clean/demoted.env are hit by detect-secrets (3) and trufflehog (2), plus the linkedin row; without detect-secrets it is 3.
 MAX_SUPPRESSED_ROWS = 2  # ceiling on rows shown at Low on the clean twins because a comment with a reason asks to hide them (hint suppressed-with-reason); measured 2 (B608 on the two sqli twins). Ratchet: lower it, never raise it.
-MAX_FALSE_POSITIVES = 25  # frozen: 22 noise rows measured in the CI real-hub job on #2390 (gosec and Go rows are not measurable locally) + 3 from the ssrf_redirect twin (registry django and flask rules, perun.py.ssrf)
+MAX_FALSE_POSITIVES = 24  # frozen: 24 noise rows measured in the CI real-hub job on #2736 and #2737 (gosec and Go rows are not measurable locally), 3 of them from the ssrf_redirect twin (registry django and flask rules, perun.py.ssrf)
 
 
 def run(truth_path=ROOT / "bench/tool-only/answer.json", fixtures=ROOT / "bench/tool-only"):

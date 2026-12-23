@@ -3,7 +3,8 @@
 twins (L009, a letters-only spring.datasource.password, is skipped on purpose: no shape of its own), and scans a 20KB line fast; the placeholder-word drop keeps a basic-auth placeholder password clean but a real value flagged. Tokens are built at runtime
 so no contiguous credential-shaped literal sits in this file. Offline.
 """
-import hashlib, importlib.util, pathlib, time
+import os
+import hashlib, importlib.util, pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("ss", ROOT / "scripts/secret_scan.py")
@@ -41,5 +42,5 @@ bad += [("basic-auth-real", t) for t in ("cur" "l -u user:" + tok("c1", 20) + " 
 bad += [("php-hash", t) for t in ('$encrypted_' 'pass = "a1b2c3d4e5f6";', '$hash' 'pass = "' + tok("e1", 20) + '";') if "php-var-pass" in ids(t)]
 assert not bad, bad
 for pre in ("$dbpass = '", "define('A_" "KEY', '", "?sv=2022-11-02&sig=", "password=Aa@", "x_password" * 500 + "x"):
-    t0 = time.time(); ids(pre * (20000 // len(pre))); assert time.time() - t0 < 1.5, pre
+    t0 = sum(os.times()[:4]); ids(pre * (20000 // len(pre))); assert sum(os.times()[:4]) - t0 < 1.5, pre
 print("secret extra rules w7: ok")
