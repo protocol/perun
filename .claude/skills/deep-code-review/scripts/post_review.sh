@@ -6,7 +6,9 @@
 # in the PR UI; never APPROVE or REQUEST_CHANGES) with an inline comment per gap finding.
 # findings.json: {"start_sha": "<optional head sha>", "findings": [rows shaped like machine-report.md
 # rows: id, severity, title, polarity, observation, fix, evidence: ["path:line", ...]]}. Strength rows
-# are skipped. Every gap row must be grounded (finding_ground_check.py: file exists under $GROUND_ROOT
+# are skipped. Before anything else the finding_verdict.py rules run; a gap row that breaks them, is `rejected` or
+# `needs_validation`, has no id/severity/title, or has a polarity other than gap refuses the run (exit 1, ids and
+# reasons on stderr). Only `findings` is read: `dropped_rows` is never posted. Every gap row must be grounded (finding_ground_check.py: file exists under $GROUND_ROOT
 # or the git root, line in range, quoted `snippet` within +-5 lines of the cited line); otherwise the run
 # refuses (exit 1, ids and reasons on stderr). A row with no evidence or no snippet is ungrounded. Inline lines
 # outside the PR diff make GitHub reject the whole review (422): nothing is created, fix and retry.
@@ -27,6 +29,27 @@ dir="${BANLIST_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
 [ -s "$dir/.banlist.txt" ] || { echo "post_review: $dir/.banlist.txt missing or empty (fail closed)" >&2; exit 2; }
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+gate="$(python3 - "$FILE" "$here" <<'PY'
+import json, re, sys
+sys.path.insert(0, sys.argv[2])
+from finding_verdict import norm_pol, validate_rows
+rows = json.load(open(sys.argv[1], encoding="utf-8"))["findings"]
+errs = [(e["id"], e["error"]) for e in validate_rows(rows)]
+for f in rows:
+    if isinstance(f, dict) and norm_pol(f) != "strength":  # validate_rows already refused a non-object row
+        i, t = f.get("id"), f.get("title")
+        missing = ([] if isinstance(i, str) and i else ["id"]) + (["title"] if t is None or not str(t).strip() else []) + ([] if f.get("severity") else ["severity"])
+        if f.get("verdict") in ("rejected", "needs_validation"):
+            errs.append((f.get("id"), f"{f['verdict']} rows are not posted: run merge_findings.py first"))
+        elif missing:
+            errs.append((f.get("id"), "unrated or incomplete row, no " + ", ".join(missing)))
+        if f.get("polarity", "gap") != "gap":
+            errs.append((f.get("id"), "polarity must be gap or strength"))
+for i, e in dict.fromkeys((str(i), e) for i, e in errs):
+    print("  " + re.sub(r"[^\w.-]", "?", i) + ": " + re.sub(r"[^\w .,:|/\[\]'-]", "?", e))
+PY
+)" || { echo "post_review: cannot read findings (need {\"findings\": [...]})" >&2; exit 2; }
+[ -z "$gate" ] || { printf 'post_review: REFUSE: findings fail the verdict gate\n%s\n' "$gate" >&2; exit 1; }
 groot="${GROUND_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
 sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("start_sha") or "")' "$FILE" 2>/dev/null)"
 ref=(); [ -z "$sha" ] || ref=(--ref "$sha")  # ground against the PR head, not whatever is checked out

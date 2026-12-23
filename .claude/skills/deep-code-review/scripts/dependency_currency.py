@@ -20,7 +20,9 @@ Dockerfile, docker-compose and Kubernetes manifest images (any official image wi
 django, react, next, vue, @angular/core, laravel/framework, symfony and spring-boot (starter-parent)             -> endoflife.date
 GitHub Actions `uses:` pins                                                                    -> api.github.com
 Vendored directories (vendor, third_party, node_modules, bower_components, Pods) are flagged, not parsed.
-Vulnerabilities: api.osv.dev (querybatch + vuln aliases); KEV: cisa.gov known_exploited_vulnerabilities.json.
+Vulnerabilities: api.osv.dev (querybatch + vuln aliases; `query` for the Go standard library); KEV: cisa.gov known_exploited_vulnerabilities.json.
+Go runtime: an exact x.y.z in an image tag, a go.mod `toolchain` line, `.tool-versions` or `mise.toml` is also asked of OSV (module `stdlib`), with or
+without an end-of-life answer. A `go` directive (a minimum), a floating `1.25` and other runtimes are not asked.
 
 "LATEST" RULE (fixed per ecosystem)
 -----------------------------------
@@ -827,6 +829,13 @@ def runtime_row(f, product, ver, today, label, line=0, image=None, suffix=""):
     return row(f, label, "runtime", status, ver, lat, f"{gap}" if gap else "", target, note, line)
 
 
+def go_mark(r, product):
+    """Mark a runtime row for the OSV standard-library query when it pins an exact Go release (x.y.z). `1.25` floats to the newest patch: not marked."""
+    if product == "go" and re.fullmatch(r"\d+\.\d+\.\d+", r["current"]):
+        r["go_stdlib"] = True
+    return r
+
+
 def eol_guess(img, ver, today):
     """The image name as an endoflife.date product when that product exists and lists ver's cycle, else None (404 or no such cycle); any other lookup failure raises."""
     try:
@@ -853,7 +862,7 @@ def ref_row(f, ref, i, today, stages=()):
         prod = IMAGES.get(img) or eol_guess(img, m[1], today)  # unmapped official image: the endoflife.date product of the same name, when it exists
     except Exception as e:  # a network/5xx failure is not "no EOL source"
         return row(f, img, "image", "not-checked", m[1], note=f"NOT RUN: endoflife.date lookup failed ({type(e).__name__}: {e})", line=i)
-    r = runtime_row(f, prod, m[1], today, img, i, image=img, suffix=m[2])
+    r = go_mark(runtime_row(f, prod, m[1], today, img, i, image=img, suffix=m[2]), prod)
     if not prod:
         r["note"] = "; ".join(x for x in (r["note"], "no end-of-life source; latest looked up on Docker Hub as library/" + img) if x)
     return r
@@ -1358,22 +1367,48 @@ def collect(root, files, today):
 
 
 def osv_pass(rows):
-    """Fill vulnerable (list of ids, or None + NOT RUN note) and kev (CVE ids) for dependency rows; KEV list fetched once."""
-    todo = [r for r in rows if r["kind"] in OSV_ECO and r["status"] in ("outdated", "current") and r["current"]]
+    """Fill vulnerable (list of ids, or None + NOT RUN note) and kev (CVE ids) for dependency rows and for Go runtime rows marked by go_mark
+    (asked as the `stdlib` module, whatever the end-of-life lookup said); KEV list fetched once."""
+    todo, key = [], {}
+    for r in rows:
+        if r.pop("go_stdlib", False):
+            key[id(r)] = ("go", "stdlib", r["current"])
+        elif r["kind"] in OSV_ECO and r["status"] in ("outdated", "current") and r["current"]:
+            key[id(r)] = (r["kind"], r["name"], r["current"])
+        else:
+            continue
+        todo.append(r)
     if not todo:
         return
-    keys = sorted({(r["kind"], r["name"], r["current"]) for r in todo})
+    keys = sorted(set(key.values()))
     res, err = {}, "short response"
+    known = {}  # id -> aliases from the stdlib answers: an old Go release has about 100 advisories, too many for one request each
+    std = [k for k in keys if k[:2] == ("go", "stdlib")]
+    keys = [k for k in keys if k not in std]
     try:
         for i in range(0, len(keys), 500):
             chunk = keys[i:i + 500]
             body = json.dumps({"queries": [{"package": {"name": n, "ecosystem": OSV_ECO[e]}, "version": v.lstrip("v") if e == "go" else v} for e, n, v in chunk]}).encode()
             for k, r in zip(chunk, net.json("https://api.osv.dev/v1/querybatch", body)["results"]):
                 res[k] = [x["id"] for x in r.get("vulns", [])]
+        for k in std:  # /v1/query returns full records, unlike /v1/querybatch, which returns ids only
+            q, vulns = {"package": {"name": "stdlib", "ecosystem": "Go"}, "version": k[2]}, []
+            for _ in range(20):  # a repeated token is answered from the cache, so only a page limit ends the loop
+                page = net.json("https://api.osv.dev/v1/query", json.dumps(q).encode())
+                if set(page) - {"vulns", "next_page_token"}:
+                    raise ValueError("unexpected answer")
+                vulns += page.get("vulns", [])
+                if not page.get("next_page_token"):
+                    break
+                q["page_token"] = page["next_page_token"]
+            else:
+                raise ValueError("more than 20 pages")
+            known.update((v["id"], v.get("aliases") or []) for v in vulns)
+            res[k] = [v["id"] for v in vulns]
     except Exception as e:
         err = f"{type(e).__name__}: {e}"
     for r in todo:
-        if (r["kind"], r["name"], r["current"]) not in res:
+        if key[id(r)] not in res:
             r["note"] = (r["note"] + "; " if r["note"] else "") + f"NOT RUN: OSV lookup failed ({err}); vulnerability status unknown"
             r["osv_failed"] = True
     ids = sorted({i for v in res.values() for i in v})
@@ -1390,6 +1425,8 @@ def osv_pass(rows):
             """Return [i] + the OSV aliases of i; an id that cannot be resolved lands in `bad`."""
             if i.startswith("CVE-"):
                 return [i]
+            if i in known:
+                return [i] + known[i]
             try:
                 return [i] + (net.json("https://api.osv.dev/v1/vulns/" + urllib.parse.quote(i)).get("aliases") or [])
             except Exception:
@@ -1398,9 +1435,14 @@ def osv_pass(rows):
         with cf.ThreadPoolExecutor(8) as ex:
             alias = dict(zip(ids, ex.map(aliases, ids)))
     for r in todo:
-        k = (r["kind"], r["name"], r["current"])
+        k = key[id(r)]
         if k in res:
             r["vulnerable"] = res[k]
+            if k[1] == "stdlib" and res[k]:
+                n = f"{len(res[k])} Go standard library advisories for {k[2]}; whether the code reaches them is not checked (govulncheck does that)"
+                if r["name"] == "go toolchain":
+                    n += "; suggested toolchain, a newer installed Go is used instead"
+                r["note"] = (r["note"] + "; " if r["note"] else "") + n
             r["kev"] = sorted({c for i in res[k] for c in alias.get(i, [i]) if c in kev})
             if bad & set(res[k]):
                 r["note"] = (r["note"] + "; " if r["note"] else "") + "NOT RUN: alias lookup failed for " + ",".join(sorted(bad & set(res[k]))) + "; KEV status unknown"
@@ -1501,8 +1543,11 @@ def run(root, files, today, budget=45.0):
         r = fin(x, lambda note: row(f, label, "runtime", "not-checked", ver, note=note))
         if kind == ["allows"] and r["status"] == "eol":
             r["note"] = f"composer require.php allows EOL {prod} {ver}; " + r["note"]
-        if kind == ["min"] and r["status"] == "outdated":
-            r.update(status="current", behind="", target="")
+        if kind == ["min"]:  # a minimum names no toolchain in use: no advisories
+            if r["status"] == "outdated":
+                r.update(status="current", behind="", target="")
+        else:
+            go_mark(r, prod)
         rows.append(r)
         if (x := lts_row(r, today)):
             rows.append(x)
