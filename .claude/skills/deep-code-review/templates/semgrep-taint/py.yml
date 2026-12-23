@@ -299,6 +299,15 @@ rules:
       - pattern: shutil.move($B, $S, ...)
       - pattern: shutil.rmtree($S, ...)
       - pattern: send_from_directory($S, ...)
+      - pattern: os.remove($S)
+      - pattern: os.unlink($S)
+      - pattern: os.rmdir($S)
+      # Only a path object has these methods after a `/` join.
+      - patterns:
+        - pattern: ($BASE / $S).$OP(...)
+        - metavariable-regex:
+            metavariable: $OP
+            regex: ^(?:open|read_text|read_bytes|write_text|write_bytes|unlink)$
     - pattern-not-inside: |
         if $G not in $A:
           raise ...
@@ -408,6 +417,41 @@ rules:
       - pattern: httpx.$M($S, ...)
       - pattern: urllib.request.urlopen($S, ...)
       - pattern: urlopen($S, ...)
+      # A client object: built in place, bound in the same block or with-statement, or named like an HTTP client. A plain
+      # `client` or `session` name is not enough, because caches and session stores have `get` too.
+      - patterns:
+        - pattern-either:
+          - pattern: requests.Session().$VERB($S, ...)
+          - pattern: httpx.Client(...).$VERB($S, ...)
+          - pattern: httpx.AsyncClient(...).$VERB($S, ...)
+          - patterns:
+            - pattern-either:
+              - pattern-inside: |
+                  $CLIENT = requests.Session()
+                  ...
+              - pattern-inside: |
+                  $CLIENT = httpx.Client(...)
+                  ...
+              - pattern-inside: |
+                  $CLIENT = httpx.AsyncClient(...)
+                  ...
+              - pattern-inside: |
+                  with httpx.Client(...) as $CLIENT:
+                      ...
+              - pattern-inside: |
+                  async with httpx.AsyncClient(...) as $CLIENT:
+                      ...
+            - pattern: $CLIENT.$VERB($S, ...)
+          - patterns:
+            - pattern: $CLIENT.$VERB($S, ...)
+            - metavariable-regex:
+                metavariable: $CLIENT
+                regex: ^(?:self\.)?\w*(?i:http)_?\w*(?i:client|session)$
+        - metavariable-regex:
+            metavariable: $VERB
+            regex: ^(?:get|post|put|patch|delete|head)$
+      - pattern: httpx.Client(...).request($METHOD, $S, ...)
+      - pattern: requests.Session().request($METHOD, $S, ...)
     # ponytail: no `in`-allowlist suppression. Semgrep cannot prove a container is a never-mutated all-literal constant or that the URL is not rebound, so such a guarded call still reports.
     - focus-metavariable: $S
   pattern-sanitizers:
@@ -1407,3 +1451,78 @@ rules:
       regex: (?i)^.*(guard|auth|verify|protect|permission|allowed).*$
   paths:
     exclude: ["test", "tests", "fixtures", "mocks", "e2e", "test_*", "*_test.py", "conftest.py"]
+- id: perun.py.archive-entry-path
+  languages: [python]
+  severity: INFO
+  message: Lead - an archive entry name becomes a file path with no recognised containment check, so an entry such as ../../x writes outside the target directory (CWE-22). Pass filter="data" to extractall, or check the resolved path.
+  metadata:
+    cwe: "CWE-22"
+    confidence: LOW
+  patterns:
+  - pattern-either:
+    # zipfile cleans entry names itself; tarfile did not before Python 3.14.
+    - patterns:
+      - pattern-either:
+        - pattern: tarfile.open(...).extractall(...)
+        - patterns:
+          - pattern: $TAR.extractall(...)
+          - pattern-either:
+            - pattern-inside: |
+                with tarfile.open(...) as $TAR:
+                    ...
+            - pattern-inside: |
+                $TAR = tarfile.open(...)
+                ...
+      - pattern-not: $X.extractall(..., filter=$F, ...)
+      - pattern-not: $X.extractall(..., members=$M, ...)
+    - patterns:
+      - pattern: os.path.join($DIR, $MEMBER.name)
+      - pattern-either:
+        - pattern-inside: |
+            for $MEMBER in $TAR.getmembers():
+                ...
+        - pattern-inside: |
+            $TAR = tarfile.open(...)
+            ...
+            for $MEMBER in $TAR:
+                ...
+        - pattern-inside: |
+            with tarfile.open(...) as $TAR:
+                ...
+                for $MEMBER in $TAR:
+                    ...
+  - pattern-not-inside: |
+      def $FUNC(...):
+          ...
+          <... os.path.commonpath(...) ...>
+          ...
+  - pattern-not-inside: |
+      for $MEMBER in $SEQ:
+          ...
+          if <... os.path.commonpath(...) ...>:
+              ...
+  - pattern-not-inside: |
+      def $FUNC(...):
+          ...
+          <... $P.is_relative_to(...) ...>
+          ...
+  - pattern-not-inside: |
+      for $MEMBER in $SEQ:
+          ...
+          if <... $P.is_relative_to(...) ...>:
+              ...
+  paths:
+    exclude: ["test", "tests", "__tests__", "spec", "fixtures", "mocks", "__mocks__", "e2e", "*.test.*", "*.spec.*"]
+- id: perun.py.jwt-no-audience
+  languages: [python]
+  severity: INFO
+  message: Lead - a token from a shared issuer is verified without an audience, so a token issued for another application is accepted (CWE-287). Pass audience=.
+  metadata:
+    cwe: "CWE-287"
+    confidence: LOW
+  patterns:
+  - pattern-either:
+    - pattern: id_token.verify_oauth2_token($TOKEN, $REQUEST)
+    - pattern: id_token.verify_token($TOKEN, $REQUEST)
+  paths:
+    exclude: ["test", "tests", "__tests__", "spec", "fixtures", "mocks", "__mocks__", "e2e", "*.test.*", "*.spec.*"]
