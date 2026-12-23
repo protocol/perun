@@ -1,5 +1,5 @@
 ---
-description: Print the weekly value receipt (PRs landed, lead time, gate pass rate, findings, tokens per PR, spend, holds)
+description: Print the weekly value receipt (PRs, lead time, gates, findings, tokens, spend)
 argument-hint: "[--session JSONL] [--baseline N] [--spend EXPORT] [--findings FILE] [--holds FILE]"
 disable-model-invocation: true
 ---
