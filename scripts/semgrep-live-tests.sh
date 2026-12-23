@@ -4,7 +4,7 @@
 # or a line holding the word SKIP) counts as failed, whatever it exits with. Runs them all, prints each log in name order, then
 # "FAILED <file>" for each failure, and exits 1; an empty list also exits 1. $1 = directory to search (default: this
 # script's own). Writes only a temporary log folder, removed on exit.
-# ponytail: a fixed 4 workers (the CI runner's cores); a marked test must not share files with another one.
+# ponytail: one worker per online core (4 if unknown); a marked test must not share files with another one.
 set -u
 dir=${1:-$(dirname "$0")}
 files=() failed=()
@@ -15,7 +15,7 @@ done
 logs=$(mktemp -d "${TMPDIR:-/tmp}/semgrep-live.XXXXXX") || exit 1
 trap 'find "$logs" -depth -delete' EXIT
 for i in "${!files[@]}"; do printf '%s\0%s\0' "$i" "${files[$i]}"; done |
-  REQUIRE_SEMGREP=1 xargs -0 -n2 -P4 bash -c 'case $2 in *.sh) bash "$2" ;; *) python3 -I "$2" ;; esac >"$0/$1.log" 2>&1
+  REQUIRE_SEMGREP=1 xargs -0 -n2 -P "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)" bash -c 'case $2 in *.sh) bash "$2" ;; *) python3 -I "$2" ;; esac >"$0/$1.log" 2>&1
     echo $? >"$0/$1.rc"' "$logs"
 for i in "${!files[@]}"; do
   echo "== ${files[$i]}"
