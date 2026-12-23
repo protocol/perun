@@ -42,6 +42,24 @@ rules:
     - pattern: request.headers
     # Koa context input and NestJS parameter decorators (@Body, @Query, @Param, @Headers; @Req or @Request read as .body, .query, .params, .headers). ponytail: a controller is recognized only as a class method with the decorator on a parameter; a Parse*Pipe argument clears the value; a custom decorator or a destructured parameter is not followed.
     - pattern-either: &koa_nest_sources
+        # Hono context input.
+        - pattern: $CONTEXT.req.query(...)
+        - pattern: $CONTEXT.req.param(...)
+        - pattern: $CONTEXT.req.header(...)
+        - pattern: await $CONTEXT.req.json()
+        # The input of a tRPC procedure.
+        - patterns:
+          - pattern-either:
+            - pattern-inside: $PROC.query(async ({..., input, ...}) => $RESULT)
+            - pattern-inside: $PROC.mutation(async ({..., input, ...}) => $RESULT)
+            - pattern-inside: |
+                $PROC.query(async ({..., input, ...}) => { ... })
+            - pattern-inside: |
+                $PROC.mutation(async ({..., input, ...}) => { ... })
+          - metavariable-regex:
+              metavariable: $PROC
+              regex: (?s)^.*(?:[Pp]rocedure|\.input\().*$
+          - pattern: input
         - pattern: ctx.request.body.$P
         - pattern: ctx.request.body
         - pattern: ctx.request.query.$P
@@ -303,6 +321,21 @@ rules:
       - pattern: execSync($S, ...)
       - pattern: child_process.exec($S, ...)
       - pattern: child_process.execSync($S, ...)
+      - pattern: require("child_process").exec($S, ...)
+      - pattern: require("child_process").execSync($S, ...)
+      - pattern: require("node:child_process").exec($S, ...)
+      - pattern: require("node:child_process").execSync($S, ...)
+      # A shell started with -c runs its next argument as a command line.
+      - patterns:
+        - pattern-either:
+          - pattern: $SPAWN($SHELL, ["-c", $S, ...], ...)
+          - pattern: $SPAWN($SHELL, ["-c", $S], ...)
+        - metavariable-regex:
+            metavariable: $SPAWN
+            regex: ^(?:.*\.)?(?:spawn|spawnSync|execFile|execFileSync)$
+        - metavariable-regex:
+            metavariable: $SHELL
+            regex: ^["'](?:(?:/usr)?/bin/)?(?:ba|z|da)?sh["']$
     - pattern-not-inside: |
         if (!$A.has($G)) return ...;
         ...
@@ -551,6 +584,35 @@ rules:
       - pattern: res.sendFile($S, ...)
       - pattern: res.download($S, ...)
       - pattern: response.sendFile($S, ...)
+      # Writes, deletes and the promise forms of the fs module.
+      - patterns:
+        - pattern-either:
+          - pattern: fs.$W($S, ...)
+          - pattern: fsp.$W($S, ...)
+          - pattern: fsPromises.$W($S, ...)
+          - pattern: fs.promises.$W($S, ...)
+        - metavariable-regex:
+            metavariable: $W
+            regex: ^(?:writeFile|writeFileSync|appendFile|appendFileSync|createWriteStream|unlink|unlinkSync|rm|rmSync|rmdir|rmdirSync)$
+      - patterns:
+        - pattern-either:
+          - pattern: fsPromises.readFile($S, ...)
+          - pattern: fs.promises.readFile($S, ...)
+      - patterns:
+        - pattern: $W($S, ...)
+        - pattern-either:
+          - pattern-inside: |
+              const {..., $W, ...} = require("$FSP");
+              ...
+          - pattern-inside: |
+              import {..., $W, ...} from "$FSP";
+              ...
+        - metavariable-regex:
+            metavariable: $FSP
+            regex: ^(?:node:)?fs/promises$
+        - metavariable-regex:
+            metavariable: $W
+            regex: ^(?:readFile|writeFile|appendFile|unlink|rm|rmdir)$
     - pattern-not-inside: |
         if (!$A.has($G)) return ...;
         ...
@@ -728,6 +790,16 @@ rules:
   pattern-sinks:
   - patterns:
     - pattern-either:
+      - patterns:
+        - pattern: request($S, ...)
+        - pattern-either:
+          - pattern-inside: |
+              const {..., request, ...} = require("undici");
+              ...
+          - pattern-inside: |
+              import {..., request, ...} from "undici";
+              ...
+      - pattern: undici.request($S, ...)
       - pattern: fetch($S, ...)
       - pattern: axios($S, ...)
       - pattern: axios.$M($S, ...)
@@ -2254,6 +2326,14 @@ rules:
   - pattern: '{ ..., NODE_TLS_REJECT_UNAUTHORIZED: 0, ... }'
   - pattern: '{ ..., rejectUnauthorized: 0, ... }'
   - pattern: process.env["NODE_TLS_REJECT_UNAUTHORIZED"] = "0"
+  - pattern: $O.rejectUnauthorized = false
+  - pattern: $O.strictSSL = false
+  # checkServerIdentity reports a mismatch by returning an error, so a body that returns nothing accepts every certificate.
+  - pattern: "{..., checkServerIdentity: (...) => undefined, ...}"
+  - pattern: "{..., checkServerIdentity: (...) => null, ...}"
+  - pattern: "{..., checkServerIdentity: (...) => {}, ...}"
+  - pattern: $O.checkServerIdentity = (...) => undefined
+  - pattern: $O.checkServerIdentity = (...) => {}
   paths:
     exclude: ["test", "tests", "__tests__", "spec", "fixtures", "mocks", "__mocks__", "e2e", "*.test.*", "*.spec.*"]
 # CWE-1321 prototype pollution (search mode, so request input is matched by shape, not tracked). Reports (1) a copy `target[key] = source[key]` / `target[key] = f(target[key], ...)` / `target[key] = value` inside a for-in, Object.keys().forEach or Object.entries() for-of loop, where target is a parameter of the enclosing function (the merge/extend shape); (2) a nested write `t[k1][k2] = v` where k1 is a key-loop variable or comes from req/request body, query or params (inline, or a const/let/var local or destructured); (3) lodash `_.merge/mergeWith/defaultsDeep/set/setWith` with any argument is req/request body, query or params, or a JSON.parse(...) result; (4) `cur[keys[i]] = v` where keys comes from `x.split(...)`, or `k = x.split(...)[n]; o[k] = v`. The copy also counts when the value is derived from `source[key]` (`const v = source[key]`, `f(source[key])`). Left alone: a loop over a literal array or an UPPER_SNAKE constant, a single-level copy into a target that is not a function parameter (a local `{}` or `Object.create(null)`, typed or not, cannot reach Object.prototype with one write; the nested form is still reported), a sink that follows, in the same block, an `if` whose condition names the same key and whose body exits (`if (... key === "__proto__" ...) continue|return|throw`, `if (!ALLOW.has(key))`, `if (!ALLOW.includes(key))`, `if (BLOCK.has(key))`, `if (BLOCK.includes(key))`, `if (!Object.hasOwn(target, key))`, `if (!target.hasOwnProperty(key))`), a write inside `if (key !== "__proto__")` (exactly that test, no `||`) and a write inside a positive hasOwn check on the target. A guard on another variable, in a sibling branch or in another function does not count, nor does a guard whose body does not exit. hasOwnProperty on the SOURCE is no guard (JSON.parse makes "__proto__" an own key). ponytail: the lodash version is not checked, so a patched lodash adds a hit; a regex allowlist (`/^[a-z]+$/.test(key)`) or a `switch` that skips `__proto__` is still reported; a guard on `keys[i]` of a split path (array scan) is not recognised; a merge helper that reads keys through a callback or Reflect is not matched.
@@ -2788,6 +2868,125 @@ rules:
     - focus-metavariable: $S
   paths:
     exclude: ["test", "tests", "__tests__", "spec", "fixtures", "mocks", "__mocks__", "e2e", "*.test.*", "*.spec.*", "scripts", "*.config.*"]
+
+- id: perun.js.missing-await-check
+  languages: [javascript, typescript]
+  severity: WARNING
+  message: An async function of this file is used as a condition without `await`, so the value tested is a promise, which is always truthy. If it is a permission or validity check, it passes for everyone (CWE-863).
+  metadata:
+    cwe: "CWE-863"
+    confidence: MEDIUM
+  # ponytail: matched by name, so a synchronous local that shadows the async function reports too. Not read: an imported function (its
+  # name does not say whether it is async), a result stored and tested later, object-literal methods and `const f = async function`
+  # declared inside another expression. The declaration is matched on each side of the call in turn: one pattern with `...` on both
+  # sides timed out on large files.
+  patterns:
+  - pattern-either:
+    - patterns:
+      - pattern-either:
+        - pattern: if ($F(...)) $S
+        - pattern: if ($X && $F(...)) $S
+        - pattern: if ($X || $F(...)) $S
+        - pattern: "!$F(...)"
+        - pattern: $F(...) && $X
+        - pattern: $F(...) || $X
+        - pattern: "$F(...) ? $A : $B"
+      - pattern-either:
+        - pattern-inside: |
+            ...
+            async function $F(...) { ... }
+        - pattern-inside: |
+            async function $F(...) { ... }
+            ...
+        # Semgrep matches `async (...) => ...` against a synchronous arrow too, so the word is read from the value's text.
+        - patterns:
+          - pattern-inside: |
+              ...
+              const $F = $FN;
+          - metavariable-regex:
+              metavariable: $FN
+              regex: ^async(\s+[\w*]|\s*[(<])
+        - patterns:
+          - pattern-inside: |
+              const $F = $FN;
+              ...
+          - metavariable-regex:
+              metavariable: $FN
+              regex: ^async(\s+[\w*]|\s*[(<])
+    - patterns:
+      - pattern-either:
+        - pattern: if (this.$F(...)) $S
+        - pattern: "!this.$F(...)"
+        - pattern: this.$F(...) && $X
+        - pattern: "this.$F(...) ? $A : $B"
+      - pattern-inside: |
+          class $C { ... async $F(...) { ... } ... }
+- id: perun.js.orm-where-from-request
+  languages: [javascript, typescript]
+  severity: INFO
+  message: Lead - the whole request object is the where-filter, so the caller chooses the columns and operators and can read or change rows of other users (CWE-639, CWE-943). Build the filter from named fields.
+  metadata:
+    cwe: "CWE-943"
+    confidence: MEDIUM
+  patterns:
+  - pattern: "$DB.$M({..., where: $REQ, ...})"
+  - metavariable-regex:
+      metavariable: $REQ
+      regex: ^(?:req|request)\.(?:query|body)$
+  - metavariable-regex:
+      metavariable: $M
+      regex: ^(?:find\w*|update\w*|delete\w*|destroy|count|aggregate)$
+  paths:
+    exclude: ["test", "tests", "__tests__", "spec", "fixtures", "mocks", "__mocks__", "e2e", "*.test.*", "*.spec.*"]
+- id: perun.js.archive-entry-path
+  languages: [javascript, typescript]
+  severity: INFO
+  message: Lead - an archive entry name becomes a file path with no recognised containment check, so an entry such as ../../x writes outside the target directory (CWE-22). Resolve the path and require it to stay under the target.
+  metadata:
+    cwe: "CWE-22"
+    confidence: LOW
+  patterns:
+  - pattern-either:
+    - pattern: path.join(..., $ENTRY.entryName, ...)
+    - pattern: path.resolve(..., $ENTRY.entryName, ...)
+  # ponytail: any containment call in the same function clears the row, whatever it checks.
+  - pattern-not-inside:
+      patterns:
+      - pattern-either:
+        - pattern: function $NAME(...) { $...BODY }
+        - pattern: $METHOD(...) { $...BODY }
+        - pattern: (...) => { $...BODY }
+      - metavariable-pattern:
+          metavariable: $...BODY
+          language: generic
+          patterns:
+          - pattern-regex: \.startsWith\(|\.includes\(\s*["']\.\.|\.relative\(|isPathInside|isSubPath
+  paths:
+    exclude: ["test", "tests", "__tests__", "spec", "fixtures", "mocks", "__mocks__", "e2e", "*.test.*", "*.spec.*"]
+# Leads only where the issuer is remote or shared, so a token made for another service of the same issuer is accepted.
+# ponytail: PyJWT is not listed, it rejects a token that carries an audience when none is given.
+- id: perun.js.jwt-no-audience
+  languages: [javascript, typescript]
+  severity: INFO
+  message: Lead - a token from a remote or shared issuer is verified without an audience, so a token issued for another application is accepted (CWE-287). Pass the audience option.
+  metadata:
+    cwe: "CWE-287"
+    confidence: LOW
+  pattern-either:
+  - patterns:
+    - pattern-either:
+      - pattern: jwtVerify($TOKEN, $KEYS)
+      - pattern: jwtVerify($TOKEN, $KEYS, {...})
+    - pattern-not: "jwtVerify($TOKEN, $KEYS, {..., audience: $A, ...})"
+    - pattern-inside: |
+        $KEYS = createRemoteJWKSet(...);
+        ...
+  - patterns:
+    - pattern: "$CLIENT.verifyIdToken({...})"
+    - pattern-not: "$CLIENT.verifyIdToken({..., audience: $A, ...})"
+  paths:
+    exclude: ["test", "tests", "__tests__", "spec", "fixtures", "mocks", "__mocks__", "e2e", "*.test.*", "*.spec.*"]
+
 - id: perun.js.express4-async-throw
   mode: taint
   languages: [javascript, typescript]

@@ -31,7 +31,7 @@ rules:
     - pattern: req.body
   pattern-sinks:
   - patterns:
-    - pattern-either:
+    - pattern-either: &idor_js_lookups
       - pattern: $M.findByPk($S, ...)
       - pattern: $M.findById($S, ...)
       - pattern: $M.findByIdAndUpdate($S, ...)
@@ -55,60 +55,198 @@ rules:
           $M.findOne({ _id: $S })
       - pattern: |
           $M.deleteOne({ _id: $S })
-    - pattern-not: |
+    - &idor_js_two_key_1
+      pattern-not: |
         $M.$F({ where: { id: $S, $K: $V } })
-    - pattern-not: |
+    - &idor_js_two_key_2
+      pattern-not: |
         $M.$F($D, { where: { id: $S, $K: $V } })
-    - pattern-not: |
+    - &idor_js_two_key_3
+      pattern-not: |
         $M.$F({ _id: $S, $K: $V })
+    # The identity names are spelled out: a metavariable plus a regex tried every expression of every function and timed out.
     - pattern-not-inside:
         patterns:
-        - pattern-either:
+        - pattern-either: &idor_js_shapes
           - pattern: |
-              function $N(...) {
-                ...
-                <... $X ...>
-                ...
-              }
+              function $N(...) { $...BODY }
           - pattern: |
-              async function $N(...) {
-                ...
-                <... $X ...>
-                ...
-              }
+              async function $N(...) { $...BODY }
           - pattern: |
-              $A.$H(..., function (...) {
-                ...
-                <... $X ...>
-                ...
-              })
+              $A.$H(..., function (...) { $...BODY })
           - pattern: |
-              $A.$H(..., async function (...) {
-                ...
-                <... $X ...>
-                ...
-              })
+              $A.$H(..., async function (...) { $...BODY })
           - pattern: |
-              (...) => {
-                ...
-                <... $X ...>
-                ...
-              }
+              (...) => { $...BODY }
           - pattern: |
-              async (...) => {
-                ...
-                <... $X ...>
-                ...
-              }
-        - metavariable-regex:
-            metavariable: $X
-            regex: (?s)^((req|request|ctx)\.(user|session|auth|userId|account|principal|currentUser)|res\.locals\.(user|userId|auth)|(getSession|getServerSession|currentUser|getCurrentUser|requireUser|requireAuth|getAuth|auth)\(.*\))(\..*)?$
+              async (...) => { $...BODY }
+        - metavariable-pattern:
+            metavariable: $...BODY
+            pattern-either: &idor_js_identity
+            - pattern: req.user
+            - pattern: req.session
+            - pattern: req.auth
+            - pattern: req.userId
+            - pattern: req.account
+            - pattern: req.principal
+            - pattern: req.currentUser
+            - pattern: request.user
+            - pattern: request.session
+            - pattern: request.auth
+            - pattern: request.userId
+            - pattern: request.account
+            - pattern: request.principal
+            - pattern: request.currentUser
+            - pattern: ctx.user
+            - pattern: ctx.session
+            - pattern: ctx.auth
+            - pattern: ctx.userId
+            - pattern: ctx.account
+            - pattern: ctx.principal
+            - pattern: ctx.currentUser
+            - pattern: res.locals.user
+            - pattern: res.locals.userId
+            - pattern: res.locals.auth
+            - pattern: getSession(...)
+            - pattern: getServerSession(...)
+            - pattern: currentUser(...)
+            - pattern: getCurrentUser(...)
+            - pattern: requireUser(...)
+            - pattern: requireAuth(...)
+            - pattern: getAuth(...)
+            - pattern: auth(...)
     - pattern-not-inside:
         patterns:
         - pattern: $A.$H($P, ..., $R(...), ...)
         - metavariable-regex:
             metavariable: $R
             regex: (?i).*(role|admin|permission|authoriz|owner|policy|ability).*
+    - focus-metavariable: $S
+- id: perun.js.idor-no-identity-framework
+  mode: taint
+  languages: [javascript, typescript]
+  severity: INFO
+  message: Lead - a NestJS parameter, an App Router route parameter or a server action argument reaches a by-id lookup, update or delete with no owner check in sight (BOLA, CWE-639). Confirm that no guard, middleware or service checks the owner, then add the owner to the filter or compare it before using the record.
+  metadata:
+    cwe: "CWE-639"
+    owasp: "API1:2023"
+    confidence: LOW
+  # ponytail: one function only. A lookup inside a service that the controller calls, a page component reading params, a handler wrapped in
+  # another call and a global guard are not followed; an assertion is recognized by its name, not by what it does.
+  pattern-sources:
+  - patterns:
+    - pattern-inside: |
+        class $C { ... $M(..., @$D(...) $X, ...) { ... } }
+    - metavariable-regex:
+        metavariable: $D
+        regex: ^(?:Param|Query|Body)$
+    - focus-metavariable: $X
+  - patterns:
+    - pattern-either:
+      - pattern-inside: |
+          export async function $H($R, $CTX) { ... }
+      - pattern-inside: |
+          export function $H($R, $CTX) { ... }
+      - pattern-inside: |
+          export const $H = async ($R, $CTX) => { ... }
+    - metavariable-regex:
+        metavariable: $H
+        regex: ^(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$
+    - pattern-either:
+      - pattern: params
+      - pattern: $CTX.params
+  - patterns:
+    - pattern-either:
+      - pattern-inside: |
+          export async function $H($R, { params: { $ID } }) { ... }
+      - pattern-inside: |
+          export const $H = async ($R, { params: { $ID } }) => { ... }
+    - metavariable-regex:
+        metavariable: $H
+        regex: ^(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$
+    - pattern: $ID
+  - patterns:
+    - pattern-inside: |
+        'use server';
+        ...
+    - pattern-either:
+      - pattern-inside: |
+          export async function $H(..., $X, ...) { ... }
+      - pattern-inside: |
+          export const $H = async (..., $X, ...) => { ... }
+    - focus-metavariable: $X
+  - patterns:
+    - pattern-inside: |
+        async function $H(..., $X, ...) {
+          'use server';
+          ...
+        }
+    - focus-metavariable: $X
+  pattern-sinks:
+  - patterns:
+    - pattern-either: *idor_js_lookups
+    - *idor_js_two_key_1
+    - *idor_js_two_key_2
+    - *idor_js_two_key_3
+    # An identity read, or a check called by name (assertOwner, checkAccess, requireAdmin, canDelete, verifyWebhookSignature). The names in these
+    # exclusions must differ from the sink's $M, $F, $S, $D, $K and $V, or semgrep requires the two to be the same code.
+    - pattern-not-inside:
+        patterns:
+        - pattern-either: &idor_method_shapes
+          - pattern: |
+              $METH(...) { $...BODY }
+          - pattern: |
+              function $N(...) { $...BODY }
+          - pattern: |
+              (...) => { $...BODY }
+        - metavariable-pattern:
+            metavariable: $...BODY
+            pattern-either: *idor_js_identity
+    - pattern-not-inside:
+        patterns:
+        - pattern-either: *idor_method_shapes
+        - metavariable-pattern:
+            metavariable: $...BODY
+            pattern-either:
+            - pattern: $CLIENT.auth.getUser(...)
+            - pattern: $CLIENT.auth.getSession(...)
+            - pattern: requireSession(...)
+            - pattern: verifySession(...)
+            # A text match, so a comment that writes a call clears too. A metavariable over every call timed out on large files.
+            - pattern-regex: \b(?:(?:assert|check|verify|ensure|require|authorize)\w*(?i:own|access|permission|admin|role|policy|signature)\w*|can[A-Z]\w*)\(
+            # A gate on a secret the caller holds: the record's password compared with the one sent.
+            - pattern-regex: \.password\s*[!=]==
+    # A parameter filled by an identity decorator, only when the handler uses it.
+    - pattern-not-inside:
+        patterns:
+        - pattern: |
+            $METH(..., @$A(...) $U, ...) {
+              ...
+              <... $U ...>;
+              ...
+            }
+        - metavariable-regex:
+            metavariable: $A
+            regex: ^(?:CurrentUser|CurrentUserId|GetUser|AuthUser|ReqUser|User|UserId|Session)$
+    # A role guard on the method or the class. A plain sign-in guard does not count.
+    - pattern-not-inside:
+        patterns:
+        - pattern-either:
+          - pattern: |
+              @UseGuards(..., $G, ...)
+              $METH(...) { ... }
+          - pattern: |
+              @$G(...)
+              $METH(...) { ... }
+          - pattern: |
+              @UseGuards(..., $G, ...)
+              class $C { ... }
+          - pattern: |
+              @$G(...)
+              class $C { ... }
+        - metavariable-regex:
+            metavariable: $G
+            regex: (?i).*(?:role|admin|permission|owner|polic|abilit).*
     - focus-metavariable: $S
 - id: perun.py.idor-no-identity
   mode: taint
@@ -159,22 +297,50 @@ rules:
         - metavariable-regex:
             metavariable: $DB
             regex: (?i).*(db|session)
+    # One pattern per identity name (def also matches async def). A metavariable plus a regex here tried every expression of
+    # every function and was the rule that timed out most.
     - pattern-not-inside:
-        patterns:
-        - pattern-either:
-          - pattern: |
-              def $F(...):
-                  ...
-                  <... $X ...>
-                  ...
-          - pattern: |
-              async def $F(...):
-                  ...
-                  <... $X ...>
-                  ...
-        - metavariable-regex:
-            metavariable: $X
-            regex: (?s)^(current_user|request\.user|g\.user|g\.current_user|get_jwt_identity\(\)|get_jwt\(\)|get_current_user\(.*\)|session\[.*\])(\..*)?$
+        pattern-either:
+        - pattern: |
+            def $F(...):
+                ...
+                <... current_user ...>
+                ...
+        - pattern: |
+            def $F(...):
+                ...
+                <... request.user ...>
+                ...
+        - pattern: |
+            def $F(...):
+                ...
+                <... g.user ...>
+                ...
+        - pattern: |
+            def $F(...):
+                ...
+                <... g.current_user ...>
+                ...
+        - pattern: |
+            def $F(...):
+                ...
+                <... get_jwt_identity() ...>
+                ...
+        - pattern: |
+            def $F(...):
+                ...
+                <... get_jwt() ...>
+                ...
+        - pattern: |
+            def $F(...):
+                ...
+                <... get_current_user(...) ...>
+                ...
+        - pattern: |
+            def $F(...):
+                ...
+                <... session[...] ...>
+                ...
     - pattern-not-inside:
         patterns:
         - pattern-either:

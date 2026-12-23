@@ -12,7 +12,8 @@ Rows are `file<TAB>line<TAB>rule<TAB>message`; stderr gets one summary line. Rul
   (`REQUIRE_AUTH` default false, `VERIFY_SSL` default 0): Python `getenv`/`environ.get`/`env.get`/`config`, JS `process.env.X ?? true` or `|| "true"`.
 - `fail-open-exception`: a broad `except` (bare, Exception, BaseException) or JS `catch` inside a function named like an auth, permission or token check that returns True or calls `next()`.
 - `tls-verify-off`: `verify=False`, `verify_ssl=False`, `check_hostname = False`, `CERT_NONE`, `_create_unverified_context`, `rejectUnauthorized: false`, `strictSSL: false`,
-  `NODE_TLS_REJECT_UNAUTHORIZED = 0`, `InsecureSkipVerify: true`. A line naming localhost / 127.0.0.1 is skipped.
+  `NODE_TLS_REJECT_UNAUTHORIZED = 0`, `InsecureSkipVerify: true` or `= true`, a `checkServerIdentity` arrow that returns nothing; in `.sh`, `.bash`, `.zsh` files and
+  Dockerfiles, `curl -k` / `--insecure` and `wget --no-check-certificate` (comments dropped, one line at a time). A line naming localhost / 127.0.0.1 is skipped.
 - `jwt-unverified`: `algorithms=["none"]`, `alg: "none"`, `verify_signature: False`, or a jwt/jose call with `verify=False`.
 - `debug-on-default`: `DEBUG = True` at module level (file not named dev/local/test/example/demo), or a DEBUG / FLASK_DEBUG / APP_DEBUG / DEV_MODE env read whose default is true.
 - `cors-wildcard-credentials`: a `*` allowed origin within 3 lines of a credentials-true setting (Django `CORS_*` constants: anywhere in the file) (Express cors, flask-cors, Django corsheaders, raw headers).
@@ -46,7 +47,11 @@ PYEXC = re.compile(r"^(\s*)except(?:\s+(?:Exception|BaseException)(?:\s+as\s+\w+
 JSCATCH = re.compile(r"\bcatch\s*(?:\([^)]*\))?\s*\{")
 OPEN = re.compile(r"\breturn\s+True\b|\breturn\s+true\b|\bnext\s*\(\s*\)")
 TLS = re.compile(r"\bverify(?:_ssl)?\s*=\s*False\b|check_hostname\s*=\s*False|\bCERT_NONE\b|_create_unverified_context|rejectUnauthorized[\"']?\s*:\s*false|"
-                 r"strictSSL\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED[\"']?\]?\s*=\s*[\"']?0|InsecureSkipVerify\s*:\s*true")
+                 r"strictSSL\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED[\"']?\]?\s*=\s*[\"']?0|InsecureSkipVerify\s*[:=]\s*true|"
+                 r"rejectUnauthorized\s*=\s*false|checkServerIdentity\s*[:=]\s*(?:\([^()]*\)|\w+)\s*=>\s*(?:undefined\b|null\b|\{\s*\})")
+SHELL = re.compile(r"\.(?:sh|bash|zsh)$|(?:^|/)Dockerfile(?:\.[\w-]+)?$|\.[Dd]ockerfile$")
+# -k in a cluster of value-less curl flags (-K is another option; after a flag that takes a value, k belongs to the value), --insecure, or wget's flag, within one command of a line.
+SHELLTLS = re.compile(r"\bcurl\b[^|;&#]*?\s(?:-[#0-46aBfgGiIjJlLMnNOpqRsSvVZ]*k[#0-46a-zA-Z]*|--insecure)(?![\w-])|\bwget\b[^|;&#]*?--no-check-certificate")
 JWT = re.compile(r"algorithms?[\"']?\s*[:=](?!=)\s*\[?\s*[\"']none[\"']|\balg[\"']?\s*[:=](?!=)\s*[\"']none[\"']|verify_signature[\"']?\s*[:=]\s*(?:False|false)", re.I)
 JWTV = re.compile(r"(?:jwt|jose|token)\w*\.decode\(.*\bverify\s*=\s*False\b", re.I)
 WILD = re.compile(r"(?:origins?|allow_origins?)[\"']?\s*[:=(]\s*\[?\s*[\"']\*[\"']|Allow-Origin[\"']?\s*[:,=)]\s*[\"']\*[\"']|ALLOW_ALL_ORIGINS\s*=\s*True|CORS_ORIGIN_ALLOW_ALL\s*=\s*True", re.I)
@@ -60,7 +65,7 @@ def files(root):
         d = os.path.relpath(dp, root).replace(os.sep, "/")
         for f in fn:
             rel = f if d == "." else d + "/" + f
-            if not f.endswith(EXT) or TEST.search(rel) or f.endswith("_test.go") or f.endswith(".d.ts"): continue
+            if not (f.endswith(EXT) or SHELL.search(rel)) or TEST.search(rel) or f.endswith("_test.go") or f.endswith(".d.ts"): continue
             try: st = os.lstat(os.path.join(dp, f))
             except OSError: continue
             if stat.S_ISREG(st.st_mode) and st.st_size <= MAX_BYTES: out.append(rel)
@@ -77,6 +82,10 @@ def fname(lines, i):
 
 
 def scan_file(rel, text):
+    if SHELL.search(rel):  # no code masking: `//` is part of a URL here. ponytail: one line at a time, a continued command is missed
+        return [(rel, i + 1, "tls-verify-off", "certificate or hostname verification is switched off in a script")
+                for i, ln in enumerate(re.sub(r"(?m)(?:^|[ \t])#.*", "", text).split("\n"))
+                if SHELLTLS.search(ln) and not re.search(r"localhost|127\.0\.0\.1|::1", ln)]
     py = rel.endswith(".py")
     lines = (pymask(text, keep=True) if py else mask(text, keep=True)).split("\n")
     dev = bool(DEVFILE.search(rel))

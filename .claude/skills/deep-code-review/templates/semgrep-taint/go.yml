@@ -124,3 +124,54 @@ rules:
       regex: ^(Query|QueryRow|Exec|QueryContext|QueryRowContext|ExecContext|Queryx|NamedExec|Raw|Where)$
   paths:
     exclude: ["test", "tests", "fixtures", "mocks", "e2e", "*_test.go"]
+- id: perun.go.tls-verify-off
+  languages: [go]
+  severity: WARNING
+  message: TLS certificate verification is turned off, so any on-path attacker can impersonate the server (CWE-295). Set RootCAs for a private CA instead.
+  metadata:
+    cwe: "CWE-295"
+    confidence: HIGH
+  pattern-either:
+  - pattern: "tls.Config{..., InsecureSkipVerify: true, ...}"
+  - pattern: $C.InsecureSkipVerify = true
+  paths:
+    exclude: ["test", "tests", "__tests__", "spec", "fixtures", "mocks", "__mocks__", "e2e", "*.test.*", "*.spec.*", "*_test.go"]
+- id: perun.go.archive-entry-path
+  languages: [go]
+  severity: INFO
+  message: Lead - an archive entry name becomes a file path with no recognised containment check, so an entry such as ../../x writes outside the target directory (CWE-22). Use filepath.IsLocal on the entry name.
+  metadata:
+    cwe: "CWE-22"
+    confidence: LOW
+  patterns:
+  - pattern: filepath.Join(..., $ENTRY.Name, ...)
+  - pattern-either:
+    - pattern-inside: |
+        for $I, $ENTRY := range $ZIP.File { ... }
+    - pattern-inside: |
+        $ENTRY, $ERR := $TAR.Next()
+        ...
+  - pattern-not-inside: |
+      for $I, $ENTRY := range $ZIP.File {
+        ...
+        if <... strings.HasPrefix(...) ...> { ... }
+        ...
+      }
+  - pattern-not-inside: |
+      for $I, $ENTRY := range $ZIP.File {
+        ...
+        if <... filepath.IsLocal(...) ...> { ... }
+        ...
+      }
+  - pattern-not-inside: |
+      $ENTRY, $ERR := $TAR.Next()
+      ...
+      if <... filepath.IsLocal(...) ...> { ... }
+      ...
+  - pattern-not-inside: |
+      $ENTRY, $ERR := $TAR.Next()
+      ...
+      if <... strings.HasPrefix(...) ...> { ... }
+      ...
+  paths:
+    exclude: ["test", "tests", "__tests__", "spec", "fixtures", "mocks", "__mocks__", "e2e", "*.test.*", "*.spec.*", "*_test.go"]
