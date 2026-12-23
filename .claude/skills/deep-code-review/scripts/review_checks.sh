@@ -29,7 +29,7 @@
 # rule `unchanged-sibling-call`, message starts "lead:"): the sibling route a fix may have missed. Leads to open, never findings; a name with more than 25 call sites is skipped; scope and ceilings are in its docstring.
 # gitleaks and the JSON check run once per changed file in diff mode, but as one batched scan/process under --full or when the diff exceeds REVIEW_BATCH_MIN files (default 200; findings are identical, filtered to the changed files).
 # REVIEW_OFFLINE=1 makes no registry or advisory network call (the semgrep p/default pack download, a cached snapshot still runs; dep-currency: registry.npmjs.org, proxy.golang.org, endoflife.date, OSV, KEV; the npm/pnpm/pip audit fallback; govulncheck's vuln DB): each is a not-checked row "offline", REVIEW_OSV is ignored, go gets GOPROXY=off, REVIEW_EXPLOIT_RANK and REVIEW_SCORECARD are ignored. Only the exact value 1 turns it on. org_audit_driver.py sets it whenever ORG_AUDIT_TOKEN is set.
-# `--full` scans every tracked file (base = git's empty tree) instead of a diff; it also runs tenant_scope_check.py (SKIPPED without a *.prisma) and route_auth_map.py (tool `route-auth`, rule `missing-auth`: a state-changing HTTP handler, raw node:http or fetch-handler pathname-and-method dispatch included, with no authentication evidence; rule `auth-unproven`: a `lead:` row for evidence that is only an unknown verify* call or guard, or a read by id with no sign-in; a state-changing route in a language it does not judge (Go, Spring, PHP, Django urlconf) is a not-checked row, SKIPPED only without handlers or such routes), header_config.py (tool `header-config`: a security header the repo config never names, a lead to confirm with dynamic_probe.py; SKIPPED without a supported web app; a package.json, .conf file or directory it could not read gives not-checked rows instead) and attempt_limit_map.py (tool `attempt-limit`, rule `missing-attempt-limit`: a password, one-time-code or reset-code check with no attempt-limit evidence in its file or package, a lead to confirm with dynamic_probe.py --rate-endpoint; SKIPPED without a credential check or sign-in route) and insecure_defaults.py (tool `insecure-defaults`, rules `default-on-security-flag`, `fail-open-exception`, `tls-verify-off`, `jwt-unverified`, `debug-on-default`, `cors-wildcard-credentials`: a literal insecure default or fail-open path, a lead; SKIPPED without source files) and cost_limit_map.py (tool `cost-limit`, rules `missing-cost-limit` and `unbounded-body`: an LLM or paid-API proxy, email or SMS send, upload, search, export or client-sized-page handler with no rate or quota limit evidence in its file or package, or a handler that reads the whole request body, or a body-parser limit of 10 MB or more, with no byte cap; a lead to confirm with dynamic_probe.py --rate-endpoint; SKIPPED without an HTTP handler) and csrf_cookie_map.py (tool `csrf-cookie`, rules `missing-csrf-protection` and `missing-cookie-flags`: a cookie-session state-changing handler with no anti-forgery token, Origin check or CSRF layer, or a session cookie set without Secure, HttpOnly or SameSite; a lead to confirm by reading the handler; SKIPPED without an HTTP handler or cookie) and ownership_sibling_check.py (tool `ownership`, rule `ownership-sibling`: a handler that loads a record by a client-sent id where a sibling handler of the same file checks ownership, a lead to confirm by reading the handler; a file it could not read is a not-checked row) and route_auth_map.py --privileged (tool `privileged-route`, rule `privileged-route`: an admin or role-changing route guarded by authentication alone, with no role or permission check; a lead to confirm by reading the handler; the same run's tool `ownership`, rule `missing-ownership-check` rows: an authenticated NestJS update or delete by client-sent id, or a write of a client-sent owner id, whose member and called service method never compare the requester to the owner; a route where the scan read a check is a rule `ownership-check-read` row naming the class and match read, because check reading is a hint, never a reason to hide a route; a file whose route-like decorator gave no route is a tool `privileged-route` not-checked row). gitleaks runs once over the working tree, then (tool `gitleaks-history`) over the last REVIEW_HISTORY_MAX commits of HEAD (default 1000; 0 = skip, listed as "history not scanned"), so a secret removed from the tree but still in history is reported. gitleaks drops
+# `--full` scans every tracked file (base = git's empty tree) instead of a diff; it also runs tenant_scope_check.py (SKIPPED without a *.prisma) and route_auth_map.py. route_auth_map.py also runs on a diff review that touches code, over HEAD and the merge-base: a route is listed unless the merge-base already lists it (same file after a git rename, severity, method, path, router object and imported wrapper name, counted per route; `new`: true); rows that name no single route are listed, except that rows for Go, Java, Kotlin, PHP or Django files the diff does not touch are counted in one row, and a failed base run is a not-checked row. route_auth_map.py (tool `route-auth`, rule `missing-auth`: a state-changing HTTP handler, raw node:http or fetch-handler pathname-and-method dispatch included, with no authentication evidence; rule `auth-unproven`: a `lead:` row for evidence that is only an unknown verify* call or guard, or a read by id with no sign-in; a state-changing route in a language it does not judge (Go, Spring, PHP, Django urlconf) is a not-checked row, SKIPPED only without handlers or such routes), header_config.py (tool `header-config`: a security header the repo config never names, a lead to confirm with dynamic_probe.py; SKIPPED without a supported web app; a package.json, .conf file or directory it could not read gives not-checked rows instead) and attempt_limit_map.py (tool `attempt-limit`, rule `missing-attempt-limit`: a password, one-time-code or reset-code check with no attempt-limit evidence in its file or package, a lead to confirm with dynamic_probe.py --rate-endpoint; SKIPPED without a credential check or sign-in route) and insecure_defaults.py (tool `insecure-defaults`, rules `default-on-security-flag`, `fail-open-exception`, `tls-verify-off`, `jwt-unverified`, `debug-on-default`, `cors-wildcard-credentials`: a literal insecure default or fail-open path, a lead; SKIPPED without source files) and cost_limit_map.py (tool `cost-limit`, rules `missing-cost-limit` and `unbounded-body`: an LLM or paid-API proxy, email or SMS send, upload, search, export or client-sized-page handler with no rate or quota limit evidence in its file or package, or a handler that reads the whole request body, or a body-parser limit of 10 MB or more, with no byte cap; a lead to confirm with dynamic_probe.py --rate-endpoint; SKIPPED without an HTTP handler) and csrf_cookie_map.py (tool `csrf-cookie`, rules `missing-csrf-protection` and `missing-cookie-flags`: a cookie-session state-changing handler with no anti-forgery token, Origin check or CSRF layer, or a session cookie set without Secure, HttpOnly or SameSite; a lead to confirm by reading the handler; SKIPPED without an HTTP handler or cookie) and ownership_sibling_check.py (tool `ownership`, rule `ownership-sibling`: a handler that loads a record by a client-sent id where a sibling handler of the same file checks ownership, a lead to confirm by reading the handler; a file it could not read is a not-checked row) and route_auth_map.py --privileged (tool `privileged-route`, rule `privileged-route`: an admin or role-changing route guarded by authentication alone, with no role or permission check; a lead to confirm by reading the handler; the same run's tool `ownership`, rule `missing-ownership-check` rows: an authenticated NestJS update or delete by client-sent id, or a write of a client-sent owner id, whose member and called service method never compare the requester to the owner; a route where the scan read a check is a rule `ownership-check-read` row naming the class and match read, because check reading is a hint, never a reason to hide a route; a file whose route-like decorator gave no route is a tool `privileged-route` not-checked row). gitleaks runs once over the working tree, then (tool `gitleaks-history`) over the last REVIEW_HISTORY_MAX commits of HEAD (default 1000; 0 = skip, listed as "history not scanned"), so a secret removed from the tree but still in history is reported. gitleaks drops
 # fingerprints listed in the repo's .gitleaksignore (as of BASE, HEAD under --full); history reads .gitleaks.toml as of BASE. Airtable object IDs (rec/app/tbl/fld/viw + 14 alnum) are allowlisted for airtable-api-key on gitleaks >= 8.25.1.
 # gitleaks generic-api-key hits tagged likely-fixture collapse to one summary row when a group has >3: per top fixture dir (tagged likely-fixture) for hits under a fixture dir, else per file (rule `generic-api-key-summary`, first hit as line) for any other file; bandit B101 (assert), ruff S101 (the same) and ruff F821 (undefined name) hits collapse per file the same way when a file has >3 (rules `B101-summary`, `S101-summary`, `F821-summary`; the F821 message names the undefined names); a semgrep `github-actions-mutable-action-tag` row is dropped when zizmor flagged the same file:line as `unpinned-uses` (one defect, two tools); every other rule, and name-only matches, stay rows; REVIEW_FIXTURE_ROWS=all lists every hit.
 # A diff review also runs gitleaks over the commits BASE..HEAD; `--history` lists that pass as its own scanner (`--full-history`: the whole history). node_modules, vendor, build
@@ -609,7 +609,8 @@ elif kind == "audit":
     rows += [("-", 0, a.get("github_advisory_id") or k, f"{dsev(a.get('severity'))}: {a.get('module_name')}: {a.get('title', '')}") for k, a in (d.get("advisories") or {}).items()]
     rows += [("-", 0, v.get("id"), f"unrated: {p.get('name')}@{p.get('version')}") for p in d.get("dependencies") or [] for v in p.get("vulns") or []]
 elif kind == "zizmor":  # row is 0-based in json-v1; fixes and snippets are never read
-    for x in d:
+    for x in d:  # run with the auditor persona: keep what the default persona shows, plus self-hosted-runner
+        if (x.get("determinations") or {}).get("persona", "Regular") != "Regular" and x.get("ident") != "self-hosted-runner": continue
         ls = x.get("locations") or [{}]  # the Primary location is the offending line; ls[0] can be a Related span (the enclosing job, a line above)
         l = next((c for c in ls if (c.get("symbolic") or {}).get("kind") == "Primary"), ls[0])
         f = (((l.get("symbolic") or {}).get("key") or {}).get("Local") or {}).get("verbatim_path")
@@ -961,7 +962,7 @@ if have trufflehog; then
 elif [ -n "$files" ]; then add trufflehog "" 0 not-checked "$(command -v trufflehog >/dev/null && echo "heavy lease full" || echo "not installed"); secrets were not scanned"; fi
 
 # go.mod, not go.sum: osv-scanner 2.x reads Go deps from go.mod only (a go.sum errors, exit 127, and reads as not run)
-lock_files=$(changed '(^|/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|go\.mod|Cargo\.lock|poetry\.lock|requirements[^/]*\.txt|composer\.lock)$')
+lock_files=$(changed '(^|/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|go\.mod|Cargo\.lock|poetry\.lock|requirements[^/]*\.txt|composer\.lock|npm-shrinkwrap\.json|bun\.lock|uv\.lock|pdm\.lock|Pipfile\.lock|Gemfile\.lock|packages\.lock\.json|gradle\.lockfile|mix\.lock|pubspec\.lock)$')
 [ -z "$lock_files" ] || wired+=" osv-scanner"
 # osvdb: REVIEW_OSV_DB_DIR, else (unless REVIEW_OSV=1 picked the online API) the provisioned osv-scanner cache once it holds a DB (provision_tools.sh --cache osv also honours an exported OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY). A cache without a DB is never used: osv-scanner then prints empty results, not an error, which would read as clean. Only this block reads it, so the registry-audit fallback below stays opt-in.
 osvdb=${REVIEW_OSV_DB_DIR:-} osvcold=
@@ -1077,6 +1078,8 @@ if [ -n "$files" ] && have trivy; then
   # --offline-scan stops the DB fetch, not trivy's telemetry ping (check.trivy.dev): opt out by env var, since an older trivy crashes on an unknown flag
   export TRIVY_DISABLE_TELEMETRY=true
   tv=(trivy fs --quiet --format json --skip-version-check --skip-db-update --offline-scan --skip-dirs node_modules,.claude/worktrees,vendor,dist,build,.git,.venv,venv,target)
+  # dev dependencies are left out unless asked for (npm, yarn, gradle); dep_scope.py tags the npm and yarn rows. A trivy without the flag scans as before.
+  trivy fs --help 2>/dev/null | grep -- --include-dev-deps >/dev/null && tv+=(--include-dev-deps)
   tk=trivy; [ "$lease" != degraded ] || { tv+=(--parallel 1); w1+=" trivy"; }
   # A missing DB stays "not run" (never clean) and prints the one-line warm command.
   # One dir for the scan and the age check: provision_tools.sh --cache trivy-dir (REVIEW_TRIVY_CACHE, TRIVY_CACHE_DIR, else the user cache dir), warm or not.
@@ -1109,7 +1112,7 @@ if [ -n "$lock_files" ]; then
   while IFS= read -r f; do
     ! printf '%s' "$cov" | grep -qxF -- "$f" || continue
     at=(); case ${f##*/} in
-      package-lock.json) at=(npm audit --package-lock-only --json) ;;
+      package-lock.json|npm-shrinkwrap.json) at=(npm audit --package-lock-only --json) ;;
       pnpm-lock.yaml) at=(pnpm audit --json) ;;
       requirements*.txt) at=(pip-audit -r "${f##*/}" --no-deps --disable-pip --format json) ;;
     esac
@@ -1144,7 +1147,7 @@ hub=(
   'hadolint;verified;each;(^|/)(Dockerfile[^/]*|[^/]+\.dockerfile)$;route-only;brew install hadolint'
   'ruff-security;verified;batch;\.py$;route-only;pipx install ruff' # ruff check --select S (flake8-bandit rules), its own row beside bandit; binary is ruff
   'eslint-security;verified;batch;\.(jsx?|tsx?|mjs|cjs)$;route-only;npm i -D eslint eslint-plugin-security (project-local, never npx)' # only with the project's own eslint config and node_modules/.bin/eslint
-  'kics;verified;batch;(^|/)(Dockerfile[^/]*|[^/]+\.(tf|dockerfile|ya?ml))$;route-only;brew install kics' # Dockerfile and .tf always, YAML only with apiVersion: or AWSTemplateFormatVersion:
+  'kics;verified;batch;(^|/)(Dockerfile[^/]*|[^/]+\.(tf|dockerfile|ya?ml))$;route-only;brew install kics' # Dockerfile and .tf always, YAML only as a compose file or with apiVersion: or AWSTemplateFormatVersion:
   'licensee;verified;each;(^|/)([Ll][Ii][Cc][Ee][Nn][CcSs][Ee]|[Cc][Oo][Pp][Yy][Ii][Nn][Gg]|[Nn][Oo][Tt][Ii][Cc][Ee])(\.([Mm][Dd]|[Tt][Xx][Tt]|[Rr][Ss][Tt]))?$;route-only;gem install licensee' # inventory: names the detected license, never a finding
   'syft;verified;each;(^|/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|go\.mod|Cargo\.lock|poetry\.lock|uv\.lock|requirements[^/]*\.txt|composer\.lock|Gemfile\.lock)$;route-only;brew install syft' # inventory: package count on stderr, SBOM kept in $TMPDIR, no finding rows
   'kube-linter;verified;batch;\.ya?ml$;route-only;brew install kube-linter' # only files with apiVersion: and kind: are passed
@@ -1181,7 +1184,7 @@ hub=(
 hubcmd() {
   local t=$1; shift; jf=$out okrc=""
   case $t in
-    zizmor) cmd=(zizmor --format=json --offline --no-config --no-ignores "$@"); okrc="11 12 13 14" ;; # 11-14 = findings (docs.zizmor.sh/usage)
+    zizmor) cmd=(zizmor --format=json --offline --no-config --no-ignores --persona=auditor "$@"); okrc="11 12 13 14" ;; # 11-14 = findings (docs.zizmor.sh/usage); auditor persona for self-hosted-runner, sjson drops its other extra rows
     actionlint) cmd=(actionlint -format '{{json .}}' "$@"); okrc="1" ;; # exit 1 = findings, 2 = bad flag, 3 = fatal (actionlint -h; checked against a real run)
     bandit) cmd=(bandit -q -f json --exit-zero --ignore-nosec -s B404 "$@") ;; # -s B404 (import subprocess) flags no data flow; B603, B602, B605 and B607 stay on, and semgrep's taint rule reports untrusted input reaching a command
     gosec) jf=$rep; : >"$rep"; cmd=(env GOPROXY=off gosec -fmt=json -no-fail -out "$rep" ./...) ;;
@@ -1250,7 +1253,8 @@ while IFS=';' read -r hn hs hm hre _ hh; do
       if [ -n "$hf" ] && ! { cf=$(ls -d eslint.config.* .eslintrc* 2>/dev/null) || true; [ -n "$cf" ] || cf=package.json; cat -- $cf 2>/dev/null; } | grep -qiE 'security|no-unsanitized'; then echo "NOT CHECKED: eslint-security (the eslint config names no security plugin)" >&2; add "$hn" "" 0 not-checked "the eslint config names no security plugin"; hf=; fi
       # the config is code: a diff that changes it (or package.json) must not run it
       if [ -n "$hf" ] && [ "$full" = 0 ] && [ -n "$(changed '(^|/)(eslint\.config\.[cm]?[jt]s|\.eslintrc[^/]*|package\.json)$')" ]; then echo "NOT CHECKED: eslint-security (eslint config or package.json changed in this diff: its config is code, not run)" >&2; add "$hn" "" 0 not-checked "eslint config or package.json changed in this diff: not run"; hf=; fi ;;
-    kics) hf=$(printf '%s\n' "$hf" | while IFS= read -r f; do [[ $f == *.yaml || $f == *.yml ]] && { grep -qE '^(apiVersion:|AWSTemplateFormatVersion:)' -- "$f" || continue; }; printf '%s\n' "$f"; done || true)
+    kics) compose_re='^(docker-)?compose([._-].*)?\.ya?ml$' # a compose file has no header line to go by
+      hf=$(printf '%s\n' "$hf" | while IFS= read -r f; do [[ ($f == *.yaml || $f == *.yml) && ! ${f##*/} =~ $compose_re ]] && { grep -qE '^(apiVersion:|AWSTemplateFormatVersion:)' -- "$f" || continue; }; printf '%s\n' "$f"; done || true)
       # -p takes a comma list: a name with a comma cannot be passed, so it is named as unchecked surface instead of dropped
       kc=$(printf '%s\n' "$hf" | grep -c , || true)
       if [ "$kc" -gt 0 ]; then echo "NOT CHECKED: kics ($kc file name(s) with a comma not scanned)" >&2; add kics "" 0 not-checked "$kc file name(s) with a comma not scanned"; hf=$(printf '%s\n' "$hf" | grep -v , || true); fi ;;
@@ -1580,18 +1584,111 @@ if [ "$full" = 1 ]; then
     echo "tenant-scope: heuristic; scanned $(sed -nE 's/.*"server_files": ([0-9]+).*/\1/p' "$out" | tail -n1) server files$(sed -nE 's/.*"list_where_variable": ([1-9][0-9]*).*/, \1 list calls with a where built elsewhere were not judged/p' "$out" | tail -n1); silence is not proof of tenant isolation" >&2
     while IFS=$'\t' read -r p l r m; do add tenant-scope "$p" "$l" "$r" "$m"; done < <(sed -nE 's/^(.+):([0-9]+): (HIGH|MED|LEAD): ([^:]+): (.*)$/\1\t\2\t\4\t\5/p' "$out" | awk -F'\t' 'BEGIN{OFS=FS}{gsub(/ /,"-",$3)}1')
   fi
-  # route_auth_map.py: HIGH rows (a state-changing handler with no auth evidence) and MED leads become rows; INFO rows stay in the script's own report. SKIPPED when it finds no handler.
-  if have python3 && run_one route-auth python3 -I "$here/route_auth_map.py" "$PWD" && scan_ok route-auth; then
-    n=$(sed -nE 's/.*"handlers": ([0-9]+).*/\1/p' "$out" | tail -n1)
-    u=$(sed -nE 's/.*"unjudged": ([0-9]+).*/\1/p' "$out" | tail -n1)
-    if [ "${n:-0}" = 0 ] && [ "${u:-0}" = 0 ]; then skip route-auth "SKIPPED: no HTTP handlers"
-    else
-      echo "route-auth: heuristic; scanned $n handlers; silence is not proof of authentication" >&2
-      while IFS=$'\t' read -r p l m; do add route-auth "$p" "$l" missing-auth "$m"; done < <(sed -nE 's/^(.+):([0-9]+): HIGH: (.*)$/\1\t\2\t\3/p' "$out")
-      while IFS=$'\t' read -r p l m; do add route-auth "$p" "$l" not-checked "$m"; done < <(sed -nE 's/^(.+):([0-9]+): UNJUDGED: (.*)$/\1\t\2\t\3/p' "$out")
-      while IFS=$'\t' read -r p l m; do add route-auth "$p" "$l" auth-unproven "lead: $m"; done < <(sed -nE 's/^(.+):([0-9]+): MED: (.*)$/\1\t\2\t\3/p' "$out")
-    fi
+fi
+
+# mtree REV DIR: write REV's committed files under DIR from raw blobs, so no filter, attribute or export-ignore of the reviewed repo changes what the
+# map reads; symlinks, submodules and odd path parts are left out, and only file types the route map opens are written. A partial clone never fetches
+# here: a blob that is not local, like any git or write failure, exits non-zero.
+# ponytail: one cat-file call holds every written blob in memory; stream it if a source tree ever outgrows that.
+mtree() { GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none python3 -I - "$1" "$2" <<'PY'
+import io, os, re, subprocess, sys
+rev, dest = sys.argv[1:]
+# Keep in step with the extensions and manifest names in route_auth_map.py.
+READ = re.compile(rb"\.(ts|tsx|js|jsx|mjs|cjs|py|go|java|kt|php|rb|cs)$|(^|/)(nest-cli|package|tsconfig\.app)\.json$")
+listing = subprocess.run(["git", "ls-tree", "-r", "-z", "--full-tree", rev], check=True, capture_output=True).stdout
+want = []
+for entry in listing.split(b"\0"):
+    if not entry: continue
+    meta, path = entry.split(b"\t", 1)
+    mode, _, sha = meta.split()
+    if mode in (b"100644", b"100755") and READ.search(path) and not any(x.lower() in (b"", b".", b"..", b".git") for x in path.split(b"/")): want.append((path, sha))
+blobs = io.BytesIO(subprocess.run(["git", "cat-file", "--batch"], input=b"".join(sha + b"\n" for _, sha in want), check=True, capture_output=True).stdout)
+for path, _ in want:
+    reply = blobs.readline().split()
+    if len(reply) != 3: sys.exit("a blob is not available locally")
+    target = os.path.join(os.fsencode(dest), path)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    with open(target, "wb") as f: f.write(blobs.read(int(reply[2]) + 1)[:-1])
+os.makedirs(dest, exist_ok=True)
+PY
+}
+# mdelta MERGEBASE: print the map output in $td/headrows without the routes the merge-base already lists in $out; every other line passes through.
+# A route is its file (a git rename followed), severity, method, path and, where its line names one, the router object. Rows are counted per
+# route: all of them are dropped only when HEAD has no more than the base. Line numbers and line text are never paired. A row that names no
+# single route (UNJUDGED, several handlers in one row) is always kept.
+# ponytail: a route removed and another with the same file, method, path and router object added in the same diff counts as the old one.
+mdelta() { GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none python3 -I - "$td/headrows" "$out" "$td/head" "$td/base" "$1" <<'PY'
+import collections, os, re, subprocess, sys
+head_out, base_out, head, base, mb = sys.argv[1:]
+ROW = re.compile(r"^(.+):([0-9]+): (HIGH|MED): (\S+) (.*?) auth=\S+(?:; behind imported wrapper (\S+), .*|;.*)?$")
+ROUTER = re.compile(r"(?<![\w$])([\w$]+)\s*\.\s*(?:get|post|put|patch|delete|all|route)\s*[<(]")
+st = subprocess.run(["git", "diff", "--name-status", "-z", "-M", mb, "HEAD"], check=True, capture_output=True).stdout.decode("utf-8", "replace").split("\0")
+renamed, i = {}, 0
+while i < len(st) - 1:
+    if st[i].startswith("R"): renamed[st[i + 1]] = st[i + 2]; i += 3
+    else: i += 2
+sources = {}
+def router(root, path, n):
+    f = os.path.join(root, path)
+    if f not in sources:
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh: sources[f] = fh.read().split("\n")
+        except OSError: sources[f] = []
+    found = ROUTER.search(sources[f][n - 1]) if 0 < n <= len(sources[f]) else None
+    return found[1] if found else ""
+def read(f):
+    with open(f, encoding="utf-8", errors="replace") as fh: return fh.read().split("\n")
+def routes(lines, root, names):
+    for line in lines:
+        m = ROW.match(line)
+        yield line, m and (names.get(m[1], m[1]), m[3], m[4], m[5], m[6], router(root, m[1], int(m[2])))
+old = collections.Counter(k for _, k in routes(read(base_out), base, renamed) if k)
+here = list(routes(read(head_out), head, {}))
+new = collections.Counter(k for _, k in here if k)
+print("\n".join(line for line, k in here if not k or new[k] > old[k]))
+PY
+}
+# mroutes: run the route map, output in $out. --full: over the work tree. Diff review: over HEAD's tree and, when that gives rows, over the
+# merge-base tree too, keeping only the routes the base does not have. A crash or timeout of either run is a not-checked row, not a pass.
+mroutes() {
+  local s=$here/route_auth_map.py
+  if [ "$full" = 1 ]; then run_one route-auth python3 -I "$s" "$PWD" && scan_ok route-auth; return; fi
+  run_one route-auth python3 -I "$s" --each "$td/head" && scan_ok route-auth || return 1
+  grep -qE ':[0-9]+: (HIGH|MED): ' "$out" || return 0
+  cp "$out" "$td/headrows"
+  mtree "$mb" "$td/base" || { skip route-auth "base tree not written"; return 1; }
+  run_one route-auth python3 -I "$s" --each "$td/base" && scan_ok route-auth || return 1
+  mdelta "$mb" >"$td/delta" || { skip route-auth "base comparison failed"; return 1; }
+  cp "$td/delta" "$out"
+}
+# The route map also runs on a diff review that touches code (a deleted guard file counts): mdiff=1 once HEAD's tree is written.
+mdiff=
+if [ "$full" = 0 ] && git rev-parse --verify -q HEAD >/dev/null && command -v python3 >/dev/null &&
+  git -c core.quotePath=false diff --name-only --no-renames "$base"...HEAD | grep -Ev "$XRE" | grep -E '\.(ts|tsx|js|jsx|mjs|cjs|py|go|java|kt|php|rb|cs)$' >/dev/null; then
+  if mb=$(git merge-base "$base" HEAD) && mtree HEAD "$td/head"; then mdiff=1
+  else skip route-auth "HEAD tree not written"; fi
+fi
+
+# route_auth_map.py: HIGH rows (a state-changing handler with no auth evidence) and MED leads become rows; INFO rows stay in the script's own report. SKIPPED when --full finds no handler. A diff review asks for one row per handler (--each), so a handler added to an old group is seen.
+if { [ "$full" = 1 ] || [ -n "$mdiff" ]; } && have python3 && mroutes; then
+  n=$(sed -nE 's/.*"handlers": ([0-9]+).*/\1/p' "$out" | tail -n1)
+  u=$(sed -nE 's/.*"unjudged": ([0-9]+).*/\1/p' "$out" | tail -n1)
+  if [ "$full" = 1 ] && [ "${n:-0}" = 0 ] && [ "${u:-0}" = 0 ]; then skip route-auth "SKIPPED: no HTTP handlers"
+  else
+    echo "route-auth: heuristic; scanned ${n:-0} handlers; silence is not proof of authentication" >&2
+    while IFS=$'\t' read -r p l m; do add route-auth "$p" "$l" missing-auth "$m"; done < <(sed -nE 's/^(.+):([0-9]+): HIGH: (.*)$/\1\t\2\t\3/p' "$out")
+    more=0
+    while IFS=$'\t' read -r p l m; do
+      if [ "$full" = 0 ] && [[ $m == *" route(s) accept "* ]] && ! grep -Fxq -- "$p" <<<"$all"; then more=$((more + 1)); continue; fi
+      add route-auth "$p" "$l" not-checked "$m"
+    done < <(sed -nE 's/^(.+):([0-9]+): UNJUDGED: (.*)$/\1\t\2\t\3/p' "$out")
+    [ "$more" = 0 ] || add route-auth "" 0 not-checked "$more file(s) this diff does not touch hold routes in a language route-auth does not judge; --full lists them"
+    while IFS=$'\t' read -r p l m; do add route-auth "$p" "$l" auth-unproven "lead: $m"; done < <(sed -nE 's/^(.+):([0-9]+): MED: (.*)$/\1\t\2\t\3/p' "$out")
   fi
+fi
+
+# Optional, --full only: the other maps.
+if [ "$full" = 1 ]; then
   # ownership_sibling_check.py: each "path:line: OWNERSHIP: msg" line is a row (rule ownership-sibling); OWNERSHIP-CHECKED lines (the handler has its own check) stay in the script's output; a file it skipped is a not-checked row, never silent.
   if have python3 && run_one ownership python3 -I "$here/ownership_sibling_check.py" "$PWD" && scan_ok ownership; then
     echo "ownership: heuristic; silence is not proof of object-level authorization" >&2
@@ -2195,7 +2292,8 @@ if ud and os.environ.get("REVIEW_HIST") != "1":  # --history and --full-history 
         f = os.path.relpath(r["file"]) if r["file"] not in ("", "-") else None
         if r["tool"] in ("gitleaks-history", "secret-exposure") and r["rule"] != "not-checked": r["new"] = True; continue  # from a commit of this diff, even when the file is gone
         hit = [r["line"]] if ml is None else ml
-        r["new"] = None if f in dirty else any(l > 0 and f is not None and a <= l < a + c for l in hit for a, c in adds.get(f, ()))
+        delta = r["tool"] == "route-auth" and r["rule"] != "not-checked" and r["line"] > 0  # mdelta kept only rows the base does not have, on any line
+        r["new"] = None if f in dirty else delta or any(l > 0 and f is not None and a <= l < a + c for l in hit for a, c in adds.get(f, ()))
         if ml is not None and f is not None and f not in dirty:  # added member lines past the 3 shown are named, so the summary says why it is new
             ext = [l for l in ml[3:] if l > 0 and any(a <= l < a + c for a, c in adds.get(f, ()))]
             if ext:
@@ -2210,7 +2308,7 @@ print(f"review_checks: {n - nc} findings; {sys.argv[4]} files excluded; analyzer
 if nc: print(f"review_checks: {nc} not-checked row(s) (surface a tool did not cover, not findings; those files were not read, so no verdict covers them)", file=sys.stderr)
 if ud and os.environ.get("REVIEW_HIST") != "1":
     k = sum(r["new"] is None for r in out)
-    print(f"review_checks: {sum(r['new'] is True for r in out)} of {n} rows are on lines this diff adds" + (f", {k} unknown (file differs from HEAD)" if k else ""), file=sys.stderr)
+    print(f"review_checks: {sum(r['new'] is True for r in out)} of {n} rows are on lines this diff adds" + (" or new to route-auth" if any(r["new"] and r["tool"] == "route-auth" for r in out) else "") + (f", {k} unknown (file differs from HEAD)" if k else ""), file=sys.stderr)
 # "ran X / wired Y": wired = scanners with work in this run (their files matched); fixable = wired and either missing or running without a cache a provision warms.
 # argv[10] (shellcheck, ruff/pyflakes, gitleaks-history) is wired too, but provision_tools.sh cannot install it, so it is never fixable.
 wired = sys.argv[8].split()
