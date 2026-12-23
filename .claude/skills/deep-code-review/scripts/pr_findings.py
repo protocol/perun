@@ -214,7 +214,7 @@ def marks(data):
         line = quoted_line(root, head, path, cited, f["snippet"])
         if f["severity"] in LEVEL and line in changed.get(path, ()):
             out.append({"path": path, "start_line": line, "end_line": line, "annotation_level": LEVEL[f["severity"]],
-                        "title": f"{f['severity']}: {f['title']}"[:255], "message": (f["fix"] or f["title"])[:600]})
+                        "title": f"{f['severity']}: {' '.join(f['title'].split())}"[:255], "message": (f["fix"] or f["title"])[:600]})
     return out[:MAX_MARKS]
 
 
