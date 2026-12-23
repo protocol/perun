@@ -28,7 +28,7 @@ request (the skill's checks are not loaded). To set it up:
 4. Copy the template to `.github/workflows/perun-review.yml` and set
    `CLAUDE_CODE_VERSION` to an exact version, 2.1.257 or later. If your default branch is not
    `main`, change `branches:` too.
-5. Merge all of this into that branch before you expect a review.
+5. Merge all of this into `main` (or your default branch) before you expect a review.
 
 Each push is one paid run, stopped at `DCR_MAX_BUDGET_USD` (2 USD). That cap does
 not cover GitHub Actions minutes. Drafts, forks, Dependabot and other base
