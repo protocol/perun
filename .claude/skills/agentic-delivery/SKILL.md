@@ -8,7 +8,7 @@ description: >-
 license: MIT
 metadata:
   author: deep-code-review contributors
-  version: "1.698.0"
+  version: "1.699.0"
 ---
 
 # Agentic delivery

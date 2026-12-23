@@ -3,6 +3,79 @@
 All notable changes to this repository are documented here. Format loosely
 follows Keep a Changelog; versioning follows Semantic Versioning.
 
+## [1.699.0] — 2026-12-23
+
+### Changed
+
+- A diff review also runs gitleaks over the commits of the branch, not only the changed files. That pass reads the same
+  accepted-finding list as the file scan. With `REVIEW_OFFLINE=1` the secret triage no longer looks up the repository's
+  visibility, and says so.
+
+### Added
+- `perun_doctor.py` lists the branches on `origin` that have no open pull request (count, the 20 oldest with age and
+  the command that deletes each one). It deletes nothing and says NOT CHECKED without network or `gh`, or when `origin` is a fork.
+  `--branches` prints only that list; `--remote <name>` reads another remote.
+- `land-release.sh publish` prints the count as one warning line for the remote it publishes to; it never blocks a release.
+
+### Changed
+- The AI eval guidance says how to fix a benchmark plan in public: an annotated `prereg/<name>` tag or a commit in an
+  open pull request, never a branch without one.
+
+size-budget-raise: .claude/skills/deep-code-review/references/testing-ai-evals.md 10259→10476 one rule on fixing a benchmark plan in advance
+
+### Changed
+
+- Org and offline review runs use the cached `p/default` semgrep pack when there is one and never download it. Without a
+  cache, one `not-checked` row names the pack. An org audit ignores an inherited `REVIEW_SEMGREP_CONFIG`.
+- The pack rule `javascript.lang.security.audit.unsafe-formatstring.unsafe-formatstring` is left out: all 8 of its rows in a 25-row sample of pack rows were noise. With `REVIEW_SEMGREP_CONFIG` set, a notice line says so when it is left out.
+
+### Fixed
+
+- The opt-in PR review workflow now shows its findings: in one comment on the pull request and as at most 10 annotations on changed lines. Before, they sat in a draft review that only the bot could see. A finding with a wrong quote or a banned word is left out or shown without its text, and the others still appear. A failed run says why; when the base branch does not yet hold this version of the skill, only the job log does.
+- The review job reads only the checkout and screens its output before storing it. It now needs `CLAUDE_CODE_VERSION` 2.1.257 or later.
+- `finding_ground_check.py` no longer fails on a cited file that is not UTF-8.
+
+If you copied `perun-review.yml` earlier, update the skill and then copy the file again.
+
+### Fixed
+
+- The rate-limit probe no longer reports a missing limit when its GET requests never reach the endpoint (only 401, 403, 404 or 405); every verdict names the method sent, and the new `--data JSON` option probes with POST on a local app.
+- A whole-project scan with full history now shows more than 3 lock leads from migrations with no commit dated in the last 90 days as one count row; diff reviews are unchanged.
+
+size-budget-raise: .claude/skills/deep-code-review/references/dynamic-probe.md 2095→2631 documents --data, its warning and the not-checked verdict
+size-budget-raise: .claude/skills/deep-code-review/references/tool-hub.md 74668→74824 documents the old-migration count row
+
+### Fixed
+
+- The PR review workflow template now pins checkout, upload-artifact and download-artifact releases that run on Node.js 24, which ends the Node.js 20 deprecation warning on every run, and a line break in a finding title becomes one space in its annotation; if you copied `perun-review.yml` earlier, update the skill and then copy the file again.
+
+### Fixed
+- The route map no longer lists a file under `pages/api` as a route when its text shows nothing that could be a served export, such as an Angular component. An `index.ts` with `export * from`, a destructured export or an enum of HTTP methods can still be listed. The coverage line counts the files left out and names the first three.
+
+### Changed
+
+- Scanner configuration handling: the review always runs its own semgrep rules. A repository's `.semgrep.yml` or
+  `.semgrep` rules now run as a second, additional call (rule ids start with `repo.`), and one `not-checked` row says so
+  if that call does not finish.
+- semgrep, bandit, ruff security (`ruff-security`) and zizmor rows that a comment in the code asks to hide are now shown, and a closing line counts
+  them. A comment with a reason marks its row `suppressed-with-reason: low`; in a diff review only when the diff did not
+  add that line or comment. The ruff security rules and zizmor run without the repository's own configuration; the ruff
+  lint pass works as before.
+
+### Fixed
+
+- The scoreboard now shows outcome tests that were missing, among them the lost growth-analytics and idea-critic tests.
+- It also adds rows for the over-claim, business-ops fabrication and answer-key results. None of them is a win.
+
+### Changed
+
+- A whole-project scan no longer repeats harmless rows: the asserts of a file with more than three are one row that lists every replaced line, and hidden characters are one row per line. A recurring sweep reports a grouped line or a ruff `S101-summary` row once more as new.
+- Rows of a fixed list of access, secret and injection rules are now printed first, and a fixed list of style rules near the end, so more of them survive when a tool cuts long output. The hidden-character scan now stops at 400 rows per run instead of 200.
+
+### Changed
+- 524 raw benchmark outputs that no test or gate reads are no longer in the tree: the dev-set answers of the idea-critic calibration bench, the per-call outputs of the seeded security bench and one token-voice run log. The release tag v1.698.0 keeps them; each folder's README links there.
+- `bench-size` now also has a ceiling for all of `docs/`, so a large new raw-output folder outside `docs/bench` fails the gate.
+
 ## [1.698.0] — 2026-12-23
 
 ### Added
