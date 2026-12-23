@@ -48,7 +48,7 @@ UNKNOWN = "See the job log, then re-run."
 
 
 def changed_lines(root, base, head):
-    """{path: line numbers the PR changes on the head side}. A pure deletion marks the lines on both sides of it."""
+    """{path: line numbers the PR changes on the head side}. A pure deletion marks the line before it and two after it."""
     out = subprocess.run(["git", "-C", root, "-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff",
                           "--src-prefix=a/", "--dst-prefix=b/", f"{base}...{head}"],
                          capture_output=True, check=True, encoding="utf-8", errors="replace").stdout
@@ -63,7 +63,7 @@ def changed_lines(root, base, head):
             m = re.match(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@", row)
             if m and path:
                 start, count = int(m[1]), int(m[2] if m[2] is not None else 1)
-                lines[path].update(range(start, start + count) if count else (start, start + 1))
+                lines[path].update(range(start, start + count) if count else range(start, start + 3))
     return lines
 
 
@@ -100,7 +100,7 @@ def dry_run(rows, head):
         with open(path, "w", encoding="utf-8") as fh:
             json.dump({"start_sha": head, "findings": rows}, fh)
         r = subprocess.run(["bash", os.path.join(HERE, "post_review.sh"), "0", path], capture_output=True,
-                           cwd=os.environ["BANLIST_DIR"])
+                           cwd=HERE)
     return r.returncode == 0
 
 

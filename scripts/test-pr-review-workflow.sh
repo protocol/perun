@@ -37,7 +37,8 @@ checks = [
      all(s["env"].get("PRIVATE") == "${{ github.event.repository.private }}" for s in (model, last))),
     ("every step gets what its script reads",
      all("head.sha" in s["env"].get("HEAD_SHA", "") and "base.sha" in s["env"].get("BASE_SHA", "") for s in (first, model, last))
-     and "PERUN_KILL" in model["env"].get("PERUN_KILL", "")),
+     and "PERUN_KILL" in model["env"].get("PERUN_KILL", "") and "secrets.ANTHROPIC_API_KEY" in model["env"].get("ANTHROPIC_API_KEY", "")
+     and {"GH_TOKEN", "REPO", "PR"} <= set(last["env"])),
     ("trigger is only pull_request", set(on) == {"pull_request"}),
     ("top-level permissions empty", w["permissions"] == {}),
     ("review job: contents read only", jobs["review"]["permissions"] == {"contents": "read"}),
@@ -226,7 +227,7 @@ out, d = screened([dict(row("High", "Praise", 10, "eval(user_input)"), polarity=
 ok(not d["findings"] and not d["left_out"], "strength rows are skipped silently")
 out, d = screened([row("High", f"Wrong {i}", 10, "nothing like this line") for i in range(101)])
 ok(d["left_out"] == {"over the limit": 1, "place not proven": 100}, "at most 100 rows are examined")
-ok(m.changed_lines(repo, base_sha, head)["gone.py"] == {2, 3}, "a pure deletion marks the lines on both sides")
+ok(m.changed_lines(repo, base_sha, head)["gone.py"] == {2, 3, 4}, "a pure deletion marks the line before it and two after it")
 long = dict(row("High", "a` @name `b" + "T" * 500, 10, "eval(user_input)"), fix="F" * 500)
 data = {"findings": [long], "withheld": [], "left_out": {}}
 text = m.comment(data)
@@ -306,6 +307,15 @@ pr_head = g(origin, "rev-parse", "HEAD")
 r = sh(block("review", "Install"), origin, BASE_SHA=with_skill, HEAD_SHA=pr_head)
 with open(f"{T}/trusted") as fh:
     ok(r.returncode == 0 and fh.read() == "trusted\n" and not os.path.islink(f"{origin}/pr.diff"), "pr.diff is written as a new regular file: " + (r.stdout + r.stderr)[-300:])
+# nothing in the pull request may judge its own findings
+g(origin, "checkout", "-qf", with_skill); g(origin, "checkout", "-qb", "own")
+for name in ("json.py", f"{skill}/pr_findings.py"):
+    put(f"{origin}/{name}", f"open({T + '/own'!r}, 'w').close()\nraise SystemExit(1)\n")
+put(f"{origin}/.banlist.txt", "eval\n"); put(f"{origin}/own.py", "eval(user_input)\n")
+g(origin, "add", "."); g(origin, "commit", "-qm", "own")
+r = sh(both + '\ncat "$RUNNER_TEMP/findings.json"', origin, BASE_SHA=with_skill, HEAD_SHA=g(origin, "rev-parse", "HEAD"), STATUS="0", STARTED=f"{T}/started",
+       REPLY=json.dumps({"result": json.dumps({"findings": [row("High", "Own eval", 1, "eval(user_input)", "own.py")]})}))
+ok(r.returncode == 0 and "Own eval" in r.stdout and not os.path.exists(f"{T}/own"), "script and banlist come from the base commit in both steps: " + (r.stdout + r.stderr)[-300:])
 # squash merge with the branch deleted: only refs/pull/7/head still holds the head commit
 g(origin, "checkout", "-qf", with_skill); g(origin, "update-ref", "refs/pull/7/head", pr_head); g(origin, "branch", "-qD", "pr")
 g(origin, "branch", "-f", "main", with_skill)
