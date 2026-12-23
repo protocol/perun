@@ -117,6 +117,36 @@ Each batch run also writes `PAGE.md` in its `--out` folder, one page over all re
 
 Scanners are optional: in your project folder, `bash .claude/skills/deep-code-review/scripts/provision_tools.sh --print` prints one line that installs the missing ones, and you run it yourself. On Linux x86_64 without Homebrew it installs gitleaks, trufflehog, semgrep, trivy, osv-scanner, bandit and ruff; the list above the line names the rest.
 
+### Write down your priorities (optional)
+
+Put a `PRIORITIES.md` in the project folder: best first, `Not now` last, `#N` is
+optional, and you delete finished entries.
+
+```text
+1. #12 Fix checkout timeouts
+2. #15 Invoice export to CSV
+3. #20 Search by customer name
+
+Not now: dark mode, mobile app, rewrite in Rust
+```
+
+When a request goes against the list, the agent is told to say so in one line
+and then do the request as asked:
+
+| You type | The reply starts with (only `Priorities:` is fixed) |
+|---|---|
+| `Add a dark mode toggle to the settings page` | `Priorities: PRIORITIES.md lists dark mode under "Not now". Better: first #12 Fix checkout timeouts.` |
+| `Fix the checkout timeouts` or `Fix the typo in the README` | no such line |
+
+- **Works in** Claude Code, with the plugin or with `install.sh --with-delivery`
+  or `--full` (its hooks need `jq`). Plain `install.sh` adds no hooks. Other tools
+  are not tested.
+- **Limits:** the line comes from the model, so it can be missing or wrong, and no
+  line does not mean that the request fits. The agent reads the first 2,000 bytes.
+  A change to the file counts from the next new session, `/clear` or compaction. If
+  the plugin loads late, the first request can miss it.
+- **Off switch:** rename the file.
+
 ## 4. Update or remove
 
 <a id="update-now"></a>

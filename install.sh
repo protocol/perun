@@ -812,6 +812,7 @@ What changed in ${TARGET_DIR}:
   3. .claude/agents/delivery-lane.md added if absent; .claude/.perun-install.json and .dcr-install-flags record what was added.
   4. Check it works: python3 ${SCRIPT_DIR}/scripts/perun_doctor.py ${TARGET_DIR}
   5. Undo: python3 ${SCRIPT_DIR}/scripts/perun_uninstall.py ${TARGET_DIR}   (opt out next time: --no-operating-layer)
+  6. Optional: write PRIORITIES.md, best first, last line "Not now: a, b". The agent is then told to say in one line when a request goes against it.
 EOF
 fi
 

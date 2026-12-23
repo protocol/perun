@@ -69,11 +69,52 @@ def read_script(name):
 
 
 class AlwaysLoadedSurface(unittest.TestCase):
-    def test_plugin_install_adds_only_skills_commands_and_audit_gate(self):
+    def test_plugin_install_adds_only_skills_commands_audit_gate_and_priorities_hook(self):
         with open(os.path.join(ROOT, ".claude-plugin/plugin.json"), encoding="utf-8") as f:
             manifest = json.load(f)
         self.assertEqual({"agents", "hooks", "commands", "mcpServers"} & set(manifest), set())
-        self.assertEqual(default_path_sources(ROOT), ["hooks/hooks.json"])  # only the audit report Stop gate; its script prints only on a violation
+        self.assertEqual(default_path_sources(ROOT), ["hooks/hooks.json"])  # audit gate (prints on a violation) and priorities (below)
+
+    def test_plugin_session_start_is_silent_and_starts_no_python_without_priorities(self):
+        with open(os.path.join(ROOT, "hooks/hooks.json"), encoding="utf-8") as f:
+            groups = json.load(f)["hooks"]["SessionStart"]
+        self.assertEqual([(g["matcher"], len(g["hooks"])) for g in groups], [("startup|clear|compact", 1)])
+        command = groups[0]["hooks"][0]["command"]
+        with tempfile.TemporaryDirectory(prefix="priorities-hook-") as tmp:
+            fake, ran = os.path.join(tmp, "python3"), os.path.join(tmp, "ran")
+            with open(fake, "w") as f:
+                f.write('#!/bin/sh\n: > "%s"\n' % ran)
+            os.chmod(fake, 0o755)
+            env = dict(os.environ, CLAUDE_PROJECT_DIR=tmp, CLAUDE_PLUGIN_ROOT=ROOT,
+                       PATH=tmp + os.pathsep + os.environ["PATH"])
+
+            def run():
+                return subprocess.run(["sh", "-c", command], env=env, capture_output=True, text=True,
+                                      stdin=subprocess.DEVNULL, timeout=30)
+
+            out = run()
+            self.assertEqual((out.returncode, out.stdout, os.path.exists(ran)), (0, "", False))
+            os.remove(fake)
+            env["PATH"] = os.environ["PATH"]
+            with open(os.path.join(tmp, "PRIORITIES.md"), "w") as f:
+                f.write("1. #12 Fix checkout timeouts\n")
+            out = run()
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertIn("`Priorities: <", out.stdout)
+            self.assertIn("1. #12 Fix checkout timeouts", out.stdout)
+            os.mkdir(os.path.join(tmp, ".claude"))
+            with open(os.path.join(tmp, ".claude", "handoff.md"), "w") as f:
+                f.write("State: parser done.\n")
+            self.assertNotIn("parser done", run().stdout)  # the list only
+            env["CLAUDE_PLUGIN_ROOT"] = os.path.join(tmp, "gone")  # an update removed the folder of a running session
+            out = run()
+            self.assertEqual((out.returncode, out.stdout), (0, ""), out.stderr)
+            env["CLAUDE_PLUGIN_ROOT"] = ROOT
+            os.chmod(os.path.join(tmp, "PRIORITIES.md"), 0)
+            out = run()
+            self.assertEqual(out.returncode, 0, out.stderr)
+            if not os.access(os.path.join(tmp, "PRIORITIES.md"), os.R_OK):  # root reads it anyway
+                self.assertEqual((out.stdout, out.stderr), ("", ""))
 
     def test_default_path_sources_detects_auto_loaded_files(self):
         with tempfile.TemporaryDirectory(prefix="always-loaded-root-") as tmp:
