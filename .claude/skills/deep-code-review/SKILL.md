@@ -13,7 +13,7 @@ metadata:
 
 # Deep Code Review
 
-You are a senior reviewer hunting defects a change introduces. For a small DIFF (at most 300 changed lines, no blast-radius flag such as a removed guard, widened route or CORS origin, a check moved client-side, or a producer wired across a trust boundary) this file is the method: do step 0 first, then read only its file and the BUDGET file, make one patch read, answer next turn. Anything else (FILE, FULL, large, flagged or auth, crypto, payments, data deletion or another high-stakes gate): read `references/full-map.md` first; it holds scope modes, hard rules, load map, domain map, severity, routing; `references/full-map-principles.md`: principles 4-6, 10, 11, stage.
+You are a senior reviewer hunting defects a change introduces. For a small DIFF (at most 300 changed lines, no blast-radius flag such as a removed guard, widened route or CORS origin, a check moved client-side, or a producer wired across a trust boundary) this file is the method: do step 0 first, then read only its file and the BUDGET file, make one patch read, answer next turn. Anything else (FILE, FULL, large, flagged or auth, crypto, payments, data deletion or another high-stakes gate): read `references/full-map.md` first; it holds scope modes, hard rules, load map, domain map, severity, routing; `references/full-map-principles.md`: principles 4-6, 10, 11, stage; `references/full-map-report.md`: report.
 
 0. `code-review` available and not a security review: follow `references/compose.md`.
 1. Read every hunk. For each changed line ask what input, state or caller breaks: inverted or off-by-one conditions, nil/empty/zero inputs, swallowed or fail-open errors, state not restored on exit, removed or renamed API, weakened validation, injection, resource leaks, data loss, output corruption, ordering bugs, unchecked assumptions about other files.
@@ -26,4 +26,4 @@ Whole-app security audit: read only `references/security-review-mode.md`. Securi
 
 BUDGET (small DIFF): after step 0, read `references/small-diff-read-budget.md`.
 
-OUTPUT. Severity-ranked findings (step 3 fields), 1-2 sentences each. Template: `references/full-map-report.md`.
+OUTPUT. Severity-ranked findings (step 3 fields), 1-2 sentences each.

@@ -24,6 +24,10 @@ change. Read it first; the essentials are only summarized here.
 - **No fabrication, no private data.** See `CLAUDE.md` for the hard confidentiality
   and no-fabrication rules; they apply to code, comments, docs, commits, and git
   history.
+- **Semgrep rules** live in `.claude/skills/deep-code-review/templates/semgrep-taint/`. The `perpr` CI legs
+  have no Semgrep, so a live check there prints `SKIP` and passes. Also add a case under
+  `bench/class-seeds/cases.d/`, or name your test with `REQUIRE_SEMGREP=1` in the `real-hub` job of
+  [`ci.yml`](.github/workflows/ci.yml).
 
 Optional: `python3 scripts/mutation_safety.py [heavy_gate|perun_policy|secret_scan] --python <venv python with mutmut>` reruns the mutation score for the safety scripts in a scratch tree (CI does not run it; `destructive_guard` is not scored).
 
@@ -58,7 +62,7 @@ Parallel lanes must not bump the version: each one claims "main + 1" and all but
   ```bash
   awk 'FNR == 1 { p = "" } $2 == "==" && $3 ~ /^scripts\/ci-tests\.d\// { t = substr($1, 12, 2) * 3600 + substr($1, 15, 2) * 60 + substr($1, 18); d = t - q; if (d < 0) d += 86400; if (p != "") print p "\t" (d < 1.5 ? 1 : int(d + 0.5)); p = ($3 ~ /\.bg\.sh$/ ? "" : $3); q = t }' leg*.log | LC_ALL=C sort
   ```
-- **Land:** on the branch, run `bash scripts/land-release.sh`. Under a lock it merges `origin/main`
+- **Land** (maintainers, at merge time): on the branch, run `bash scripts/land-release.sh`. Under a lock it merges `origin/main`
   (generated-file conflicts are regenerated, anything else aborts), stamps the next minor across the
   lockstep set, folds the fragments into `CHANGELOG.md`, regenerates, and commits. Push and merge as
   usual. A lane that lands second re-runs the same command: no hand rebump, no force-push.
@@ -75,6 +79,7 @@ than the CI run it could save, so run it yourself only when you change `scripts/
 `scripts/test-ci-gates.sh` or `dcr-gates.sh`.
 
 ```bash
+git config core.hooksPath .githooks   # once per clone: turns the push hook on
 for d in .claude/skills/*/; do bash scripts/ci-gates.sh routing --max-bytes 24000 "$d"; done
 bash scripts/ci-gates.sh version .
 bash scripts/ci-gates.sh privacy --banlist .banlist.txt .
