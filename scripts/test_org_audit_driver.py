@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests: org_audit_driver.py against local file:// fixture repos and a stub review_checks.sh. Checks: a good repo is
-scanned from a full (unshallowed) clone with --full-history, --full and no --tests, bundled semgrep rules
-forced; NOT CHECKED tools are listed; a missing repo and a bad name are FAILED rows with exit 1; a repo-local
+scanned from a full (unshallowed) clone with --full-history, --full and no --tests, semgrep set to the bundled rules
+plus the cached pack; NOT CHECKED tools are listed; a missing repo and a bad name are FAILED rows with exit 1; a repo-local
 .gitleaks.toml/.gitleaksignore and every symlink are gone from the scanned tree and HEAD; a one-commit repo works; a
 failing config-strip commit fails closed; a duplicate output name is FAILED; an empty list exits 2; the temp clone is
 removed. Also: the REAL review_checks.sh runs end to end on a file:// repo; owner/.github is accepted, owner/.. rejected; a failing review_checks puts its last stderr line in the reason. No network; every name is fictional."""
@@ -9,7 +9,7 @@ import base64, glob, os, shutil, subprocess, sys, tempfile
 
 D = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".claude", "skills", "deep-code-review", "scripts", "org_audit_driver.py")
 STUB = """#!/usr/bin/env bash
-{ echo "$*"; echo "$REVIEW_SEMGREP_CONFIG"; git -C "$2" rev-list --count HEAD; echo "$2"
+{ echo "$*"; echo "${REVIEW_SEMGREP_CONFIG-unset} ${REVIEW_SEMGREP_REGISTRY-unset}"; git -C "$2" rev-list --count HEAD; echo "$2"
   ls -A "$2" | grep -c "^.gitleaks"; git -C "$2" ls-tree HEAD --name-only | grep -c "^.gitleaks"
   find "$2" -name .git -prune -o -type l -print | wc -l | tr -d ' '; } >"$STUB_LOG"
 echo "NOT CHECKED: gitleaks (install: brew install gitleaks)" >&2
@@ -56,7 +56,7 @@ def main():
         mk(t, "solo", 1)
         stub, log = os.path.join(t, "rc.sh"), os.path.join(t, "log")
         open(stub, "w").write(STUB)
-        env = dict(os.environ, ORG_AUDIT_BASE_URL="file://" + t, ORG_AUDIT_REVIEW_CHECKS=stub, STUB_LOG=log)
+        env = dict({k: v for k, v in os.environ.items() if not k.startswith("REVIEW_SEMGREP_")}, ORG_AUDIT_BASE_URL="file://" + t, ORG_AUDIT_REVIEW_CHECKS=stub, STUB_LOG=log)
         r, out, rows = drive(t, "# c\nacme/widgets\nacme/missing\nbad name\n", env, "a")
         check(r.returncode == 1, f"exit 1 expected on failed rows, got {r.returncode}: {r.stderr}")
         check(rows["acme/widgets"][1:3] == ["OK", "1"], f"good row: {rows['acme/widgets']}")
@@ -65,7 +65,7 @@ def main():
         flags, sg, n, clone, wt, hd, ln = open(log).read().splitlines()
         check("--full-history" in flags and "--tests" not in flags, f"flags: {flags}")
         check("--full --full-history" in flags and "--base" not in flags, "want --full, no --base")
-        check(sg.endswith("templates/semgrep-taint"), f"semgrep config not forced: {sg}")
+        check(sg == "unset cached", f"semgrep not set to the bundled rules plus the cached pack: {sg}")
         check(n == "3", f"want 2 history commits + 1 strip commit: {n}")
         check(wt == "0" and hd == "0", f"repo-local gitleaks config still present: tree {wt}, HEAD {hd}")
         check(ln == "0", f"symlink left in scanned tree: {ln}")

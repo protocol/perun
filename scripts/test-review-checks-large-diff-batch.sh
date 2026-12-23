@@ -16,6 +16,8 @@ cat >"$T/bin/gitleaks" <<'STUB'
 import json, os, sys
 a = sys.argv[1:]
 if a[0] == "version": print("8.30.0"); sys.exit(0)
+if "--no-git" not in a:  # the history call over the branch commits: not counted here (test-review-checks-branch-secret.sh covers it)
+    json.dump([], open(a[a.index("-r") + 1], "w")); sys.exit(0)
 open(os.environ["STUB_COUNT"], "a").write("gitleaks\n")
 rep, src = a[a.index("-r") + 1], a[a.index("-s") + 1].removeprefix("./")
 ign = set(open(a[a.index("--gitleaks-ignore-path") + 1]).read().split())

@@ -5,7 +5,8 @@ Usage: org_audit_driver.py --repos FILE --out DIR [--timeout SECS] [--allow-part
 
 FILE: one `owner/repo` per line ('#' and blank lines skipped). Per repo: shallow clone then `git fetch --unshallow`
 into a fresh mkdtemp dir, then `review_checks.sh --full --full-history` (never --tests, which runs repo
-code). Semgrep is forced to the bundled rules via REVIEW_SEMGREP_CONFIG, so a repo's own .semgrep.yml is ignored.
+code). Semgrep runs the bundled rules plus the cached p/default snapshot (REVIEW_SEMGREP_REGISTRY=cached: never a download; without a snapshot, one
+not-checked row names the pack; REVIEW_SEMGREP_REGISTRY=0 leaves it out). The repo's own .semgrep.yml and .semgrep are removed, and an inherited REVIEW_SEMGREP_CONFIG is ignored.
 Output in --out: `<owner>__<repo>-<YYYYMMDD>.json` (the findings array) and `summary-<YYYYMMDD>.tsv`
 (repo, status OK|PARTIAL|FAILED, findings, NOT CHECKED tools or the failure reason). A clone or scan failure is a FAILED
 row (a review_checks failure appends its last stderr line, 200 chars max), never skipped. A review_checks run killed at --timeout is a PARTIAL row: its findings so far are kept and each unfinished tool
@@ -34,7 +35,7 @@ import argparse, base64, datetime, glob, json, os, re, signal, subprocess, sys, 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Repo-root config an untrusted repo could use to allowlist or silence its own findings; review_checks.sh and the
 # tools read them from the tree or from HEAD. Removed in the temp clone (history is still scanned in full).
-UNTRUSTED_CFG = [".gitleaks.toml", ".gitleaks-allow", ".gitleaksignore", ".semgrep.yml", ".semgrep", ".semgrepignore",
+UNTRUSTED_CFG = [".gitleaks.toml", ".gitleaks-allow", ".gitleaksignore", ":(icase).semgrep.yml", ":(icase).semgrep", ".semgrepignore",  # icase: match these names in any letter case
                  ".trivyignore", "trivy.yaml", "osv-scanner.toml", ".checkov.yaml", ".checkov.yml", ".hadolint.yaml",
                  ".hadolint.yml", "zizmor.yml", ".github/zizmor.yml", ".trufflehogignore"]
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/(?!\.{1,2}$)[A-Za-z0-9._-]+$")  # repo may lead with a dot, never be . or ..
@@ -118,7 +119,10 @@ def audit(repo, tmp, rc_script, base_url, timeout):
         if r.returncode:
             raise RuntimeError(f"config strip commit failed (exit {r.returncode})")
     rcd = os.path.join(tmp, "rc"); os.mkdir(rcd)  # review_checks' temp dir lands here, so a kill leaves its partial rows readable
-    env = dict(ENV, TMPDIR=rcd, REVIEW_SEMGREP_CONFIG=os.path.join(HERE, "..", "templates", "semgrep-taint"))
+    env = dict(ENV, TMPDIR=rcd)
+    env.pop("REVIEW_SEMGREP_CONFIG", None)  # an org audit runs the same rules on every repo: bundled, plus the cached registry pack
+    if env.get("REVIEW_SEMGREP_REGISTRY") != "0":
+        env["REVIEW_SEMGREP_REGISTRY"] = "cached"
     if tok:  # private repos: no registry/advisory lookup may carry their dependency or module names off the host
         env["REVIEW_OFFLINE"] = "1"
     partial = False

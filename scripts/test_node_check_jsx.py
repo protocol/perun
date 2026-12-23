@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 RC = ROOT / ".claude/skills/deep-code-review/scripts/review_checks.sh"
-ENV = dict(os.environ)
+ENV = dict(os.environ, REVIEW_SEMGREP_REGISTRY="0")  # this test does not need the registry pack
 JSX = "const Card = () => <div className=\"card\">hi</div>;\nexport default Card;\n"
 
 

@@ -39,7 +39,7 @@ def src(*lines):
 def miss(what):
     """The missing-attempt-limit message, spelled out here so a wording change in the script fails a test."""
     return ("%s: no attempt limit, lockout or auth provider found in this file or its package (a gateway, host or auth service may still limit attempts); "
-            "confirm on a running instance with dynamic_probe.py --rate-endpoint") % what
+            "confirm on a running instance with dynamic_probe.py --rate-endpoint (add --data JSON for a POST endpoint)") % what
 
 
 def found(what, kind, token, at):

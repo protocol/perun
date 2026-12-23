@@ -53,7 +53,7 @@ import json, sys
 t = sys.argv[1]
 try: rows = json.load(sys.stdin)
 except ValueError: rows = []
-print(sum(1 for r in rows if r.get("tool") == t and r.get("rule") != "not-checked" and "NOT CHECKED" not in r.get("text", "")))' "$t" <"$work/$t.json")
+print(sum(1 for r in rows if t in {r.get("tool")} | {a.get("tool") for a in r.get("also", [])} and r.get("rule") != "not-checked" and "NOT CHECKED" not in r.get("text", "")))' "$t" <"$work/$t.json")
   probed=$((probed + 1))
   if [ "${n:-0}" -ge 1 ]; then ok=$((ok + 1)); s=PASS; echo "PASS $t ($n rows)"
   elif why=$(blocked "$t"); then blk+="${blk:+,}$t"; s=BLOCKED; echo "BLOCKED $t ($why)"

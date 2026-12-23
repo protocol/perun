@@ -10,7 +10,10 @@
 # 200 per call, with `--sarif`: unlike `--json` that output has no Raw, RawV2, Redacted or SecretParts, so a row carries the detector, file and line only; it skips the same template paths as gitleaks (no repo .gitleaks.toml) and retries a failed call file by file (a file that still fails is a not-checked row); osv-scanner runs offline on a warm DB (env REVIEW_OSV_DB_DIR, an exported OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY that already holds a seeded database,
 # else the cache provision_tools.sh --print warms; no flag needed), or against the OSV API with env REVIEW_OSV=1 (network), and is not run with neither (exit 128, no package sources: skipped); codeql runs only with env REVIEW_CODEQL=1 (its license allows OSI-licensed code only), else one not-checked row;
 # a lockfile with no osv-scanner/trivy result falls back to npm/pnpm/pip-audit (opt-in: REVIEW_OSV=1 or REVIEW_OSV_DB_DIR; it queries the registry), else a not-checked row; trivy is offline (TRIVY_DISABLE_TELEMETRY=true stops its telemetry ping). REVIEW_EXPLOIT_RANK=1 (network) orders SCA rows KEV, then EPSS.
-# semgrep uses repo rules, else the bundled taint rules plus the p/default pack (never `--config auto`; the local snapshot provision_tools.sh --print warms stands in for the registry pack when present).
+# Suppression: semgrep, bandit, ruff-security and zizmor run with inline ignore comments off, and the last two without repository configuration (ruff --isolated, zizmor --no-config); the ruff lint pass is unchanged. A row whose line asks to
+# be hidden is shown and counted on the closing lines; with reason text it is marked "suppressed-with-reason: low" (diff mode: only when the diff adds neither line). opengrep is the exception (not-checked row).
+# The repository's own semgrep rules (.semgrep.yml or .semgrep) run as a second call that only adds rows (ids "repo.*"); if it fails, one not-checked row says so.
+# semgrep uses REVIEW_SEMGREP_CONFIG (the operator's rules, alone), else the bundled taint rules plus the p/default pack (never `--config auto`; the local snapshot provision_tools.sh --print warms stands in for the registry pack when present).
 # If that pack errors or hangs to the timeout, that 200-file chunk reruns with the bundled rules alone (the later chunks too, unless an earlier pack run succeeded) and the run says so, so it never reads as a
 # full clean: `semgrep(bundled-only)` under analyzers ran (and under partial and fixable in the closing line), `semgrep p/default pack (<why>)` under NOT RUN and a not-checked row, with the fix named (a warm
 # snapshot: provision_tools.sh --print). That is the only report of the gap: no separate "missing tools" row.
@@ -25,11 +28,11 @@
 # Built-in too, base mode only (a --full scan has no diff): sibling_sweep.py lists the unchanged call sites, in non-test code, of a function whose call arguments the diff changed elsewhere (tool `sibling-sweep`,
 # rule `unchanged-sibling-call`, message starts "lead:"): the sibling route a fix may have missed. Leads to open, never findings; a name with more than 25 call sites is skipped; scope and ceilings are in its docstring.
 # gitleaks and the JSON check run once per changed file in diff mode, but as one batched scan/process under --full or when the diff exceeds REVIEW_BATCH_MIN files (default 200; findings are identical, filtered to the changed files).
-# REVIEW_OFFLINE=1 makes no registry or advisory network call (dep-currency: registry.npmjs.org, proxy.golang.org, endoflife.date, OSV, KEV; the npm/pnpm/pip audit fallback; govulncheck's vuln DB): each is a not-checked row "offline", REVIEW_OSV is ignored, go gets GOPROXY=off, REVIEW_EXPLOIT_RANK and REVIEW_SCORECARD are ignored. Only the exact value 1 turns it on. org_audit_driver.py sets it whenever ORG_AUDIT_TOKEN is set.
+# REVIEW_OFFLINE=1 makes no registry or advisory network call (the semgrep p/default pack download, a cached snapshot still runs; dep-currency: registry.npmjs.org, proxy.golang.org, endoflife.date, OSV, KEV; the npm/pnpm/pip audit fallback; govulncheck's vuln DB): each is a not-checked row "offline", REVIEW_OSV is ignored, go gets GOPROXY=off, REVIEW_EXPLOIT_RANK and REVIEW_SCORECARD are ignored. Only the exact value 1 turns it on. org_audit_driver.py sets it whenever ORG_AUDIT_TOKEN is set.
 # `--full` scans every tracked file (base = git's empty tree) instead of a diff; it also runs tenant_scope_check.py (SKIPPED without a *.prisma) and route_auth_map.py (tool `route-auth`, rule `missing-auth`: a state-changing HTTP handler, raw node:http or fetch-handler pathname-and-method dispatch included, with no authentication evidence; rule `auth-unproven`: a `lead:` row for evidence that is only an unknown verify* call or guard, or a read by id with no sign-in; a state-changing route in a language it does not judge (Go, Spring, PHP, Django urlconf) is a not-checked row, SKIPPED only without handlers or such routes), header_config.py (tool `header-config`: a security header the repo config never names, a lead to confirm with dynamic_probe.py; SKIPPED without a supported web app; a package.json, .conf file or directory it could not read gives not-checked rows instead) and attempt_limit_map.py (tool `attempt-limit`, rule `missing-attempt-limit`: a password, one-time-code or reset-code check with no attempt-limit evidence in its file or package, a lead to confirm with dynamic_probe.py --rate-endpoint; SKIPPED without a credential check or sign-in route) and insecure_defaults.py (tool `insecure-defaults`, rules `default-on-security-flag`, `fail-open-exception`, `tls-verify-off`, `jwt-unverified`, `debug-on-default`, `cors-wildcard-credentials`: a literal insecure default or fail-open path, a lead; SKIPPED without source files) and cost_limit_map.py (tool `cost-limit`, rules `missing-cost-limit` and `unbounded-body`: an LLM or paid-API proxy, email or SMS send, upload, search, export or client-sized-page handler with no rate or quota limit evidence in its file or package, or a handler that reads the whole request body, or a body-parser limit of 10 MB or more, with no byte cap; a lead to confirm with dynamic_probe.py --rate-endpoint; SKIPPED without an HTTP handler) and csrf_cookie_map.py (tool `csrf-cookie`, rules `missing-csrf-protection` and `missing-cookie-flags`: a cookie-session state-changing handler with no anti-forgery token, Origin check or CSRF layer, or a session cookie set without Secure, HttpOnly or SameSite; a lead to confirm by reading the handler; SKIPPED without an HTTP handler or cookie) and ownership_sibling_check.py (tool `ownership`, rule `ownership-sibling`: a handler that loads a record by a client-sent id where a sibling handler of the same file checks ownership, a lead to confirm by reading the handler; a file it could not read is a not-checked row) and route_auth_map.py --privileged (tool `privileged-route`, rule `privileged-route`: an admin or role-changing route guarded by authentication alone, with no role or permission check; a lead to confirm by reading the handler; the same run's tool `ownership`, rule `missing-ownership-check` rows: an authenticated NestJS update or delete by client-sent id, or a write of a client-sent owner id, whose member and called service method never compare the requester to the owner; a route where the scan read a check is a rule `ownership-check-read` row naming the class and match read, because check reading is a hint, never a reason to hide a route; a file whose route-like decorator gave no route is a tool `privileged-route` not-checked row). gitleaks runs once over the working tree, then (tool `gitleaks-history`) over the last REVIEW_HISTORY_MAX commits of HEAD (default 1000; 0 = skip, listed as "history not scanned"), so a secret removed from the tree but still in history is reported. gitleaks drops
 # fingerprints listed in the repo's .gitleaksignore (as of BASE, HEAD under --full); history reads .gitleaks.toml as of BASE. Airtable object IDs (rec/app/tbl/fld/viw + 14 alnum) are allowlisted for airtable-api-key on gitleaks >= 8.25.1.
-# gitleaks generic-api-key hits tagged likely-fixture collapse to one summary row when a group has >3: per top fixture dir (tagged likely-fixture) for hits under a fixture dir, else per file (rule `generic-api-key-summary`, first hit as line) for any other file; bandit B101 (assert) and ruff F821 (undefined name) hits collapse per file the same way when a file has >3 (rules `B101-summary`, `F821-summary`; the F821 message names the undefined names); a semgrep `github-actions-mutable-action-tag` row is dropped when zizmor flagged the same file:line as `unpinned-uses` (one defect, two tools); every other rule, and name-only matches, stay rows; REVIEW_FIXTURE_ROWS=all lists every hit.
-# `--history` also runs gitleaks over BASE..HEAD (`--full-history`: the whole history). node_modules, vendor, build
+# gitleaks generic-api-key hits tagged likely-fixture collapse to one summary row when a group has >3: per top fixture dir (tagged likely-fixture) for hits under a fixture dir, else per file (rule `generic-api-key-summary`, first hit as line) for any other file; bandit B101 (assert), ruff S101 (the same) and ruff F821 (undefined name) hits collapse per file the same way when a file has >3 (rules `B101-summary`, `S101-summary`, `F821-summary`; the F821 message names the undefined names); a semgrep `github-actions-mutable-action-tag` row is dropped when zizmor flagged the same file:line as `unpinned-uses` (one defect, two tools); every other rule, and name-only matches, stay rows; REVIEW_FIXTURE_ROWS=all lists every hit.
+# A diff review also runs gitleaks over the commits BASE..HEAD; `--history` lists that pass as its own scanner (`--full-history`: the whole history). node_modules, vendor, build
 # dirs and .claude/worktrees are never scanned; each heavy scanner takes the heavy lease only when it runs (waits
 # REVIEW_LEASE_WAIT s, default 120) and releases it afterwards. If the lease is still full after the wait the scanners
 # run degraded without the lease (`nice -n 19` when nice works, plus `--jobs 1` for semgrep and `--parallel 1` for trivy,
@@ -42,7 +45,7 @@
 # Offline caches that scripts/provision_tools.sh --print warms once, outside the sandbox, are used when present: the osv-scanner offline DB
 # (unless REVIEW_OSV_DB_DIR or REVIEW_OSV=1 choose a mode), the trivy DB (trivy always runs offline) and a local semgrep p/default snapshot.
 # A closing "ran X / wired Y scanners" stderr line names the scanners that had work this run, those that did not run, those that ran with a partial
-# scope (trivy secret-only, semgrep with errors or bundled-only) and which a provision fixes (a missing tool, a cold cache, semgrep bundled-only); wired also counts shellcheck, ruff/pyflakes and (with --history) gitleaks-history,
+# scope (trivy secret-only, semgrep with errors or bundled-only) and which a provision fixes (a missing tool, a cold cache, semgrep bundled-only); wired also counts shellcheck, ruff/pyflakes and (with --history, or when the pass failed) gitleaks-history,
 # which provision_tools.sh cannot install, so they can be "not run" but never "fixable". The same summary is recorded best-effort in
 # <git-common-dir>/review-checks-last.json for perun_doctor.py.
 # guarddog (optional, offline, never installs or fetches): the npm packages a changed package-lock.json newly adds (against the merge-base lock; a bump counts) that are already
@@ -111,7 +114,7 @@ printf '%s\n' "$files" >"$td/files"
 # bt=1: batch the per-file scanners (one gitleaks scan, one JSON-validating process) under --full or when the diff exceeds REVIEW_BATCH_MIN files (default 200): per-file gitleaks/jq took 3,875 s/528 s on a 95.7k-file diff.
 bt=$wr; [ "$(grep -c . "$td/files" || true)" -le "${REVIEW_BATCH_MIN:-200}" ] || bt=1
 nex=$(( $(printf '%s\n' "$all" | grep -c . || true) - $(printf '%s\n' "$files" | grep -c . || true) )) # grep -c exits 1 at a count of 0, which set -e would turn into a silent exit
-[ -n "$files" ] || echo "review_checks: 0 files in diff (empty, or only excluded paths); nothing to scan" >&2
+[ -n "$files" ] || echo "review_checks: 0 files in diff (empty, or only excluded paths); nothing to scan$([ "$full" = 1 ] || echo ' in the tree; the commits since BASE still go to the secret scan')" >&2
 rc=0
 [ -z "$files" ] || wired+=" gitleaks trufflehog semgrep trivy" # scanners with work this run (any changed file); osv-scanner and the hub add theirs below
 # wiredx: scanners that count toward "wired" but that provision_tools.sh cannot install, so they are never "fixable": shellcheck, ruff/pyflakes, gitleaks-history
@@ -195,7 +198,7 @@ have() {
   case "$1" in gitleaks|trufflehog|osv-scanner|semgrep|trivy) lease_take || { skip "$1" "heavy lease full"; return 1; } ;; esac
 }
 # add TOOL FILE LINE RULE MSG -> one TSV row.
-add() { printf '%s\t%s\t%s\t%s\t%s%s\n' "$1" "$2" "$3" "$4" "$5" "${6:+$'\t'$6}" >>"$raw"; } # optional $6: comma-joined advisory ids (osv-scanner, trivy), a hidden column the closing step reads and strips
+add() { printf '%s\t%s\t%s\t%s\t%s%s\n' "$1" "$2" "$3" "$4" "$5" "${6:+$'\t'$6}" >>"$raw"; } # optional $6: a hidden column (advisory ids of osv-scanner and trivy, the secret hash of gitleaks) the closing step reads and strips
 # run_one TOOL CMD... : sets rc; returns 1 on timeout, with a not-run line unless it is semgrep with the p/default pack in its config (sgreg=1: the caller reruns with the bundled rules and reports that).
 run_one() {
   local tool=$1 nz=(); shift; rc=0
@@ -583,7 +586,8 @@ if kind == "gitleaks":  # Secret is read only to hash it for the allowlist and t
     kept = [r for r in d if not allowed(r) and (r.get("Fingerprint") or "").removeprefix("./") not in ign]
     if len(kept) < len(d):
         print(f"review_checks: .gitleaks-allow/.gitleaksignore suppressed {len(d) - len(kept)} finding(s)", file=sys.stderr)
-    rows = [(r.get("File"), r.get("StartLine"), r.get("RuleID"), (r.get("Description") or "secret detected") + (f" [likely-fixture: {w}]" if (w := lf(r.get("RuleID"), r.get("File") or "", r.get("StartLine") or 0, r.get("Secret") or "")) else "")) for r in kept]
+    rows = [(r.get("File"), r.get("StartLine"), r.get("RuleID"), (r.get("Description") or "secret detected") + (f" [likely-fixture: {w}]" if (w := lf(r.get("RuleID"), r.get("File") or "", r.get("StartLine") or 0, r.get("Secret") or "")) else ""),
+             hashlib.sha256(r["Secret"].encode()).hexdigest() if r.get("Secret") else "") for r in kept]  # last: a hidden column, the secret's hash
 elif kind.startswith("trivy"):
     for r in d.get("Results") or []:  # Secrets only in the secret-only fallback, and never the Match (it would leak the value)
         if kind == "trivy-secret": rows += [(r["Target"], s.get("StartLine", 0), s.get("RuleID"), s.get("Title", "secret detected")) for s in r.get("Secrets") or []]
@@ -732,6 +736,10 @@ elif kind == "semgrep":
     ps = sorted({pfx(f) for f in fs} - {""}, key=len, reverse=True)
     cid = lambda i: next((i[len(q):] for q in ps if isinstance(i, str) and i.startswith(q)), i)
     rows = [(r["path"], r["start"]["line"], cid(r.get("check_id")), (r.get("extra") or {}).get("message", "") + cw(((r.get("extra") or {}).get("metadata") or {}).get("cwe"), (r.get("extra") or {}).get("severity"))) for r in d["results"]]
+    # Registry-pack rule left out as noise: 8 of 8 of its rows in a 25-row sample of pack rows were log lines with nothing to act on.
+    noisy = "javascript.lang.security.audit.unsafe-formatstring.unsafe-formatstring"
+    if os.environ.get("REVIEW_SEMGREP_CONFIG") and any(r[2] == noisy for r in rows): print(f"review_checks: the noise filter leaves out {noisy}, which REVIEW_SEMGREP_CONFIG selects", file=sys.stderr)
+    rows = [r for r in rows if r[2] != noisy]
     def ex4(f):
         """True when the nearest package.json at or above f (inside the repo) that names express pins major 4 and no manifest on the way lists
         express-async-errors, express-promise-router or @awaitjs/express. Express 5 and those three forward a rejected async handler to the error
@@ -866,7 +874,7 @@ EOT
     if [ "$gok" = 0 ] && scan_ok gitleaks; then
       [ -s "$rep" ] || echo '[]' >"$rep"
       if sjson gitleaks "$rep" >"$tsv"; then
-        while IFS=$'\t' read -r f l r m; do f=${f#./}; grep -qxF -- "$f" "$td/files" && add gitleaks "$f" "$l" "$r" "$m"; done <"$tsv"
+        while IFS=$'\t' read -r f l r m h; do f=${f#./}; grep -qxF -- "$f" "$td/files" && add gitleaks "$f" "$l" "$r" "$m" "$h"; done <"$tsv"
       else skip gitleaks "unparseable report; secrets were not scanned"; fi
     fi
   else
@@ -878,31 +886,39 @@ EOT
       scan_ok gitleaks || continue
       [ -s "$rep" ] || echo '[]' >"$rep" # gitleaks may leave an empty report for a clean file
       sjson gitleaks "$rep" >"$tsv" || { skip gitleaks "unparseable report for $f"; continue; }
-      while IFS=$'\t' read -r _ l r m; do add gitleaks "$f" "$l" "$r" "$m"; done <"$tsv"
+      while IFS=$'\t' read -r _ l r m h; do add gitleaks "$f" "$l" "$r" "$m" "$h"; done <"$tsv"
     done <<<"$files"
   fi
-  if [ "$hist" = 1 ]; then # history: the commits BASE..HEAD adds, not just the final file state (never BASE...HEAD: that also scans every BASE-only commit when HEAD is behind)
+  # history: the commits BASE..HEAD adds, not just the final file state (never BASE...HEAD: that also scans every BASE-only commit when HEAD is behind).
+  # Every diff review takes this pass too: it reads each commit of the branch, not only the final files.
+  if [ "$hist" = 1 ] || { [ "$full" = 0 ] && git rev-parse -q --verify HEAD >/dev/null; }; then
     : >"$rep"; hb=$td/hist-base.toml; git show "$ref:.gitleaks.toml" >"$hb" 2>/dev/null || hb= # read as of BASE like .gitleaksignore, so a change cannot allowlist its own commits
     if [ -n "$hb" ]; then printf '[extend]\npath = "%s"\n' "$hb" >"$td/hist.toml"; else printf '[extend]\nuseDefault = true\n' >"$td/hist.toml"; fi
     if [ -n "$glal" ] && { [ -z "$hb" ] || grep -qE '^[[:space:]]*useDefault[[:space:]]*=[[:space:]]*true' "$hb"; }; then cat "$glal" >>"$td/hist.toml"; fi
     hc=(--config "$td/hist.toml")
     lo=(--log-opts "$base..HEAD"); [ "$full" = 0 ] || lo=(); [ -z "$hmax" ] || lo=(--log-opts "--max-count=$hmax") # default: only the commits since BASE (default origin/main, never a possibly stale local main)
-    if run_one gitleaks-history gitleaks detect ${hc[@]+"${hc[@]}"} --no-banner --exit-code 0 -f json -r "$rep" ${lo[@]+"${lo[@]}"} -s . && scan_ok gitleaks-history; then
+    # source = the git directory, so that the accepted-finding list is the one read from BASE
+    if run_one gitleaks-history gitleaks detect ${hc[@]+"${hc[@]}"} --gitleaks-ignore-path "$gli" --no-banner --exit-code 0 -f json -r "$rep" ${lo[@]+"${lo[@]}"} -s "$(git rev-parse --absolute-git-dir)" && scan_ok gitleaks-history; then
       [ -s "$rep" ] || echo '[]' >"$rep"
-      if sjson gitleaks "$rep" >"$tsv"; then while IFS=$'\t' read -r f l r m; do [[ $f =~ $XRE ]] || add gitleaks-history "$f" "$l" "$r" "$m"; done <"$tsv"
+      if sjson gitleaks "$rep" >"$tsv"; then while IFS=$'\t' read -r f l r m h; do [[ $f =~ $XRE ]] || add gitleaks-history "$f" "$l" "$r" "$m" "$h"; done <"$tsv"
         # exposure triage of the same raw report (never prints a secret value; offline): one rotate-first row per distinct secret
         if [ -s "$tsv" ]; then # public or unknown visibility makes a default-branch secret "assume compromised" (gh missing, failing or past its 10 s bound = unknown)
-          vis=$(tmo=10 tlim gh repo view --json visibility -q .visibility 2>/dev/null | tr '[:upper:]' '[:lower:]') || vis=
+          vis=
+          if [ "${REVIEW_OFFLINE:-}" = 1 ]; then echo "review_checks: offline (REVIEW_OFFLINE=1): repository visibility not looked up, treated as unknown" >&2
+          else vis=$(tmo=10 tlim gh repo view --json visibility -q .visibility 2>/dev/null | tr '[:upper:]' '[:lower:]') || vis=; fi
           case $vis in public|private) ;; internal) vis=private ;; *) vis=unknown ;; esac
-          # likely-fixture rows are not triaged: only the last column (the message) carries the tag, so a path containing the text is not skipped
-          awk -F'\t' '$NF !~ /\[likely-fixture:/' "$tsv" >"$td/keep.tsv"; if python3 -I "$here/secret_exposure_triage.py" "$rep" . --tsv --keep "$td/keep.tsv" --visibility "$vis" >"$td/exposure.tsv" 2>"$td/exposure.err"; then
+          # likely-fixture rows are not triaged: only the fourth column (the message) carries the tag, so a path containing the text is not skipped
+          awk -F'\t' '$4 !~ /\[likely-fixture:/' "$tsv" >"$td/keep.tsv"; if python3 -I "$here/secret_exposure_triage.py" "$rep" . --tsv --keep "$td/keep.tsv" --visibility "$vis" >"$td/exposure.tsv" 2>"$td/exposure.err"; then
             while IFS=$'\t' read -r f l r m; do [[ $f =~ $XRE ]] || add secret-exposure "$f" "$l" "$r" "$m"; done <"$td/exposure.tsv"
           else add secret-exposure "" 0 not-checked "exposure triage failed: $(head -c 200 "$td/exposure.err" | tr '\n' ' ')"; fi
         fi
       else skip gitleaks-history "unparseable report"; fi
     fi
+    # without --history the pass is part of gitleaks in the "ran X / wired Y" line, and counted on its own only when it failed
+    case " $failed " in *" gitleaks-history "*) [ "$hist" = 1 ] || wiredx+=" gitleaks-history" ;; esac
   fi
-elif [ -n "$files" ]; then add gitleaks "" 0 not-checked "$(command -v gitleaks >/dev/null && echo "heavy lease full" || echo "not installed"); secrets were not scanned"; fi
+# the second test: a commit of the branch can hold a secret that no file has any more, so a diff with no files still needs the row
+elif [ -n "$files" ] || { [ "$full" = 0 ] && [ -n "$(git log --format= --name-only "$base..HEAD" 2>/dev/null | grep . | grep -vE "$XRE")" ]; }; then add gitleaks "" 0 not-checked "$(command -v gitleaks >/dev/null && echo "heavy lease full" || echo "not installed"); secrets were not scanned"; fi
 
 # trufflehog: a second secret detector set, with gitleaks' lease and degraded-nice handling. Offline (--no-verification never calls a provider; --no-update skips the version check). --sarif, never --json or the default
 # output: those print the secret (--json as Raw, RawV2, Redacted and SecretParts), while SARIF holds only the detector, path, line and a fingerprint hash, so no value reaches $out, a row or the record. --log-level=-1 keeps stderr (merged into $out) from corrupting the document.
@@ -970,15 +986,21 @@ elif have osv-scanner; then
   done <<<"$lock_files"
 fi
 
-sgc=${REVIEW_SEMGREP_CONFIG:-}
-[ -n "$sgc" ] || for c in .semgrep.yml .semgrep; do [ -e "$c" ] && { sgc=$c; break; }; done
+sgc=${REVIEW_SEMGREP_CONFIG:-} sgrepo=
+# The repository's own rules never replace the bundled ones: they run as a second call that can only add rows (ids prefixed "repo.").
+[ -n "$sgc" ] || for c in .semgrep.yml .semgrep; do [ -e "$c" ] && { sgrepo=$c; break; }; done
 # opengrep (semgrep fork, no telemetry) stands in when semgrep is absent: same rules, never the registry pack. Its flags are unverified (not in its README), so a crash is a not-run row, never clean.
-sgbin=semgrep sgsub=() sgx=(--metrics=off --disable-version-check); command -v semgrep >/dev/null || ! command -v opengrep >/dev/null || { sgbin=opengrep sgsub=(scan) sgx=(); echo "review_checks: semgrep absent; using opengrep (same rules, no registry pack)" >&2; }
-sgcfg=(--config "$sgc") sgsnap=
-if [ -z "$sgc" ]; then # no repo rules: bundled taint rules, plus the p/default registry pack unless REVIEW_SEMGREP_REGISTRY=0 (never --config auto)
+sgbin=semgrep sgsub=() sgx=(--metrics=off --disable-version-check --disable-nosem); command -v semgrep >/dev/null || ! command -v opengrep >/dev/null || { sgbin=opengrep sgsub=(scan) sgx=(); echo "review_checks: semgrep absent; using opengrep (same rules, no registry pack)" >&2; }
+sgcfg=(--config "$sgc") sgsnap= sgnopack=
+if [ -z "$sgc" ]; then # no operator config: bundled taint rules, plus the p/default registry pack unless REVIEW_SEMGREP_REGISTRY=0 (never --config auto)
   sgc=$here/../templates/semgrep-taint; sgcfg=(--config "$sgc")
-  # the provisioned snapshot (a local file) stands in for p/default when present, so it loads without the network
-  [ "${REVIEW_SEMGREP_REGISTRY:-1}" = 0 ] || [ "$sgbin" = opengrep ] || { sgsnap=$(bash "$here/provision_tools.sh" --cache semgrep 2>/dev/null || echo p/default); sgcfg+=(--config "$sgsnap"); }
+  # The provisioned snapshot (a local file) stands in for p/default when present, so it loads without the network. REVIEW_OFFLINE=1 and REVIEW_SEMGREP_REGISTRY=cached (org audits) use that
+  # snapshot or nothing: they never ask the registry, and a missing snapshot is a not-checked row below.
+  if [ "${REVIEW_SEMGREP_REGISTRY:-1}" != 0 ] && [ "$sgbin" != opengrep ]; then
+    if sgsnap=$(bash "$here/provision_tools.sh" --cache semgrep 2>/dev/null); then sgcfg+=(--config "$sgsnap")
+    elif [ "${REVIEW_SEMGREP_REGISTRY:-}" = cached ] || [ "${REVIEW_OFFLINE:-}" = 1 ]; then sgnopack=1
+    else sgsnap=p/default; sgcfg+=(--config "$sgsnap"); fi
+  fi
 fi
 sgnorm=$sgc; [ ! -f "$sgsnap" ] || sgnorm+=$'\n'$sgsnap # semgrep prefixes rule ids with each local config's directory (the bundled rules, a warm snapshot): sjson strips every one listed
 if [ ! -e "$sgc" ]; then
@@ -988,8 +1010,14 @@ elif have "$sgbin"; then
   sg=() sgwas=$ran sgok=0 sgerr=0 sgzero=0 sgj=() sgb=0 sgrx=0 sgbun=(--config "$sgc"); [ "$lease" != degraded ] || { sgj=(--jobs 1); w1+=" semgrep"; }
   sgn=; while IFS= read -r f; do [ -f "$f" ] || continue; if noise "$f"; then sgn+=$f$'\n'; else sg+=("$f"); fi; done <<<"$files"
   [ -z "$sgn" ] || nskip semgrep "${sgn%$'\n'}"
+  if [ -n "$sgnopack" ] && [ ${#sg[@]} -gt 0 ]; then
+    sgfix="warm a local snapshot: bash $here/provision_tools.sh --print"; sgb=1
+    echo "review_checks: not run: semgrep p/default pack (no local snapshot, and this run does not download it); bundled rules only ($sgfix)" >&2
+    add semgrep "" 0 not-checked "p/default registry pack not run (no local snapshot, and this run does not download it); bundled rules only ($sgfix)"
+    nr+="${nr:+, }semgrep p/default pack (no local snapshot)"
+  fi
   # sgrun CONFIG...: scan one chunk. sgreg=1 (seen by run_one) while the p/default pack (registry or snapshot) is in CONFIG (4 args, not 2), so its timeout is soft: the loop reruns with the bundled rules.
-  sgrun() { local sgreg=0; [ $# -le 2 ] || sgreg=1; run_one semgrep env HOME="$sgh" XDG_CACHE_HOME="$sgh" SEMGREP_USER_HOME="$sgh" SEMGREP_SEND_METRICS=off "$sgbin" ${sgsub[@]+"${sgsub[@]}"} "$@" ${sgj[@]+"${sgj[@]}"} --json --quiet ${sgx[@]+"${sgx[@]}"} -- "${sg[@]:i:200}"; }
+  sgrun() { local sgreg=${sgsoft:-0}; [ $# -le 2 ] || sgreg=1; run_one semgrep env HOME="$sgh" XDG_CACHE_HOME="$sgh" SEMGREP_USER_HOME="$sgh" SEMGREP_SEND_METRICS=off "$sgbin" ${sgsub[@]+"${sgsub[@]}"} "$@" ${sgj[@]+"${sgj[@]}"} --json --quiet ${sgx[@]+"${sgx[@]}"} -- "${sg[@]:i:200}"; }
   # One call per 200 files: typically a single run, but bounded argv and a timeout that is not shared by everything.
   for ((i = 0; i < ${#sg[@]}; i += 200)); do
     sgr=0; [ ${#sgcfg[@]} -le 2 ] || sgr=1 # the p/default pack (the registry, or the provisioned snapshot standing in for it) is still in this chunk's config
@@ -1021,6 +1049,16 @@ elif have "$sgbin"; then
     echo "review_checks: partial: semgrep errored with no findings on $sgerr chunk(s) of up to 200 files (those files were not scanned)" >&2
     add semgrep "" 0 not-checked "semgrep errored on $sgerr chunk(s) of up to 200 files; those files were not scanned"
   elif [ "$sgerr" -gt 0 ]; then ran=$sgwas; skip semgrep "scan errored, no findings"; fi
+  # Repository rules: the second call over the same files. It only adds rows; a failure or timeout is one not-checked row, and neither touches what the bundled call reported (ran is restored).
+  sgbad= sgwas=$ran
+  [ -z "$sgrepo" ] || for ((i = 0; i < ${#sg[@]}; i += 200)); do
+    e=1; ! sgsoft=1 sgrun --config "$sgrepo" || [ "$rc" != 0 ] || { e=0; SG_CFG=$sgrepo sjson semgrep "$out" >"$tsv" 2>/dev/null || e=$?; }
+    case $e in 0|3) while IFS=$'\t' read -r p l r m; do [ "$r" = not-checked ] || add semgrep "$p" "$l" "repo.$r" "$m"; done <"$tsv" ;; esac
+    case $e in 0|5) ;; *) sgbad=1 ;; esac # 5: the repository rules match no language of these files
+  done
+  ran=$sgwas
+  [ -z "$sgbad" ] || add semgrep "$sgrepo" 0 not-checked "repository semgrep rules did not run completely; the bundled rules are not affected"
+  [ "$sgbin" = semgrep ] || [ ${#sg[@]} = 0 ] || add semgrep "" 0 not-checked "opengrep honours inline ignore comments, so a row such a comment hides is not shown"
   if [ "$sgbin" != semgrep ]; then # name the binary that ran, by exact token (semgrep or semgrep(note)), never a prefix of another name
     set -f; for v in ran failed; do t=; for w in ${!v}; do case $w in semgrep|semgrep\(*) w=opengrep${w#semgrep} ;; esac; t+=" $w"; done; printf -v "$v" %s "$t"; done; set +f
   fi
@@ -1143,9 +1181,9 @@ hub=(
 hubcmd() {
   local t=$1; shift; jf=$out okrc=""
   case $t in
-    zizmor) cmd=(zizmor --format=json --offline "$@"); okrc="11 12 13 14" ;; # 11-14 = findings (docs.zizmor.sh/usage)
+    zizmor) cmd=(zizmor --format=json --offline --no-config --no-ignores "$@"); okrc="11 12 13 14" ;; # 11-14 = findings (docs.zizmor.sh/usage)
     actionlint) cmd=(actionlint -format '{{json .}}' "$@"); okrc="1" ;; # exit 1 = findings, 2 = bad flag, 3 = fatal (actionlint -h; checked against a real run)
-    bandit) cmd=(bandit -q -f json --exit-zero -s B404 "$@") ;; # -s B404 (import subprocess) flags no data flow; B603, B602, B605 and B607 stay on, and semgrep's taint rule reports untrusted input reaching a command
+    bandit) cmd=(bandit -q -f json --exit-zero --ignore-nosec -s B404 "$@") ;; # -s B404 (import subprocess) flags no data flow; B603, B602, B605 and B607 stay on, and semgrep's taint rule reports untrusted input reaching a command
     gosec) jf=$rep; : >"$rep"; cmd=(env GOPROXY=off gosec -fmt=json -no-fail -out "$rep" ./...) ;;
     # GRYPE_CHECK_FOR_APP_UPDATE=false: grype's own-version check calls toolbox-data.anchore.io even with the DB update off (env var, not a flag: an older grype crashes on an unknown flag)
     govulncheck) cmd=(env GOPROXY=off GOTOOLCHAIN=local govulncheck -format json ./...) ;; # -format json exits 0 even with findings; the vuln DB (vuln.go.dev) is fetched, so an offline run crashes and reads as not run
@@ -1154,7 +1192,7 @@ hubcmd() {
     checkov) cmd=(env CKV_SKIP_PACKAGE_UPDATE_CHECK=true checkov -f "$1" -o json --quiet --skip-download --soft-fail) ;;
     hadolint) cmd=(hadolint -f json --no-fail "$1") ;;
     scorecard) cmd=(env -u GITHUB_AUTH_TOKEN -u GITHUB_TOKEN -u GH_TOKEN scorecard --local=. --checks=Binary-Artifacts,Dangerous-Workflow,Token-Permissions,Pinned-Dependencies --format=json) ;; # whole repo (cwd), no token
-    ruff-security) cmd=(ruff check --select S --ignore S404 --output-format json --no-cache --exit-zero "$@") ;; # same rule id as bandit's B404 above
+    ruff-security) cmd=(ruff check --isolated --ignore-noqa --select S --ignore S404 --output-format json --no-cache --exit-zero "$@") ;; # same rule id as bandit's B404 above
     syft) sb=$(mktemp "${TMPDIR:-/tmp}/review_sbom.XXXXXX"); cmd=(env SYFT_CHECK_FOR_APP_UPDATE=false syft "$1" -o "syft-json=$sb") ;; # the update check phones home; the SBOM outlives the run
     staticcheck) cmd=(env GOPROXY=off GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOWORK=off staticcheck -f json ./...); okrc="1" ;; # exit 1 = a problem found, but also a setup failure (lintcmd/cmd.go): empty output with exit 1 is not run, and a missing module cache fails offline; one JSON object per line
     # cargo-deny: --offline is global (docs: no network for cargo or cargo-deny; fetch policy Disallow); --format json prints one JSON object per line on stderr (merged into $out); exit is a bitset of failed checks (advisories 1, bans 2, licenses 4, sources 8), so 1-15 are findings, but 1 is also a plain crash: sjson and the guard below need an error diagnostic
@@ -1610,8 +1648,8 @@ if [ "$full" = 1 ]; then
       while IFS=$'\t' read -r f l r m; do case "$r" in http-no-timeout) add http-timeout "$f" "$l" "$r" "$m" ;; esac; done <"$out"
     fi
   fi
-  # migration_lock_map.py: sql-* rows (a plain index build, validating constraint, SET NOT NULL or column type change on a table an earlier migration created). Leads. SKIPPED when it finds no migration SQL.
-  if have python3 && run_one migration-lock python3 -I "$here/migration_lock_map.py" "$PWD" && scan_ok migration-lock; then
+  # migration_lock_map.py: sql-* rows (a plain index build, validating constraint, SET NOT NULL or column type change on a table an earlier migration created). Leads. Under --full, leads in migrations unchanged for 90 days become one count row. SKIPPED when it finds no migration SQL.
+  if have python3 && run_one migration-lock python3 -I "$here/migration_lock_map.py" --collapse-old "$PWD" && scan_ok migration-lock; then
     if grep -q 'migration-lock: no migration files' "$out"; then skip migration-lock "SKIPPED: no migration SQL"
     else
       grep -E '^migration-lock: ' "$out" >&2 || true
@@ -1803,11 +1841,15 @@ r=; for t in $ran; do case " $failed " in *" ${t%%(*} "*) ;; *) r+=" $t" ;; esac
 # --inter-hunk-context=0 and --no-color keep hunk counts and headers exact, the prefixes fix the "+++ b/" name, and -a gives a text file with a NUL byte (invisible-chars rows) hunks instead of "Binary files differ".
 # Most rows read the working tree but the diff reads commits (sibling-sweep reads HEAD, so for it null is only cautious), so a row in a file whose working copy differs from HEAD (edited, staged or not, or untracked) is flagged null, not a guessed true/false: $td/dirty is `git status --porcelain -z` (an "XY path" entry per file; --no-renames lists both sides of a rename, -uall every untracked file). --no-optional-locks keeps it a pure read: `git diff HEAD` rewrote .git/index for a file that only changed its mtime even with that flag (git 2.50.1). If a git read here fails, "new" is omitted from every row and stderr says so.
 # ponytail: ignored untracked files and assume-unchanged/skip-worktree edits are not listed (add --ignored if a row ever needs the first); a file staged different from HEAD but reverted in the working tree is listed too, where null is only cautious.
-ud=; if [ "$wr" = 0 ] && [ "$hist" = 0 ]; then ud=$td/udiff; { git -c core.quotePath=false diff -U0 --inter-hunk-context=0 -M -a --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ "$base"...HEAD >"$ud" && git --no-optional-locks status --porcelain -z --no-renames -uall >"$td/dirty"; } || { ud=; echo 'review_checks: could not list files that differ from HEAD; "new" omitted' >&2; }; fi
-REVIEW_WR="$wr" REVIEW_STATE="$(git rev-parse --git-common-dir)/review-checks-last.json" HERE="$here" python3 -I - "$raw" "$ran" "$missing" "$nex" "$dg" "$w1" "$nice19" "$wired" "$gap" "$wiredx" "$ud" "$td/dirty" <<'PY'
+ud=; if [ "$wr" = 0 ]; then ud=$td/udiff; { git -c core.quotePath=false diff -U0 --inter-hunk-context=0 -M -a --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ "$base"...HEAD >"$ud" && git --no-optional-locks status --porcelain -z --no-renames -uall >"$td/dirty"; } || { ud=; echo 'review_checks: could not list files that differ from HEAD; "new" omitted' >&2; }; fi
+REVIEW_WR="$wr" REVIEW_HIST="$hist" REVIEW_STATE="$(git rev-parse --git-common-dir)/review-checks-last.json" HERE="$here" python3 -I - "$raw" "$ran" "$missing" "$nex" "$dg" "$w1" "$nice19" "$wired" "$gap" "$wiredx" "$ud" "$td/dirty" <<'PY'
 import functools, json, os, re, shlex, sys, time
+from collections import Counter
 rows = [l.rstrip("\n").split("\t") for l in open(sys.argv[1], encoding="utf-8", errors="replace")]
-IDS = {(t[0], t[1], t[3], t[4]): set(t.pop().split(",")) for t in rows if len(t) == 6}  # advisory ids of osv-scanner and trivy rows (hidden 6th column), stripped here
+if os.environ.get("REVIEW_WR") != "1" and os.environ.get("REVIEW_HIST") != "1":  # diff review: the commit pass adds only what the file scan did not report (same file, rule and secret hash)
+    got = {(os.path.normpath(t[1]), t[3], t[5]) for t in rows if t[0] == "gitleaks" and len(t) == 6}
+    rows = [t for t in rows if not (t[0] == "gitleaks-history" and len(t) == 6 and (os.path.normpath(t[1]), t[3], t[5]) in got)]
+IDS = {(t[0], t[1], t[3], t[4]): set(t.pop().split(",")) for t in rows if len(t) == 6}  # hidden 6th column (advisory ids of osv-scanner and trivy rows, gitleaks secret hashes), stripped here
 rows = [t for i, t in enumerate(rows) if t[3:4] != ["not-checked"] or t not in rows[:i]]  # a tool failing on N files is one not-checked row
 # Triage hint, not a verdict (only big generic-api-key groups collapse, below): a secret or hidden-character finding under a sample/fixture/test/mock/docs path is usually dummy data.
 FXD = re.compile(r"(^|/)(fixtures?|samples?|examples?|tests?|__tests__|testdata|mocks?|__mocks__|docs?)/", re.I)  # whole directory segment
@@ -1921,9 +1963,9 @@ def row(t):
 # Low-confidence buckets: generic-api-key (the low-signal rule) hits from gitleaks or gitleaks-history collapse when they are more than 3 in one group:
 # under a fixture DIRECTORY per (tool, top fixture dir), tagged likely-fixture; elsewhere per (tool, file), rule generic-api-key-summary, untagged unless the file is name-only fixture-like.
 # Every other rule (stripe, github-pat, openai, anthropic, private-key, ...) stays a per-row finding. REVIEW_FIXTURE_ROWS=all (or ALL, 1, true) keeps every row.
-# Per-file collapse also covers bandit B101 (assert) and ruff F821 (undefined name, e.g. a harness's injected globals): per (tool, file) when more than 3, rule B101-summary or F821-summary; no fixture-dir bucket for them.
+# Per-file collapse also covers bandit B101 and ruff-security S101 (both assert; its "also" lists every member line and every dropped ruff twin) and ruff F821 (undefined name, e.g. a harness's injected globals): per (tool, file) when more than 3, rule B101-summary, S101-summary or F821-summary; no fixture-dir bucket for them.
 LOW = {"generic-api-key"}
-FILE = {("gitleaks", "generic-api-key"), ("gitleaks-history", "generic-api-key"), ("bandit", "B101"), ("ruff", "F821")}
+FILE = {("gitleaks", "generic-api-key"), ("gitleaks-history", "generic-api-key"), ("bandit", "B101"), ("ruff-security", "S101"), ("ruff", "F821")}
 opt = os.environ.get("REVIEW_FIXTURE_ROWS", "").lower() in ("all", "1", "true")
 def top(p):
     s = p.split("/")[:-1]; j = next(i for i, x in enumerate(s) if FXD.search(x + "/"))
@@ -1941,7 +1983,9 @@ def fsumm(k, g):  # k = (tool, file, "", rule): the rule names the message and t
     d = {"file": k[1], "line": L[0], "rule": f"{R}-summary", "message": m, "text": f"{k[0]}: {m}", "tool": k[0], "_lines": L}  # _lines: every member line, popped before printing
     if k[0] in ("gitleaks", "gitleaks-history"): d["severity"] = sevof(g)
     if k[0] in ("gitleaks", "gitleaks-history") and fx(k[1]): d["hint"] = "likely-fixture"; d["text"] += " [likely-fixture]"
-    elif k[0] in TPT and TPP.search(k[1]): d["hint"] = "test-path"; d["message"] += " [test-path]"; d["text"] += " [test-path]"  # B101/F821 are never secret-class: same hint as row()
+    elif k[0] in TPT and TPP.search(k[1]): d["hint"] = "test-path"; d["message"] += " [test-path]"; d["text"] += " [test-path]"  # B101/S101/F821 are never secret-class: same hint as row()
+    if R in ("B101", "S101"):  # every row this one replaces: the member rows and, for bandit, their dropped ruff twins
+        d["also"] = [{"tool": k[0], "rule": R, "line": l} for l in L] + [{"tool": "ruff-security", "rule": "S101", "line": int(t[2])} for t in g if k[0] == "bandit" for _ in rk.get(tw(t, ("bandit", "B")), [])]
     return d
 data = [t for t in rows if len(t) == 5]
 data = list(dict.fromkeys(map(tuple, data)))  # a scanner emitting the same (tool, file, line, rule, message) twice is one row
@@ -1950,9 +1994,11 @@ SUPERSEDES = {("semgrep", "github-actions-mutable-action-tag"): ("zizmor", "unpi
 kept = {(os.path.normpath(t[1]), t[2], t[0], t[3]) for t in data}
 data = [t for t in data if not any(t[0] == dt and t[3].endswith(dr) and (os.path.normpath(t[1]), t[2], kt, kr) in kept for (dt, dr), (kt, kr) in SUPERSEDES.items())]
 # bandit Bnnn and ruff-security Snnn share the number (ruff's flake8-bandit port): on the same file:line the ruff twin is dropped and the bandit row is tagged. A B101-summary row is never tagged.
-# A bandit row carrying a [CWE-n] tag is left to the cross-tool merge below (it folds the ruff row into the CWE group and names its rule), so the twin is not collapsed twice.
+# A bandit row carrying a [CWE-n] tag is left to the cross-tool merge below (it folds the ruff row into the CWE group and names its rule), so the twin is not collapsed twice. Exception: the
+# B101 rows of a file that collapses to B101-summary never reach that merge (real bandit rows are tagged), so their twins are dropped here and listed on the summary.
+many = {} if opt else {f: n for f, n in Counter(t[1] for t in data if (t[0], t[3]) == ("bandit", "B101")).items() if n > 3}
 tw = lambda t, p: (os.path.normpath(t[1]), t[2], t[3][1:]) if t[0] == p[0] and re.fullmatch(p[1] + r"\d+", t[3]) else None
-bk = {k for k in (tw(t, ("bandit", "B")) for t in data if not re.search(r"\[CWE-\d+[],]", t[4])) if k}
+bk = {k for k in (tw(t, ("bandit", "B")) for t in data if not re.search(r"\[CWE-\d+[],]", t[4]) or (t[3] == "B101" and t[1] in many)) if k}
 rk = {}  # twin key -> the ruff rows to be dropped; their rule and message ride on the kept bandit row as "also" (rows carry no severity or CWE field, so there is nothing else to carry)
 for t in data:
     if tw(t, ("ruff-security", "S")) in bk: rk.setdefault(tw(t, ("ruff-security", "S")), []).append(f"ruff-security {t[3]}: {t[4]}")
@@ -2005,23 +2051,58 @@ out = [r for r in out if id(r) not in dcut]
 for r in out:
     a = rk.get(tw((r["tool"], r["file"], str(r["line"]), r["rule"]), ("bandit", "B")))
     if a: r["also"] = r.get("also", []) + a; r["message"] += " [corroborated: bandit+ruff]"; r["text"] += " [corroborated: bandit+ruff]"
-# FP class 2: a shell=True / command-injection row (bandit B602-B607, ruff-security S602-S607, semgrep shell-true/command-injection rules) on a line carrying a justified suppression
-# (# noqa: S602 or # nosec, then reason text) collapses across the semgrep, bandit and ruff twins to one low "suppressed-with-reason" row: the first tool in DUPT order keeps the row, the rest ride in "also".
+# Suppression comments. semgrep, bandit, ruff-security and zizmor run with their own suppression handling off, so a row on such a line is here; the closing step counts the rows the code asks to hide.
+# Reason text on the comment marks the row low ("suppressed-with-reason"), in diff mode only when the reviewed diff adds neither the row's line nor the comment's (and the file equals HEAD), so
+# a change cannot lower its own findings; --full reviews no diff, so there a reason always lowers. Command-injection rows marked low on one line also collapse across the semgrep, bandit and
+# ruff twins: the first tool in DUPT order keeps the row, the rest ride in "also".
 CMDI = re.compile(r"B60[2-7]|S60[2-7]|shell-true|command-injection|dangerous-(?:subprocess|system-call)|os-system|subprocess-injection")
-def supp(r, ln):  # does the line's own suppression cover THIS row's tool and rule, with reason text after it? ruff: noqa naming the S code (or a prefix); bandit: nosec bare or naming the B code; semgrep: nosemgrep bare or naming the rule id, or a nosec covering B602-B607. Any other code covers nothing.
-    rs = lambda s: bool(re.match(r"[-:;#\s]*[A-Za-z][^\n]{7,}", s)); ru = r["rule"]; cs = lambda s: re.split(r"[,\s]+", s.strip())
-    if r["tool"] in ("ruff-security", "bandit"):  # a bandit row stands for its ruff twin (Bnnn = Snnn) once the twin collapse has run, so a noqa naming the S code covers it too
-        m = re.search(r"#\s*noqa:\s*((?:[A-Z]+\d+[,\s]+)*[A-Z]+\d+)(.*)", ln); sc = "S" + ru[1:] if r["tool"] == "bandit" else ru
-        if m and any(sc.startswith(c) for c in cs(m[1])) and rs(m[2]): return True
-        if r["tool"] == "ruff-security": return False
-    tn = r["tool"] == "semgrep" and re.search(r"injection|taint", ru)  # a taint-mode row (untrusted data reaches the command) is not what a bare nosec reason vouches for: only nosemgrep naming the rule id covers it
-    m = not tn and re.search(r"#\s*nosec\b(?:[ \t]+((?:B\d+[,\s]*)+))?(.*)", ln)
-    if m and rs(m[2]) and (not m[1] or any((c == ru) if r["tool"] == "bandit" else re.fullmatch(r"B60[2-7]", c) for c in cs(m[1]))): return True
-    m = r["tool"] == "semgrep" and re.search(r"nosemgrep\b(?::[ \t]*([\w.,-]+))?(.*)", ln)
-    return bool(m) and rs(m[2]) and (not m[1] and not tn or any(ru.endswith(i) or i.endswith(ru) for i in (m[1] or "").split(",") if i))
-sg = {}
-for r in sorted((r for r in out if r["tool"] in DUPT and r["line"] > 0 and CMDI.search(r["rule"]) and "_lines" not in r), key=lambda r: DUPT.index(r["tool"])):
-    if supp(r, srcl(r["file"], r["line"])): sg.setdefault(dk(r), []).append(r)
+ud = sys.argv[11]  # `git diff -U0` of BASE...HEAD; "" under --full/--history or when a git read above failed (no "new" key, nothing marked low)
+dirty, adds = set(), None
+if ud:
+    dirty = {e[3:] for e in open(sys.argv[12], "rb").read().decode("utf-8", "replace").split("\0")}  # "XY path" entries: files with a staged or working-tree change, or untracked
+    adds, cur, inh = {}, None, False  # adds: file -> [(first line, count)] of added lines; cur: the file whose hunks are being read; inh: past its first hunk header, where a "+++ " line is content
+    for l in open(ud, encoding="utf-8", errors="replace"):
+        if l.startswith("diff --git "): cur, inh = None, False
+        elif l.startswith("@@ "):
+            inh = True; m = re.match(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@", l)
+            if cur and m: adds[cur].append((int(m[1]), 1 if m[2] is None else int(m[2])))  # "+N" is one line, "+N,0" none
+        elif not inh and l.startswith("+++ b/"): cur = l[6:].rstrip("\n").split("\t")[0]; adds[cur] = []  # git adds a tab after a name with a space; a quoted name or /dev/null leaves cur unset
+def old(f, lines):  # True when the reviewed diff adds none of these lines of f; unknown added lines or a working copy that differs from HEAD read as False
+    if os.environ.get("REVIEW_WR") == "1": return True
+    f = os.path.relpath(f)
+    return adds is not None and f not in dirty and not any(a <= l < a + c for l in lines for a, c in adds.get(f, ()))
+def ask(tool, ru, f, n):  # (comment line, lowers) when a comment asks that tool to hide rule ru on line n of f, else None; lowers needs reason text
+    # ponytail: only the row's own line (and the comment line above it for semgrep) is read, so a comment elsewhere in a multi-line statement is not counted
+    rs = lambda s: bool(re.match(r"[-:;#\s]*[A-Za-z][^\n]{7,}", s)); cs = lambda s: re.split(r"[,\s]+", s.strip()); ln = srcl(f, n)
+    if tool in ("ruff-security", "bandit"):
+        m = re.search(r"#\s*(?i:noqa)\b(?:\s*:\s*((?:[A-Z]+\d+[,\s]+)*[A-Z]+\d+))?(.*)", ln); sc = "S" + ru[1:] if tool == "bandit" else ru
+        if m and (not m[1] or any(sc.startswith(c) for c in cs(m[1]))): return n, bool(m[1]) and rs(m[2])
+        if tool == "ruff-security":
+            return next(((i, False) for i, l in enumerate(srcf(f), 1) if re.match(r"\s*#\s*(?:ruff|flake8)\s*:\s*(?i:noqa)\b", l)), None)
+    tn = tool == "semgrep" and re.search(r"injection|taint", ru)
+    if tool == "bandit" or (tool in ("semgrep", "gosec") and CMDI.search(ru) and not tn):
+        m = re.search(r"#\s*nosec\b:?(?:[ \t]+((?:B\d+[,\s]*)+))?(.*)", ln)
+        if m and (not m[1] or any((c == ru) if tool == "bandit" else re.fullmatch(r"B60[2-7]", c) for c in cs(m[1]))): return n, rs(m[2])
+    if tool == "semgrep":
+        for i, l in ((n, ln), (n - 1, srcl(f, n - 1))):
+            m = re.search(r"(?i)\bnosem(?:grep)?\b(?::[ \t]*([\w.,-]+))?(.*)", l)
+            if not m or (i != n and not re.match(r"\s*(?:#|//|/\*|\*|<!--|--)", l)): continue
+            ids = [x for x in (m[1] or "").split(",") if x]
+            if not ids or any(ru.endswith(x) or x.endswith(ru) for x in ids): return i, rs(m[2]) and bool(ids or not tn)
+    if tool == "zizmor":
+        m = re.search(r"#\s*zizmor:\s*ignore\[([^\]]*)\](.*)", ln)
+        if m and ru in cs(m[1]): return n, rs(m[2])
+    return None
+sg, hidden = {}, 0
+for r in sorted(out, key=lambda r: DUPT.index(r["tool"]) if r["tool"] in DUPT else len(DUPT)):
+    if r["rule"] == "not-checked" or r["line"] <= 0 or r["file"] in ("", "-"): continue
+    also = [(a["tool"], a["rule"]) if isinstance(a, dict) else tuple(a.split(":", 1)[0].split(" ", 1)) for a in r.get("also", [])]
+    also = list(dict.fromkeys(also))  # a summary row lists one entry per replaced line
+    hits = [h for l in r.get("_lines", [r["line"]]) for t, ru in [(r["tool"], r["rule"]), *also] if (h := ask(t, ru, r["file"], l))]
+    hidden += bool(hits)
+    if "_lines" in r or not any(low and old(r["file"], (r["line"], l)) for l, low in hits): continue  # a per-file summary row is counted, never lowered
+    if CMDI.search(r["rule"]): sg.setdefault(dk(r), []).append(r)
+    else: r["hint"] = "suppressed-with-reason"; r["message"] += " [suppressed-with-reason: low]"; r["text"] += " [suppressed-with-reason: low]"
 scut = set()
 for g in sg.values():
     k = g[0]; k["hint"] = "suppressed-with-reason"; sfx = " [suppressed-with-reason: low]"
@@ -2091,19 +2172,28 @@ for g in cg.values():
     ts = sorted({r["tool"].removesuffix("-history") for r in g})  # gitleaks and gitleaks-history are one scanner
     if len(ts) > 1:
         for r in g: r["tools"] = ts; sfx = f" [corroborated by: {', '.join(ts)}]"; r["message"] += sfx; r["text"] += sfx
+# Reading order, because a host may cut long output: rows about the whole run, access, secret and injection leads, everything unknown, a closed list of style rules, then the other
+# not-checked rows; inside a class a test-path or fixture row goes last. The sort is stable and its key never uses "new" or the line: the recurring sweep numbers equal rows in arrival order.
+LEADT = {"gitleaks", "gitleaks-history", "trufflehog", "detect-secrets", "secret-exposure", "route-auth", "privileged-route", "tenant-scope", "ownership", "csrf-cookie", "agent-injection", "sql-policy"}
+LEADR = re.compile(r"secret|token|passw|credential|api[-_]?key|private[-_]?key|jwt|auth|access|inject|sql|xss|travers|ssrf|deserial|eval|exec|command|shell|subprocess|redirect|idor|ssti|xxe|pickle|yaml[-_.]?load|torch-load|trust-remote-code|prototype-pollution|parser-code|filename|orm-where|mass-assignment|signature|^hidden-unicode$|^[BS](10[2567]|30[127]|506|6\d\d|70\d)$|^G(101|107|20\d|304|70\d|710)$", re.I)
+STYLE = {"ruff": re.compile(r"(E[1247]\d\d|F40\d|F541|F811|F841|I001|UP\d+|G\d+)$"), "actionlint": re.compile(r"(shellcheck|pyflakes|shell-name|deprecated-commands)$"), "ansible-lint": re.compile(r"command-instead-of-"), "pyflakes": re.compile(r"(F40\d|F541|F811|F841)$"), "shellcheck": re.compile(r"SC(1090|1091|2004|2006|2034|2129|2155|2164|2181)$"),
+         "bandit": re.compile(r"B101(-summary)?$"), "ruff-security": re.compile(r"S101(-summary)?$")}
+DEPT = ("osv-scanner", "trivy", "grype", "retire", "dep-scan", "dep-currency", "npm", "pnpm", "pip-audit", "govulncheck", "cargo-audit", "bundler-audit")
+def lead_rank(r):
+    t, u = r["tool"], r["rule"]
+    if t == "review-scope": c = 0
+    elif u == "not-checked": c = 4
+    elif t in STYLE and STYLE[t].match(u): c = 3
+    elif t == "trivy" and u.islower(): c = 1  # a secret rule id; trivy advisory and misconfiguration ids are upper case
+    elif t in DEPT or t == "migration-lock" or u.startswith(("CVE-", "GHSA-")): c = 2  # an advisory or package name, and a migration-lock "sql-" table-lock rule, is not a lead word
+    else: c = 1 if t in LEADT or LEADR.search(u) else 2
+    return c, bool(re.search(r"test-path|likely-fixture", r.get("hint") or ""))
+out.sort(key=lead_rank)
 ML = [r.pop("_lines", None) for r in out]  # per-file summary rows: every member line; popped here in every mode so the key never prints
-ud = sys.argv[11]  # `git diff -U0` of BASE...HEAD; "" under --full/--history or when a git read above failed (no "new" key)
-if ud:
-    dirty = {e[3:] for e in open(sys.argv[12], "rb").read().decode("utf-8", "replace").split("\0")}  # "XY path" entries: files with a staged or working-tree change, or untracked
-    adds, cur, inh = {}, None, False  # adds: file -> [(first line, count)] of added lines; cur: the file whose hunks are being read; inh: past its first hunk header, where a "+++ " line is content
-    for l in open(ud, encoding="utf-8", errors="replace"):
-        if l.startswith("diff --git "): cur, inh = None, False
-        elif l.startswith("@@ "):
-            inh = True; m = re.match(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@", l)
-            if cur and m: adds[cur].append((int(m[1]), 1 if m[2] is None else int(m[2])))  # "+N" is one line, "+N,0" none
-        elif not inh and l.startswith("+++ b/"): cur = l[6:].rstrip("\n").split("\t")[0]; adds[cur] = []  # git adds a tab after a name with a space; a quoted name or /dev/null leaves cur unset
+if ud and os.environ.get("REVIEW_HIST") != "1":  # --history and --full-history carry no "new" key
     for r, ml in zip(out, ML):  # a row in a dirty file is null (unknown); else file-level rows (line 0, no file) are never new; a per-file summary is new when any member line is added; every path is read relative to the repo root, as the tools print it ("./x", absolute)
         f = os.path.relpath(r["file"]) if r["file"] not in ("", "-") else None
+        if r["tool"] in ("gitleaks-history", "secret-exposure") and r["rule"] != "not-checked": r["new"] = True; continue  # from a commit of this diff, even when the file is gone
         hit = [r["line"]] if ml is None else ml
         r["new"] = None if f in dirty else any(l > 0 and f is not None and a <= l < a + c for l in hit for a, c in adds.get(f, ()))
         if ml is not None and f is not None and f not in dirty:  # added member lines past the 3 shown are named, so the summary says why it is new
@@ -2118,7 +2208,7 @@ def lab(t):
     return t + (f" (degraded: lease full{', nice 19' if sys.argv[7] == '1' else ''}{', 1 worker' if b in w1 else ''})" if b in dg else "")
 print(f"review_checks: {n - nc} findings; {sys.argv[4]} files excluded; analyzers ran: {', '.join(lab(t) for t in sys.argv[2].split()) or 'none'}; skipped (not installed): {', '.join(sys.argv[3].split()) or 'none'}", file=sys.stderr)
 if nc: print(f"review_checks: {nc} not-checked row(s) (surface a tool did not cover, not findings; those files were not read, so no verdict covers them)", file=sys.stderr)
-if ud:
+if ud and os.environ.get("REVIEW_HIST") != "1":
     k = sum(r["new"] is None for r in out)
     print(f"review_checks: {sum(r['new'] is True for r in out)} of {n} rows are on lines this diff adds" + (f", {k} unknown (file differs from HEAD)" if k else ""), file=sys.stderr)
 # "ran X / wired Y": wired = scanners with work in this run (their files matched); fixable = wired and either missing or running without a cache a provision warms.
@@ -2133,6 +2223,7 @@ if "semgrep(bundled-only)" in partial: fixset.add("semgrep")  # the p/default pa
 fixable = [t for t in wired if t in fixset]
 # a DIR makes the provision re-download the osv DB for this repo's ecosystems: a bare --print sees any one ecosystem's zip as warm and may emit nothing
 prov = f"bash {os.environ['HERE']}/provision_tools.sh --print" + (f" {shlex.quote(os.getcwd())}" if "osv-scanner" in fixable else "")
+if hidden: print(f"review_checks: {hidden} rows shown although the code asks to hide them", file=sys.stderr)
 print(f"review_checks: ran {len(allw) - len(notrun)} / wired {len(allw)} scanners" + (f"; not run: {', '.join(notrun)}" if notrun else "")
       + (f"; partial: {', '.join(partial)}" if partial else "") + (f"; fixable: {', '.join(fixable)} (run: {prov})" if fixable else ""), file=sys.stderr)
 try:  # best effort: the sandbox may deny the write; perun_doctor.py reads this record

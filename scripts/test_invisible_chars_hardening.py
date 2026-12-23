@@ -37,7 +37,8 @@ class Locale(unittest.TestCase):
             self.assertEqual(rules(rel, noise), [], rel)
         for ch in (RLO, LRO, chr(0x2066), chr(0x2069)):
             self.assertEqual(rules("a.po", "x" + ch + "y"), ["hidden-unicode"], hex(ord(ch)))
-        self.assertEqual(rules("src/app.js", noise), ["hidden-unicode"] * 3)  # same bytes outside a locale file are reported
+        self.assertEqual([m for _, _, m in ic.scan_file("src/app.js", noise.encode())],  # same bytes outside a locale file are reported, one row per line
+                         ["3 hidden characters on this line (U+200F, U+200B, U+202A), first at col 10"])
 
     def test_locale_files_still_report_control_characters(self):
         self.assertEqual(rules("a.po", "x" + BEL), ["control-char"])
@@ -122,21 +123,21 @@ class Limits(unittest.TestCase):
             out = cli("pic.png\napp.js\n", td)
         self.assertEqual(out, ["app.js\t0\tnot-checked\tpartially scanned: file over 2 MB, only the first 2 MB were read"])
 
-    def test_row_cap_prints_200_then_one_summary_row_and_stops(self):
+    def test_row_cap_prints_400_then_one_summary_row_and_stops(self):
         with tempfile.TemporaryDirectory() as td:
             for i in range(30):
-                Path(td, "f%02d.txt" % i).write_bytes((ESC + "\n").encode() * 10)
+                Path(td, "f%02d.txt" % i).write_bytes((ESC + "\n").encode() * 20)
             out = cli("".join("f%02d.txt\n" % i for i in range(30)), td)
-        self.assertEqual(len(out), 201)
-        self.assertEqual(out[-1], "f20.txt\t0\tnot-checked\toutput capped at 200 rows; later findings and files were not scanned")
+        self.assertEqual(len(out), 401)
+        self.assertEqual(out[-1], "f20.txt\t0\tnot-checked\toutput capped at 400 rows; later findings and files were not scanned")
 
-    def test_exactly_200_rows_have_no_summary_row(self):
+    def test_exactly_400_rows_have_no_summary_row(self):
         with tempfile.TemporaryDirectory() as td:
             Path(td, "a.txt").write_bytes((ESC + "\n").encode() * 20)
-            for i in range(9):
+            for i in range(19):
                 Path(td, "b%d.txt" % i).write_bytes((ESC + "\n").encode() * 20)
-            out = cli("a.txt\n" + "".join("b%d.txt\n" % i for i in range(9)), td)
-        self.assertEqual(len(out), 200)
+            out = cli("a.txt\n" + "".join("b%d.txt\n" % i for i in range(19)), td)
+        self.assertEqual(len(out), 400)
 
     def test_rows_are_flushed_per_file_so_a_hang_keeps_earlier_findings(self):
         with tempfile.TemporaryDirectory() as td:

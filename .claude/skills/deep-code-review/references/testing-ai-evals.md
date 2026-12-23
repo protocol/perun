@@ -13,6 +13,8 @@ needs its own harness:
   set must be **disjoint from the prompt / few-shot / fine-tune content** — a
   leaked example makes the bench measure memorization, not quality; treat
   contamination as a Critical eval defect.
+- **Fix a benchmark plan in public before the run** with an annotated tag `prereg/<name>` or a commit in an open
+  pull request, never with a branch that has no pull request: such a branch stays behind after the run.
 - The harness's **own scoring logic is pure and unit-tested**, and it
   **fail-fasts on a malformed case** — silently skipping a case inflates the
   score.

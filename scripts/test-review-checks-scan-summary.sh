@@ -45,7 +45,7 @@ grep -q -- '--offline-scan' "$TV_LOG" && grep -q -- '--skip-db-update' "$TV_LOG"
 grep -Eq 'review_checks: [0-9]+ findings; [0-9]+ files excluded; analyzers ran: .*trivy' "$T/err" && ok "stderr summary" || bad "stderr summary"
 grep -q 'skipped (not installed):' "$T/err" && ok "summary skipped list" || bad "summary skipped list"
 jq -e 'type=="array"' "$T/out" >/dev/null && ok "stdout stays JSON" || bad "stdout JSON"
-grep -q -- '--log-opts' "$GL_LOG" && bad "history off by default" || ok "history off by default"
+grep -q -- '--log-opts base\.\.HEAD' "$GL_LOG" && ok "a diff review scans the commits since base" || bad "history of the branch"
 grep -q -- 'templates/semgrep-taint' "$SG_LOG" && grep -q -- '--config p/default' "$SG_LOG" && ! grep -q auto "$SG_LOG" && ok "semgrep bundled rules + p/default without repo rules" || bad "semgrep bundled default"
 
 echo "rules: []" >.semgrep.yml

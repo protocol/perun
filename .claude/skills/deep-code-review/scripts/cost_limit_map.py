@@ -57,7 +57,7 @@ IMPORT = re.compile(r"^[ \t]*import\b[^;'\"`()]*?\bfrom\s*['\"][^'\"\n]*['\"]|^[
                     r"|^[ \t]*import\s+[\w., \t]+$|^[ \t]*from\s+[\w.]+\s+import\b(?:[^\n(]*\([^)]*\)|[^\n]*)|\b(?:private|protected|public)\s+(?:(?:readonly|static)\s+)*(?:[\w\\?|]+\s+)?\$\w+|^use\s+(?:function\s+|const\s+)?[\w\\]+[^;\n]*;", re.M)  # JS/TS, Python and PHP import lines
 WITH = re.compile(r"\.With\(((?:[^()]|\([^()]*\))*)\)")
 UB = "unbounded-body"
-MISSING = "%s endpoint with no rate-limit or quota code found in this file or its package (a gateway or host may still limit; confirm with dynamic_probe.py --rate-endpoint)"
+MISSING = "%s endpoint with no rate-limit or quota code found in this file or its package (a gateway or host may still limit; confirm with dynamic_probe.py --rate-endpoint (add --data JSON for a POST endpoint))"
 WHOLE = re.compile(r"\b(?:req|request|c\.req|ctx\.req)\.(?:formData|text|arrayBuffer|blob)\s*\(\s*\)|\brequest\.(?:body|get_data)\s*\(|\brequest\.files\b")
 READ = re.compile(r"\b(?:request|req|stream)\.(?:body\.|stream\(\)\.)?read\(\s*\)")  # plus `await <name>.read()` for a parameter annotated UploadFile; never an fs or open() handle
 UPF = re.compile(r"\b(\w+)\s*:\s*UploadFile\b")

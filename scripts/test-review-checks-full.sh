@@ -14,16 +14,18 @@ mkdir "$T/bin"
 cat >"$T/bin/gitleaks" <<'STUB'
 #!/usr/bin/env python3
 # One finding per scanned file: -s . scans every regular file of the working tree, -s ./f just that file.
+# The history call (no --no-git) finds nothing here: no case commits a key and removes it again.
 import json, os, sys
 a = sys.argv[1:]
 rep, src = a[a.index("-r") + 1], a[a.index("-s") + 1].removeprefix("./")
-open(os.environ["STUB_LOG"], "a").write(src + "\n")
+open(os.environ["STUB_LOG"], "a").write((src if "--no-git" in a else "history") + "\n")
 if os.environ.get("STUB_FAIL"): sys.exit(2)
 fs = [os.path.join(d, f)[2:] for d, ds, n in os.walk(".") if ".git" not in d.split(os.sep) for f in n] if src in ("", ".") else [src]
+if "--no-git" not in a: fs = []
 json.dump([{"File": f, "RuleID": "generic-api-key", "StartLine": 1, "Description": "d", "Secret": "fake-secret-value",
             "Fingerprint": f"{f}:generic-api-key:1"} for f in fs], open(rep, "w"))
 STUB
-chmod +x "$T/bin/gitleaks"; export STUB_LOG="$T/log"
+chmod +x "$T/bin/gitleaks"; export STUB_LOG="$T/log" REVIEW_SEMGREP_REGISTRY=0 # no case needs the registry pack
 cd "$T"; mkdir r; cd r; g init -q .
 echo old >old.txt; g add -A; g commit -q -m base; git branch -f base
 echo new >new.txt; g add -A; g commit -q -m change
@@ -31,7 +33,7 @@ run() { PATH="$T/bin:/usr/bin:/bin" bash "$RC" "$@" 2>"$T/err" || true; }
 has() { grep -q "\"file\": \"$1\"" <<<"$out"; }
 : >"$T/log"; out=$(run --base base); has new.txt && ! has old.txt; chk $? "diff mode scans only changed files"
 : >"$T/log"; out=$(run --full); has new.txt && has old.txt; chk $? "--full scans an untouched file"
-[ "$(wc -l <"$T/log")" -eq 2 ] && ! grep -qvx . "$T/log"; chk $? "--full spawns gitleaks twice: working tree, then bounded history"
+[ "$(tr '\n' ' ' <"$T/log")" = ". history " ]; chk $? "--full spawns gitleaks twice: working tree, then bounded history"
 printf '# c\nold.txt:generic-api-key:1\n' >.gitleaksignore; g add -A; g commit -q -m ignore
 out=$(run --full); ! has old.txt && has new.txt; chk $? ".gitleaksignore suppresses its fingerprint in --full"
 git branch -f base2 HEAD~1; echo more >new2.txt; g add -A; g commit -q -m more

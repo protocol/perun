@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """perun doctor: report whether an installed Perun actually runs in a repo.
 
-Usage: python3 scripts/perun_doctor.py [REPO] [--fix [--yes]] [--home DIR]
+Usage: python3 scripts/perun_doctor.py [REPO] [--fix [--yes]] [--home DIR] [--branches | --branches-warning REMOTE]
 
 Checks, in plain language: installed version vs this checkout (and the global copy),
 hook entries whose files exist, shipped hook scripts that nothing calls, forked copies
 that drifted from the checkout (sha256), janitor/scheduler presence, policy file, a WARN when user.email is not a noreply form
 but the default branch's recent commits are (identity_gate.py), and the sandbox probe (git, ssl, network, local bind,
-~/.cache write; DCR_NO_PROBE=1 skips it), free disk space on the repo's volume (disk_free; INFO under DCR_NO_PROBE=1), and an advisory
+~/.cache write; DCR_NO_PROBE=1 skips it), branches on origin without an open pull request (leftover_branches; a lead,
+NOT CHECKED without network or gh; `--branches` prints only that list and nothing is ever deleted), free disk space on the repo's volume (disk_free; INFO under DCR_NO_PROBE=1), and an advisory
 "To run autonomously, add:" section from sandbox_preflight.py (read-only advice: the permissions, sandbox excludes and
 domains this repo's own flows need; it never changes the exit code).
 Exit 0 = nothing to fix, 1 = at least one WARN/FAIL (INFO rows are optional add-ons and never fail the exit code). `--fix` prints a plan (and what default-on would add), needs a typed yes on a TTY or --yes, then
@@ -440,7 +441,60 @@ def check(repo, home):
     add(st, "disk free", detail)
     st, detail = review_scanners(repo)
     add(st, "review scanners", detail)
+    st, detail = ("INFO", "NOT CHECKED (DCR_NO_PROBE set; it needs the network)") if os.environ.get("DCR_NO_PROBE") else leftover_branches(repo)
+    add(st, "leftover branches", detail)
     return rows
+
+
+def leftover_branches(repo, remote="origin"):
+    """(status, detail) listing the branches on `remote` that no open pull request uses as head or base (default branch
+    left out): the count, then the 20 oldest, each with the age of its last commit and the command that would delete it.
+    Read-only: `git ls-remote`, `gh pr list` (or $GH) and `git log` on local objects; nothing is fetched or deleted
+    (GIT_NO_LAZY_FETCH keeps a partial clone from loading a missing commit).
+    A fork `remote`, no remote, no network, no gh, unreadable answer or 1000 open pull requests (the list may be cut) is INFO
+    "NOT CHECKED", never OK. A found branch is INFO too: a lead, it never changes the exit code. A commit that is not
+    in this clone has "age unknown" and sorts last; when no age is known the list is by name and says so."""
+    limit, gh = 1000, os.environ.get("GH") or "gh"
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1", "GIT_NO_LAZY_FETCH": "1"}
+    run = lambda *c: subprocess.run(c, cwd=str(repo), env=env, capture_output=True, text=True, errors="replace",
+                                    timeout=10, check=True).stdout
+    unknown = lambda why: ("INFO", f"NOT CHECKED ({why}); this is not zero")
+    if not shutil.which(gh):
+        return unknown("the gh program was not found")
+    try:
+        url = run("git", "remote", "get-url", remote).strip()
+        default, heads = None, {}
+        for line in run("git", "ls-remote", "--symref", remote, "HEAD", "refs/heads/*").splitlines():
+            val, _, ref = line.partition("\t")
+            if val.startswith("ref: refs/heads/") and ref == "HEAD":
+                default = val[len("ref: refs/heads/"):]
+            elif ref.startswith("refs/heads/"):
+                heads[ref[len("refs/heads/"):]] = val
+        if default is None:
+            return unknown(f"the default branch of {remote} is not known")
+        if json.loads(run(gh, "repo", "view", url, "--json", "isFork"))["isFork"]:
+            return unknown(f"{remote} is a fork; its branches may have pull requests in the parent repository")
+        prs = json.loads(run(gh, "pr", "list", "--repo", url, "--state", "open", "--limit", str(limit),
+                             "--json", "headRefName,baseRefName,isCrossRepository"))
+        if len(prs) >= limit:
+            return unknown(f"{limit} or more open pull requests")
+        used = {default} | {p["baseRefName"] for p in prs} | {p["headRefName"] for p in prs if not p["isCrossRepository"]}
+        left = [n for n in heads if n not in used]
+        stamps = dict(l.split() for l in run("git", "log", "--no-walk", "--ignore-missing", "--format=%H %ct",
+                                             *[heads[n] for n in left]).splitlines()) if left else {}
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as e:
+        cmd = getattr(e, "cmd", None)
+        return unknown(f"{' '.join(cmd[:2])} failed" if cmd else f"unreadable answer: {type(e).__name__}")
+    if not left:
+        return "OK", f"every branch on {remote} besides {default} has an open pull request"
+    left.sort(key=lambda n: (heads[n] not in stamps, int(stamps.get(heads[n], 0)), n))
+    age = lambda n: f"{max(0, int(time.time()) - int(stamps[heads[n]])) // 86400} days" if heads[n] in stamps else "age unknown"
+    return "INFO", "\n".join(
+        [f"{len(left)} branch(es) on {remote} without an open pull request. "
+         + (f"Oldest {min(20, len(left))} by last commit " if any(heads[n] in stamps for n in left)
+            else f"First {min(20, len(left))} by name; their ages are unknown (commits not in this clone) ")
+         + "(nothing was deleted; read a branch before you delete it; tag a plan commit prereg/<name> first):"]
+        + [f"      {age(n)}  {n}  ->  git push {shlex.quote(remote)} --delete {shlex.quote('refs/heads/' + n)}" for n in left[:20]])
 
 
 def lane_worktrees(repo):
@@ -536,8 +590,22 @@ def main(argv=None):
     ap.add_argument("--fix", action="store_true")
     ap.add_argument("--yes", action="store_true", help="with --fix: skip the typed confirmation (prints a warning)")
     ap.add_argument("--home", default=str(Path.home()))
+    ap.add_argument("--branches", action="store_true", help="only list remote branches without an open pull request")
+    ap.add_argument("--branches-warning", action="store_true", help="only one warning line with their count; silent at zero; exit 0")
+    ap.add_argument("--remote", default="origin", help="remote that --branches and --branches-warning read (default origin)")
     a = ap.parse_args(argv)
     repo, home = Path(a.repo).resolve(), Path(a.home)
+    if a.branches:
+        print(leftover_branches(repo, a.remote)[1])
+        return 0
+    if a.branches_warning:
+        st, detail = leftover_branches(repo, a.remote)
+        if detail.startswith("NOT CHECKED"):
+            print(f"warning: branches without an open pull request {detail}")
+        elif st != "OK":
+            where = "" if a.remote == "origin" else f" --remote {shlex.quote(a.remote)}"
+            print(f"warning: {detail.split('. ')[0]}; list them: python3 scripts/perun_doctor.py --branches{where}")
+        return 0
     rows = check(repo, home)
     print(verdict(rows, repo), "\n", sep="")
     show(rows)

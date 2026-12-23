@@ -55,7 +55,7 @@ if [ -n "$RG" ]; then
   H=$T/h; run fh --full-history --base main; run hs --history --base HEAD~1
   [ "$(rows "$T/fh.out")" -ge 1 ]; chk $? "--full-history still scans the whole history"
   [ "$(rows "$T/hs.out")" = 0 ]; chk $? "--history BASE..HEAD range unchanged (secret commit is before BASE)"
-  # diff mode takes no history pass: rows carry no gitleaks-history tool
+  # a diff review scans the commits BASE..HEAD; the only one here removes the token, so it adds no row
   run diff --base HEAD~1; [ "$(rows "$T/diff.out")" = 0 ]; chk $? "diff mode: no gitleaks-history rows"
 else echo "SKIP  --full history asserts: gitleaks not installed"
 fi

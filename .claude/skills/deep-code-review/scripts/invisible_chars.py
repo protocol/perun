@@ -7,8 +7,9 @@ Prints one TSV row per finding on stdout, flushed per row: `file<TAB>line<TAB>ru
 (NUL and other C0 controls except tab, LF, CR, FF), `hidden-unicode` (bidi overrides, zero-width, tag and variation-selector
 characters; ZWJ/ZWNJ/VS16 only beside ASCII so emoji and Persian text stay clean; tag characters inside a flag emoji
 sequence are part of the glyph and skipped; a file NAME is scanned too, at line 0) or `not-checked` (surface this scan did not
-cover), and a message carrying the codepoint and 1-based column. At most 20 findings per rule and file then one count row, and
-at most 200 rows in all, then one `not-checked` row and the scan stops. Only the first 2 MB of a file is read; a larger file adds a
+cover), and a message carrying the codepoint and 1-based column. Hidden characters are grouped, one row per line (see hidden_hits). At most 20 findings per rule and file (hidden-unicode: 20 lines with a direction
+control, tag or supplementary variation selector plus 20 others) then one count row, and
+at most 400 rows in all, then one `not-checked` row and the scan stops. Only the first 2 MB of a file is read; a larger file adds a
 `partially scanned` row; a symlink or a non-regular path (a submodule folder) is skipped without a row, and a regular file that cannot be opened or read adds an `unreadable: <reason>` row. Path-based leniency (callers that want none, like audit_skills.py, use control_findings and
 HIDDEN directly): locale files (.po .arb .xlf .xliff .properties .strings, or under locales/ i18n/ l10n/) report only bidi
 overrides and isolates, not RLM/LRM/embeds/ZWSP; prose and data files (.md .mdx .txt .rst .json .toml .yaml .yml)
@@ -51,10 +52,11 @@ TEXT_EXT = frozenset((".py .pyi .js .jsx .mjs .cjs .ts .tsx .vue .svelte .json .
 LOCALE_EXT = frozenset(".po .arb .xlf .xliff .properties .strings".split())
 LOCALE_DIR = re.compile(r"(^|/)(locales?|i18n|l10n)/", re.I)
 ESC_EXT = frozenset(".snap .golden .ansi .log".split())
+PRIORITY = re.compile("[\u202a-\u202e\u2066-\u2069\U000e0000-\U000e007f\U000e0100-\U000e01ef]")  # reorders what a reviewer reads, or spells hidden text: listed first
 MAX_CTRL = 20  # per rule and file; the rest is counted in one summary row, never dropped silently
 MORE_CAP = 10000  # counting the rest stops here ("10000+ more")
 MAX_READ = 2 << 20  # bytes read per file; the rest is reported as not scanned
-MAX_ROWS = 200  # per run
+MAX_ROWS = 400  # per run; one file gives at most twice the hidden rows it gave before lines had two limits, so twice the earlier 200
 
 
 def char_hits(text, rx, what):
@@ -75,8 +77,33 @@ def unflag(text):
 
 
 def hidden_hits(text, rx=HIDDEN):
-    """char_hits for hidden characters outside flag emoji sequences. Pure; no I/O."""
-    return char_hits(unflag(text), rx, "hidden character")
+    """[(line, message)] for hidden characters outside flag emoji sequences, one row per line. One character reads `hidden character U+XXXX at col N`;
+    more read `K hidden characters on this line (U+XXXX, ...), first at col N`, naming every distinct code point. Lines holding a direction embed,
+    override, isolate or tag character (PRIORITY) come first; they and the other lines each list at most MAX_CTRL lines, then one
+    `N more hidden characters not listed` row (N characters, counted up to MORE_CAP per group). Pure; no I/O."""
+    text = unflag(text).replace("\r\n", "\n").replace("\r", "\n")
+    out, rest = ([], []), [0, 0]
+    at = 0
+    for line, s in enumerate(text.split("\n"), 1):
+        it = rx.finditer(text, at, at + len(s) + 1)  # the whole text, not `s`: HIDDEN looks behind and ahead
+        first = next(it, None)
+        if first:
+            cps, k = {first.group(): None}, 1
+            for m in it:
+                cps[m.group()] = None
+                k += 1
+            g = 0 if any(PRIORITY.match(c) for c in cps) else 1
+            if len(out[g]) < MAX_CTRL:
+                col = first.start() - at + 1
+                names = ", ".join("U+%04X" % ord(c) for c in cps)
+                out[g].append((line, "hidden character %s at col %d" % (names, col) if k == 1 else "%d hidden characters on this line (%s), first at col %d" % (k, names, col)))
+            else:
+                rest[g] += k
+        at += len(s) + 1
+    for g in (0, 1):
+        if rest[g]:
+            out[g].append((out[g][-1][0], "%d%s more hidden characters not listed" % (min(rest[g], MORE_CAP), "+" * (rest[g] > MORE_CAP))))
+    return out[0] + out[1]
 
 
 def decode(raw):
@@ -131,7 +158,7 @@ def main():
     for rel in sys.stdin.read().split("\n"):  # not splitlines(): it also splits on U+2028, U+0085, \x1c-\x1e, which a file name may hold
         if not rel:
             continue
-        rows = [(0, "hidden-unicode", m.replace("hidden character", "hidden character in file name")) for _, m in hidden_hits(rel)[:1]]
+        rows = [(0, "hidden-unicode", m.replace("hidden character", "hidden character in file name")) for _, m in char_hits(unflag(rel), HIDDEN, "hidden character")[:1]]
         # skip a symlink or a non-regular path (a submodule folder, a dangling link) like committed_personal_data.py; scan_file ignores a binary extension, so skip the read and the partial row
         if os.path.isfile(rel) and not os.path.islink(rel) and os.path.splitext(rel)[1].lower() not in BINARY_EXT:
             try:
