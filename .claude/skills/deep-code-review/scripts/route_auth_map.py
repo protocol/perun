@@ -3,7 +3,7 @@
 
 Read this when you review an API surface for missing authentication or run the anonymous GET sweep in security-appsec.md: a handler that
 mutates state and never touches an identity check is reachable by anyone, and generic linters do not see it. Run
-`python3 -I route_auth_map.py DIR` (add `--privileged` to list privileged routes guarded by authentication alone, with no role, permission or admin check in the handler: admin path segments, role or permission changes, PUT/PATCH/DELETE on `/users/:id` and kin; the same run prints `OWN:` rows, authenticated NestJS writes by client-sent id or of a client-sent owner id whose member and called service method never compare the requester to the owner, and `OWN-CHECKED:` rows naming the check read where they do, see ownership(), and a `NOT-CHECKED:` row per file whose route-like decorator gave no route (the handlers under such decorators were not judged; other routes in the file were), then `MASS:` / `MASS-CHECKED:` rows (client body reaches an ORM write with a privileged field and no strip or pick, CWE-915), `IDMIX:` rows (access check on the path id, write `where` on a body id) and `CHILD:` rows (child row parent key from the body, no tie to the path parent), see authz_leads(); add `--paths` to list the GET and ANY routes, one per line, or `--all` to list every route and method as `METHOD /path file:line`). A row is a lead to verify, and SILENCE IS NOT PROOF
+`python3 -I route_auth_map.py DIR` (add `--each` for one row per handler instead of one per wrapper, guard or read group; add `--privileged` to list privileged routes guarded by authentication alone, with no role, permission or admin check in the handler: admin path segments, role or permission changes, PUT/PATCH/DELETE on `/users/:id` and kin; the same run prints `OWN:` rows, authenticated NestJS writes by client-sent id or of a client-sent owner id whose member and called service method never compare the requester to the owner, and `OWN-CHECKED:` rows naming the check read where they do, see ownership(), and a `NOT-CHECKED:` row per file whose route-like decorator gave no route (the handlers under such decorators were not judged; other routes in the file were), then `MASS:` / `MASS-CHECKED:` rows (client body reaches an ORM write with a privileged field and no strip or pick, CWE-915), `IDMIX:` rows (access check on the path id, write `where` on a body id) and `CHILD:` rows (child row parent key from the body, no tie to the path parent), see authz_leads(); add `--paths` to list the GET and ANY routes, one per line, or `--all` to list every route and method as `METHOD /path file:line`). A row is a lead to verify, and SILENCE IS NOT PROOF
 OF AUTHENTICATION: the scan only sees the call shapes listed below.
 
 1. Inventory every handler: Next.js app/**/route.(ts|tsx|js|jsx|mjs) exported GET/POST/PUT/PATCH/DELETE (function, const, destructured or re-exported),
@@ -1676,7 +1676,7 @@ def cl(s):
 
 
 def main(argv):
-    a = [x for x in argv[1:] if x not in ("--paths", "--all", "--privileged")]
+    a = [x for x in argv[1:] if x not in ("--paths", "--all", "--privileged", "--each")]
     if len(a) != 1 or not os.path.isdir(a[0]) or len({"--paths", "--all", "--privileged"} & set(argv[1:])) > 1:
         print("usage: route_auth_map.py [--paths | --all | --privileged] DIR", file=sys.stderr); return 2
     if {"--paths", "--all"} & set(argv[1:]):
@@ -1717,9 +1717,9 @@ def main(argv):
         sev = "MED" if h and h[0] != "wrapper" else "HIGH" if (r[4] == "none" or r[4] == "presence-check" and (r[0], r[1]) not in FWDROWS) and any(x != "GET" and (x not in ("HEAD", "OPTIONS") or (r[0], r[1]) not in NESTSAFE) for x in r[2].split("|")) else "MED" if r[:3] in IDREAD else "INFO"
         out.append((r, sev))
         key = h or (("read", r[0]) if sev == "MED" else None)
-        if key: groups.setdefault(key, []).append((r, sev))
+        if key: groups.setdefault((*key, *r[:4]) if "--each" in argv else key, []).append((r, sev))
         else: text.append((r[0], r[1], "%s: %s %s auth=%s" % (sev, r[2], r[3], r[4])))
-    for (kind, name), g in groups.items():
+    for (kind, name, *_), g in groups.items():
         sev = next(s for s in ("HIGH", "MED", "INFO") if any(y == s for _, y in g))
         r, n, first = g[0][0], len(g), ", ".join("%s:%d" % x[:2] for x, _ in g[:3])
         why = ("behind imported wrapper %s, not followed: check it once" % name if kind == "wrapper" else
