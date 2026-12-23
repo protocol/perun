@@ -9,6 +9,7 @@ For a diff or pull request, use Claude Code's `/code-review`: it found more of t
 repository, or for its security, data, CI and privacy checklists. It has no measured lead there yet
 ([does it work?](#does-it-work)). Commands for each task: [getting started](docs/getting-started.md#commands-by-task).
 What comes next: [roadmap](docs/roadmap.md).
+Deciding for a team? Read [Perun for leaders](docs/for-leaders.md).
 
 **Install as a Claude Code plugin (fastest, no download):**
 
@@ -70,15 +71,15 @@ Inbound webhook accepts unsigned body
 
 ## Does it work?
 
-`claude-sonnet-5-5` unless noted. Perun misses about half the bugs; keep people reviewing.
+Claude models, `claude-sonnet-5-5` unless noted. Perun missed about 20 to 70% of known bugs, depending on the test; keep people reviewing.
 
-- **Against a plain prompt, a borderline gain.** 39 cases: recall 0.487 against 0.385 (+0.103, interval 0.000 to +0.231). [Tables](.claude/skills/deep-code-review/scripts/fixtures/bench-results.md)
+- **Against a plain prompt, no clear recall gain.** 22 cases: 0.591 each; precision 0.824 against 0.619. [Tables](.claude/skills/deep-code-review/scripts/fixtures/bench-results.md)
 - **Against `/code-review`, it loses strict recall (2026-12-07).** 22 cases: 0.591 against 0.818 (-0.227, interval -0.409 to -0.045); precision, F1 tie.
 - **Whole-repository audit: not a win.** 46 known flaws, blind, `claude-sonnet-5-6` (exploratory, not preregistered): Perun 37, plain review 38. [Scoreboard](docs/scoreboard.md)
-- **Ties.** On `claude-opus-5-5`, F1 0.777 against 0.772 for a plain prompt (interval -0.051 to +0.061). With tools, 50 cases: 0.601 against 0.563 (interval -0.006 to +0.086). Against three other review skills, 37 cases: 0.442 against 0.430, 0.451 and 0.422. [Rivals](docs/perun-vs-rivals.md#review-results-first-published-in-the-readme), [matrix](docs/capability-matrix.md)
-- **A caught bug costs more.** 22 patch-only cases: $0.093 per caught bug (review calls only) against $0.030 for the Anthropic toolkit reviewer, 3.1 times. False alarms per case were the same (0.50). [Cost](docs/review-cost-per-recall.md).
+- **Ties.** On `claude-opus-5-5`, F1 0.777 against 0.772 plain (interval -0.051 to +0.061). With tools, 50 cases: 0.601 against 0.563 (interval -0.006 to +0.086). Three other review skills, 37 cases: 0.442 against 0.430, 0.451 and 0.422. [Rivals](docs/perun-vs-rivals.md#review-results-first-published-in-the-readme), [matrix](docs/capability-matrix.md)
+- **A caught bug costs more.** 22 patch-only cases: $0.093 per caught bug (review calls only) against $0.030 for the Anthropic toolkit reviewer, 3.1 times. False alarms per case: equal (0.50). [Cost](docs/review-cost-per-recall.md).
 - **Large changes need spend.** 78 ranges: one pass found 31% with or without Perun; five passes 47%, chunked 46%, both 58%. [Details](docs/perun-vs-rivals.md#review-results-first-published-in-the-readme).
-- **Tokens and safety.** Instructions read before each review shrank by [19%](CHANGELOG.md). Time saved, money saved and the sandbox advice's effect are not measured.
+- **Tokens and safety.** Instructions read before each review shrank by [19%](CHANGELOG.md). Time and money saved, and the sandbox advice's effect, are unmeasured.
 
 ## Other hosts and install.sh
 
@@ -125,7 +126,7 @@ Before you trust a skill you did not write, run
 ## Who it's for
 
 - **Engineers:** a repeatable review of a file, a branch or a whole project, with evidence for every problem.
-- **Team leads:** a ranked report you can check, plus a pilot plan ([team install](docs/team-install.md)). Time and money saved are unmeasured, so none is claimed; estimate them with the formula and three-step pilot in [Perun for leaders](docs/for-leaders.md).
+- **Team leads:** a ranked report you can check, and a [team-wide plugin install](docs/team-install.md). Time and money saved are unmeasured, so none is claimed; estimate them with the formula and [three-step pilot](docs/for-leaders.md#three-step-pilot) in [Perun for leaders](docs/for-leaders.md).
 - **Non-technical teams:** no licence fee ([MIT](LICENSE)), only your AI usage cost, and a plain-English summary of risks and decisions.
 
 ## About the name

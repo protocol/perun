@@ -27,6 +27,7 @@ change. Read it first; the essentials are only summarized here.
   have no Semgrep, so a live check there prints `SKIP` and passes. Also add a case under
   `bench/class-seeds/cases.d/`, or put the line `# semgrep-live-test` into your test: the `real-hub` job runs
   every marked test through [`scripts/semgrep-live-tests.sh`](scripts/semgrep-live-tests.sh).
+  A marked test must also, with `REQUIRE_SEMGREP=1` and no semgrep, exit nonzero and print `REQUIRE_SEMGREP`.
 
 Optional: `python3 scripts/mutation_safety.py [heavy_gate|perun_policy|secret_scan] --python <venv python with mutmut>` reruns the mutation score for the safety scripts in a scratch tree (CI does not run it; `destructive_guard` is not scored).
 
@@ -66,6 +67,10 @@ Parallel lanes must not bump the version: each one claims "main + 1" and all but
   lockstep set, folds the fragments into `CHANGELOG.md`, regenerates, and commits. Push and merge as
   usual. A lane that lands second re-runs the same command: no hand rebump, no force-push.
 - **Batch:** when several pull requests are ready, run it only on the last one. A version stamp needs no pull request of its own.
+- **Branches:** push a branch only together with its pull request (registering a benchmark, below, is the one exception).
+- **Registering a benchmark** before its run: push a branch with the frozen files, tag the same commit `prereg/<name>`, push the
+  tag, then delete the branch. Do not give the branch the name of the tag: git refuses to push a name that is both. Put `@@` into made-up keys that look real, or GitHub refuses the push. GitHub's activity view records when a branch was pushed; its documentation lists no tag pushes.
+  Many branches named in older benchmark records are now tags `archive/<name>`; not every one was kept.
 - **PR body:** one `Closes #N` line per issue. `Closes #a, #b` closes only `#a`.
 - **Check:** `bash scripts/test-land-release.sh` lands two fragment branches back-to-back.
 
@@ -89,7 +94,7 @@ If a published row turns out to be false, correct that release page and its part
 | Shipped | [Releases](https://github.com/protocol/perun/releases) and [`CHANGELOG.md`](CHANGELOG.md). |
 | Decisions | [`docs/decisions.md`](docs/decisions.md). |
 | Numbers | [`docs/scoreboard.md`](docs/scoreboard.md), generated. The raw benchmark runs are at the tags `v1.697.0` and `v1.698.0`. |
-| Evidence | The tags `archive/*` and `g1-frozen/*`. |
+| Evidence | The tags `archive/*`, `g1-frozen/*` and, for new benchmarks, `prereg/*`. |
 | A security problem in Perun | A private report, as [`SECURITY.md`](SECURITY.md) says. An issue only if the problem is already public. |
 | Findings about other repositories | Never here. |
 
@@ -109,10 +114,13 @@ for d in .claude/skills/*/; do bash scripts/ci-gates.sh routing --max-bytes 2400
 bash scripts/ci-gates.sh version .
 bash scripts/ci-gates.sh privacy --banlist .banlist.txt .
 bash scripts/ci-gates.sh enumeration .
+bash scripts/regen-unlanded.sh "$(git merge-base HEAD origin/main)"   # rebuilds derived files as CI does; do not commit them
 bash scripts/ci-gates.sh size --config scripts/size-budgets.tsv .
 python3 scripts/eval_predicates.py --selftest
 bash -n install.sh
 ```
+
+Before you commit, restore the rebuilt files: `git restore SHA256SUMS scripts/size-budgets.tsv '*INDEX*.md'`.
 
 Green gates, the definition of done in `CLAUDE.md` satisfied, and a one-line note
 of what you verified in the PR body. Each skill `description` must be ≤1024

@@ -14,6 +14,8 @@
 
 The gitleaks and banlist rows are recomputed by `score.py` on every run; the three gate rows at other commits are historical and cannot be recomputed from this tree.
 
+Two commits in the blind-rows table are not on GitHub. 607661844: the host refused its tag `archive/land/secret-precision` because its files hold made-up keys that look real. f4e6b4bf3: no tag or branch kept it.
+
 **In-sample after row (this change).**
 
 | System | Leaks found (60) | Decoys flagged (60) |

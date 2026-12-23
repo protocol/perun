@@ -132,6 +132,11 @@ def main():
         check(open(log).read() == "offline=1\n", "token set: review_checks lacks REVIEW_OFFLINE=1")
         drive(t, "acme/solo\n", dict(env, ORG_AUDIT_REVIEW_CHECKS=off), "k")
         check(open(log).read() == "offline=unset\n", "no token: REVIEW_OFFLINE set")
+        # a "not-checked" row is not a finding, so the summary does not count it
+        nco = os.path.join(t, "nc.sh")
+        open(nco, "w").write('#!/usr/bin/env bash\necho \'[{"rule":"not-checked","message":"m","tool":"t"}]\'\n')
+        _, _, rows = drive(t, "acme/solo\n", dict(env, ORG_AUDIT_REVIEW_CHECKS=nco), "l")
+        check(rows["acme/solo"][2:] == ["0", "t (m)"], f"not-checked row counted as a finding: {rows['acme/solo']}")
     print(f"Tests: {N[0]}/{N[0]}")
 
 

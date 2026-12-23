@@ -191,7 +191,7 @@ def main():
             with open(os.path.join(a.out, fn), "w") as f:
                 f.write(text)
             partial += bool(part)
-            lines.append(f"{repo}\t{'PARTIAL' if part else 'OK'}\t{len(rows)}\t" + ("; ".join(nc) or "-"))
+            lines.append(f"{repo}\t{'PARTIAL' if part else 'OK'}\t{sum(r.get('rule') != 'not-checked' for r in rows)}\t" + ("; ".join(nc) or "-"))
         except (RuntimeError, subprocess.TimeoutExpired, OSError) as e:
             failed += 1
             msg = str(e).replace(chr(9), ' ').replace(chr(10), ' ')

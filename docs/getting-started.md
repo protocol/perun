@@ -72,7 +72,8 @@ above, because a plugin install keeps these files in its own folder. Rows marked
 |---|---|---|
 | Review a diff or pull request | `/code-review` in Claude Code; elsewhere `run a deep code review DIFF origin/main` | Findings with severity, file and line |
 | Audit a whole repository | `run a deep code review FULL` | A ranked report that also names what was not checked |
-| Run the scanners without an agent | `bash .claude/skills/deep-code-review/scripts/review_checks.sh --repo . --full` | Findings of every installed scanner; missing scanners are named. Looks up dependency names online unless `REVIEW_OFFLINE=1` is set |
+| Review every pull request on GitHub | [set up the workflow](for-fleets.md#what---with-gates-writes) | One plain Claude review comment per pull request (the skill's checks are not loaded); it never blocks a merge |
+| Run the scanners without an agent | `bash .claude/skills/deep-code-review/scripts/review_checks.sh --repo . --full` | Findings of every installed scanner; missing scanners are named. Rows under `.claude/skills/deep-code-review/` are in Perun's own installed copy, not your code. Looks up dependency names online unless `REVIEW_OFFLINE=1` is set |
 | Check dependencies for known holes | `bash .claude/skills/deep-code-review/scripts/supply_chain_check.sh --online .` | One result per check; a missing tool counts as incomplete. `--online` sends package names and versions to api.osv.dev |
 | See which routes have no sign-in check | `python3 -I .claude/skills/deep-code-review/scripts/route_auth_map.py .` | One line per route with the check it found |
 | Check a GitHub repository's settings | `python3 .claude/skills/agentic-delivery/scripts/repo_settings_audit.py OWNER/NAME` (delivery) | One row per weak setting; some need an administrator's token |
@@ -183,7 +184,7 @@ and differ, and exits `0` when they match or it can't check. `main` can be ahead
 of the latest release tag, so a mismatch right after a pinned install is
 expected.
 
-**Remove:** run `python3 scripts/perun_uninstall.py <repo>` (dry run), then add `--apply`; it undoes
+**Remove:** for the plugin, `claude plugin uninstall perun@perun`. For a script install, run `python3 scripts/perun_uninstall.py <repo>` (dry run), then add `--apply`; it undoes
 everything the install recorded. By hand instead: delete the skill folders it created under `.claude/skills/`,
 `.cursor/skills/`, `.agents/skills/` (and any extra host roots), and delete the
 `<!-- deep-code-review:begin -->` … `<!-- deep-code-review:end -->` block from

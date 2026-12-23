@@ -17,15 +17,18 @@ What Perun is: [the README](../README.md). Basic install:
 | `.githooks/pre-push` | Reruns your fast lint + unit tier (`DCR_PREPUSH_CMD`) before each push. Off until you run `git config core.hooksPath .githooks`. |
 
 Separately opt-in, never written by `install.sh`: PR-native review through
-`.claude/skills/deep-code-review/templates/perun-review.yml`. To set it up:
+`.claude/skills/deep-code-review/templates/perun-review.yml`. It posts one plain Claude review comment per pull
+request (the skill's checks are not loaded). To set it up:
 
 1. Install the skill with `install.sh` (a plugin install is not enough). To pin a
    version, install from that release tag. Reviews use the copy on the base branch.
-2. Commit a non-empty `.banlist.txt`.
-3. Add the `ANTHROPIC_API_KEY` repository secret.
+2. Commit a non-empty `.banlist.txt`: one regular expression per line for text the comment must never show,
+   generic patterns only (the file is committed, never real names), for example `AKIA[0-9A-Z]{16}`.
+3. Add the `ANTHROPIC_API_KEY` repository secret (a billed Anthropic API account).
 4. Copy the template to `.github/workflows/perun-review.yml` and set
-   `CLAUDE_CODE_VERSION` to an exact version, 2.1.257 or later.
-5. Merge all of this into `main` before you expect a review.
+   `CLAUDE_CODE_VERSION` to an exact version, 2.1.257 or later. If your default branch is not
+   `main`, change `branches:` too.
+5. Merge all of this into `main` (or your default branch) before you expect a review.
 
 Each push is one paid run, stopped at `DCR_MAX_BUDGET_USD` (2 USD). That cap does
 not cover GitHub Actions minutes. Drafts, forks, Dependabot and other base

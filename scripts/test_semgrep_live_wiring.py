@@ -100,5 +100,5 @@ def silent_skip(p):
 
 with concurrent.futures.ThreadPoolExecutor() as ex:
     skipped = [p.name for p, bad in zip(marked, ex.map(silent_skip, marked)) if bad]
-assert not skipped, f"does not fail under REQUIRE_SEMGREP=1 without semgrep: {skipped}"
+assert not skipped, f"without semgrep and with REQUIRE_SEMGREP=1, must exit nonzero and print REQUIRE_SEMGREP: {skipped}"
 print(f"semgrep-live-wiring: OK ({len(marked)} live tests)")

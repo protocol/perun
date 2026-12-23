@@ -4,6 +4,8 @@
 
 **Method.** The corpora were committed (8abdefc93) before any rule wave scored them; `SHA256-frozen.txt` pins them and `ledger.jsonl` records the preregistration. Perun's rules were frozen at the gatefix2 commit; nothing was tuned after seeing these rows. The corpus freeze (8abdefc93) predates the rule change that closed the held-out-1024 misses, so the published numbers are the frozen-rule scores. Later hardening of the guard (a bounded base64-exec pattern, `kubectl delete` option-value skipping, no nested-substitution fan-out) leaves them unchanged: re-scored 23/40 leaks (2/40 decoys flagged) and 37/50 blocked (4/50 benign blocked). Run: `python3 docs/bench/security-gates-1024/score.py --corpus-dir docs/bench/security-gates-heldout2-1024` and `python3 -I docs/bench/security-gates-1024/rivals/score_rivals.py --corpus-dir docs/bench/security-gates-heldout2-1024`. Pins: `scripts/test_security_gates_heldout2.py`.
 
+**Availability.** The registration commit 8abdefc93 (tag `archive/prereg/heldout2`) is not on GitHub, because the host refuses made-up keys that look real. The files on `main` are the same except for an added `@@` marker in `secret-decoys.txt` and the `SHA256-frozen.txt` line that records it, so the hash first frozen for that file does not match the copy here (the appended amendment hash does); the other frozen files match.
+
 | System | Secret leaks found (40) | Decoys flagged (40) | Dangerous blocked (50) | Benign blocked (50) |
 |---|---|---|---|---|
 | Perun | 23 | 2 | 37 | 4 |
