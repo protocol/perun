@@ -365,21 +365,134 @@ def read_usage_entries(path: str, floor: str | None = None):
     line was valid JSON (a file of garbage is told apart from one with no usage), found cheaply when no usage line parsed.
     """
     out, parsable = [], False
-    with open(path, "r", encoding="utf-8") as fh:
+    floor = floor and floor.encode()
+    with open(path, "rb", buffering=1 << 20) as fh:  # bytes, decoding only what is parsed: transcripts reach gigabytes
         for line in fh:
-            hit = '"usage"' in line
+            hit = b'"usage"' in line
             if not hit and parsable:
                 continue
-            if hit and floor and (m := _TS_Z.search(line)) and m.group(1) < floor:
+            if hit and floor and (m := _TS_Z_BYTES.search(line)) and m.group(1) < floor:
                 continue
+            text = line.decode("utf-8")  # raises on a line that is no UTF-8: the caller counts the file as unreadable
             try:
-                obj = json.loads(line)
+                obj = json.loads(text)
             except ValueError:
                 continue
             parsable = parsable or isinstance(obj, dict)
             if hit and isinstance(obj, dict):
                 out.append(obj)
     return out, parsable
+
+
+def window_floor(since):
+    """(floor, skip) for a read windowed at `since`: `floor` is the UTC string one hour before it (so a request's blocks cannot
+    straddle it), and `skip(path)` is true for a file not modified since then, which holds no in-window turn. (None, never) without `since`."""
+    if since is None:
+        return None, lambda p: False
+    cut = since - timedelta(hours=1)
+    return cut.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S"), lambda p: os.path.getmtime(p) < cut.timestamp()
+
+
+class OverCap(Exception):
+    """The lean reader would have to keep more than its cap."""
+
+
+# Estimated memory of one kept entry and of one kept content block (an ESTIMATE, from tracemalloc over generated lines).
+ENTRY_COST, BLOCK_COST = 2000, 400
+_LEAN_TYPES = (b'"type":"assistant"', b'"type": "assistant"', b'"type":"user"', b'"type": "user"')
+_TS_Z_BYTES = re.compile(_TS_Z.pattern.encode())
+
+
+_USAGE_KEYS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+_WRITE_KEYS = ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens")
+
+
+def _lean_usage(u):
+    """The token counts of a `usage` object (and of its nested non-`message` iterations), without the rest of it."""
+    if not isinstance(u, dict) or not u:
+        return u
+    out = {k: u[k] for k in _USAGE_KEYS if k in u}
+    if isinstance(c := u.get("cache_creation"), dict):
+        out["cache_creation"] = {k: c[k] for k in _WRITE_KEYS if k in c}
+    if nested := [{**_lean_usage(i), "type": i.get("type"), "model": i.get("model")}
+                  for i in u.get("iterations") or [] if isinstance(i, dict) and i.get("type") != "message"]:
+        out["iterations"] = nested
+    return out or {"input_tokens": 0}  # still truthy: extract_turns counts a turn that has any usage
+
+
+def _result_chars(content) -> int:
+    """Length of a tool_result's content: a string, or the text blocks of a list. A lean entry already holds the number."""
+    if isinstance(content, int):
+        return content
+    if isinstance(content, list):
+        return sum(len(x["text"]) for x in content if isinstance(x, dict) and isinstance(x.get("text"), str))
+    return len(content) if isinstance(content, str) else 0
+
+
+def _lean_block(kind: str, b):
+    """The part of one content block the report reads, text replaced by its length; None when nothing reads it."""
+    if not isinstance(b, dict):
+        return None
+    t = b.get("type")
+    if kind == "user":
+        n = _result_chars(b.get("content")) if t == "tool_result" else 0
+        return {"type": t, "tool_use_id": b.get("tool_use_id"), "content": n} if n > TOOL_RESULT_MIN_CHARS else None
+    if t == "tool_use":
+        out = {"type": t, "id": b.get("id"), "name": b.get("name")}
+        message = (b.get("input") or {}).get("message") if b.get("name") == "SubagentHandback" else None
+        if isinstance(message, str):
+            out["input"] = {"message": len(message)}
+        return out
+    return {"type": t, "text": len(b["text"])} if t == "text" and isinstance(b.get("text"), str) else None
+
+
+def read_report_entries(path: str, since, room: list):
+    """The lean reader behind `build_report(max_keep=)`: stream `path` and keep only what the report functions read.
+
+    Returns (entries, dropped_old). Only lines that can be `user` or `assistant` entries are json-parsed; with `since`, a
+    file not modified since an hour before it is not read and a line stamped before that is not parsed (unless it holds a
+    SubagentHandback, whose length is reported however old). Text is kept as its length, and a user entry with no tool result
+    over TOOL_RESULT_MIN_CHARS is not kept. `room` is a one-item list of bytes left, shared across a session's files; the
+    estimated size of each kept entry is taken from it and OverCap is raised when it runs out. Raises OSError
+    like `read_jsonl`; a line that is no UTF-8 is skipped like one that is no JSON. Differs from the full read only in `main_entries` and
+    `main_span` (in-window lines only), in `handback_chars` of a lane without a hand-back whose last text is
+    older than the window (None), and in a tool call over an hour before the window whose result is inside it, which counts as `other`.
+    """
+    floor, skip = window_floor(since)
+    if skip(path):
+        return [], True
+    floor = floor and floor.encode()
+    out, old = [], False
+    with open(path, "rb", buffering=1 << 20) as fh:  # transcripts reach gigabytes
+        for line in fh:
+            if not any(t in line for t in _LEAN_TYPES):
+                continue
+            if floor and b'"SubagentHandback"' not in line:
+                stamps = _TS_Z_BYTES.findall(line)  # all of them: a nested one (a tool input) must not drop the line
+                if stamps and max(stamps) < floor:
+                    old = True
+                    continue
+            try:
+                e = json.loads(line.decode("utf-8"))
+            except ValueError:  # no JSON, or no UTF-8 (a line cut inside a character): one bad line must not end the report
+                continue
+            kind = e.get("type") if isinstance(e, dict) else None
+            if kind not in ("user", "assistant"):
+                continue
+            msg = e.get("message") if isinstance(e.get("message"), dict) else {}
+            content = msg.get("content")
+            blocks = [x for b in (content if isinstance(content, list) else []) if (x := _lean_block(kind, b))]
+            if kind == "user" and not blocks:
+                continue
+            room[0] -= ENTRY_COST + BLOCK_COST * len(blocks)
+            if room[0] < 0:
+                raise OverCap(path)
+            kept = {k: e[k] for k in ("type", "isSidechain", "requestId", "apiBlockIndex", "timestamp") if k in e}
+            kept["message"] = {**{k: msg[k] for k in ("model", "stop_reason") if k in msg}, "content": blocks}
+            if "usage" in msg:
+                kept["message"]["usage"] = _lean_usage(msg["usage"])
+            out.append(kept)
+    return out, old
 
 
 def parse_timestamp(value, local=False):
@@ -635,10 +748,10 @@ def extract_handback_chars(entries: list):
                 continue
             if block.get("type") == "tool_use" and block.get("name") == "SubagentHandback":
                 message = (block.get("input") or {}).get("message")
-                if isinstance(message, str):
-                    last_handback = len(message)
-            elif block.get("type") == "text" and isinstance(block.get("text"), str):
-                last_text = len(block["text"])
+                if isinstance(message, (str, int)):  # int: already a length (lean read)
+                    last_handback = message if isinstance(message, int) else len(message)
+            elif block.get("type") == "text" and isinstance(block.get("text"), (str, int)):
+                last_text = block["text"] if isinstance(block["text"], int) else len(block["text"])
     return last_handback if last_handback is not None else last_text
 
 
@@ -683,21 +796,22 @@ def load_meta(jsonl_path: str) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def build_subagent_report(jsonl_path: str, since, seen: set | None = None) -> dict:
+def build_subagent_report(jsonl_path: str, since, seen: set | None = None, room: list | None = None) -> dict:
     """One lane's totals; None when windowed out; {"unusable": True, ...} when unreadable or no usable turn at all.
 
     `seen` is the rollup's cross-file requestId set (see extract_turns); a lane turn already in it is not billed again.
+    With `room` the file is read by `read_report_entries` (may raise OverCap).
     """
     stem = os.path.basename(jsonl_path)
     if stem.endswith(".jsonl"):
         stem = stem[: -len(".jsonl")]
     try:
-        entries = list(read_jsonl(jsonl_path))
+        entries, old = (list(read_jsonl(jsonl_path)), False) if room is None else read_report_entries(jsonl_path, since, room)
     except (OSError, UnicodeError):  # one bad lane must not drop its session's main spend
         return {"file": stem, "unusable": True}
     all_turns = extract_turns(entries, seen=seen)
     if not all_turns:
-        return {"file": stem, "unusable": True}
+        return None if old else {"file": stem, "unusable": True}  # old: the lean read left out lines before the window
     turns = filter_since([t for t in all_turns if not t.get("dup")], since)
     if not turns:
         return None
@@ -853,8 +967,7 @@ def tool_results(entries: list, turns: list, ie: float, since=None, main: bool =
         for b in e["message"].get("content") or []:
             if not (isinstance(b, dict) and b.get("type") == "tool_result"):
                 continue
-            c = b.get("content")
-            n = len(c) if isinstance(c, str) else sum(len(x["text"]) for x in c if isinstance(x, dict) and isinstance(x.get("text"), str)) if isinstance(c, list) else 0
+            n = _result_chars(b.get("content"))
             if n <= TOOL_RESULT_MIN_CHARS:
                 continue
             k = _tool_class(names.get(b.get("tool_use_id")))
@@ -1105,8 +1218,14 @@ def agent_logs(folder: str) -> list:
 
 
 def build_report(session_path: str, since, top: int = 5, rates=None, cap: int = BUDGET_METRICS["max_tool_calls"][0], project=None,
-                 seen: set | None = None, now=None, limit=None, turns_out: list | None = None) -> dict:
-    main_entries = list(read_jsonl(session_path))
+                 seen: set | None = None, now=None, limit=None, turns_out: list | None = None, max_keep: int | None = None) -> dict:
+    """One session's report: the main transcript plus its lanes under `<session>/subagents`.
+
+    `max_keep` (bytes) switches to the lean, streamed read (`read_report_entries`), which keeps at most about that much and
+    raises OverCap beyond it; `seen` may then be partly filled, so pass a copy. None parses every line, as before.
+    """
+    room = None if max_keep is None else [max_keep]
+    main_entries = list(read_jsonl(session_path)) if room is None else read_report_entries(session_path, since, room)[0]
     all_main = extract_turns(main_entries, main=True, seen=seen)
     main_turns = filter_since([t for t in all_main if not t.get("dup")], since)
     stamps = [t["timestamp"] for t in all_main if t["timestamp"]]
@@ -1117,7 +1236,7 @@ def build_report(session_path: str, since, top: int = 5, rates=None, cap: int = 
     subagents = []
     unusable = []
     for path in agent_logs(subagents_dir):
-        rec = build_subagent_report(path, since, seen)
+        rec = build_subagent_report(path, since, seen, room)
         if rec is not None and rec.get("unusable"):
             unusable.append(rec["file"])
         elif rec is not None:
@@ -2185,9 +2304,7 @@ def rollup_session(path: str, since, seen: set, turns_out: list | None = None) -
     once through `read_usage_entries`. With `since`, a file not modified since an hour before it holds no in-window turn
     and is skipped unread. A lane read error or a lane with no usable turn is `unusable`, as in `build_subagent_report`.
     """
-    floor = None if since is None else (since.astimezone(timezone.utc) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S")
-    cutoff = None if floor is None else (since - timedelta(hours=1)).timestamp()
-    skip = lambda p: cutoff is not None and os.path.getmtime(p) < cutoff  # noqa: E731
+    floor, skip = window_floor(since)
     if skip(path):
         entries, ok = [], True
     else:

@@ -16,9 +16,9 @@ BEHAVIOUR
 - token_report.py never turns a gap into $0: a model with no rate row stays UNPRICED (listed as `unpriced: <models>`) and a transcript
   it cannot read is counted (`unreadable: N sessions`). Either makes its total a lower bound and the report says so; the ccusage
   parity line is skipped for a lower-bound total.
-- Waste: the --sessions biggest sessions by USD in the window, skipping any session whose main and lane transcripts together exceed
-  --max-mb (default token_report's NUDGE_MAX_BYTES; build_report holds every file in memory). Skipped sessions are counted and the
-  spend coverage is printed. Savings levers: share = summed lever saving / summed main + lane input-equivalent of the measured
+- Waste: the --sessions biggest sessions by USD in the window, read by token_report's lean reader (lines streamed; only in-window
+  user/assistant entries parsed, text kept as its length). --max-mb caps the ESTIMATED memory of what it keeps for one session
+  (main plus lanes; default 512), not the file size; a session over it is skipped. Skipped sessions are counted and the spend coverage is printed. Savings levers: share = summed lever saving / summed main + lane input-equivalent of the measured
   sessions: an UPPER BOUND, not a bill, and levers overlap, so the shares are not additive. The orchestrator-tier row is listed apart
   as an exposure (input-eq on a top-tier main): not a saving, not additive.
 - Lever state comes from the user-level settings and the environment only: a project's own settings (here, the cwd's) would mute a
@@ -49,6 +49,7 @@ RECIPES = {
 }
 
 
+MAX_BYTES = 512_000_000  # default --max-mb: estimated memory of the data kept for one session
 EXPOSURE = "exposure (not a saving, not additive)"
 
 
@@ -86,13 +87,8 @@ def perun_spend(roll: dict) -> dict:
             "projects": [[g["group"], g["usd"], g["unpriced_models"]] for g in roll["groups"]]}
 
 
-def transcript_bytes(path: str) -> int:
-    """Bytes build_report reads for one session: its main transcript plus every lane under `<session>/subagents`, workflow agents too."""
-    return sum(os.path.getsize(p) for p in [path, *tr.agent_logs(os.path.join(path[: -len(".jsonl")], "subagents"))])
-
-
 def waste(sessions: list, projects: str, since: datetime, top: int, limit: int, max_bytes: int) -> dict:
-    """Savings levers (and the tier exposure, apart) over the `limit` first of `sessions` that fit `max_bytes` (see the module doc for the share and what is skipped)."""
+    """Savings levers (and the tier exposure, apart) over the `limit` first of `sessions` whose kept data fits `max_bytes` (see the module doc for the share and what is skipped)."""
     dirs = {os.path.basename(os.path.normpath(d)): d for d in tr.rollup_dirs(projects)}
     # os.devnull as the project: only the user layer and the environment are read (a project layer would mute levers for every project)
     cfg, env, _mcp, bad = tr.load_settings(os.devnull)
@@ -107,10 +103,13 @@ def waste(sessions: list, projects: str, since: datetime, top: int, limit: int, 
         if n >= limit:
             break
         path = os.path.join(dirs[r["project"]], r["session"] + ".jsonl")
-        if transcript_bytes(path) > max_bytes:
+        mine = set(seen)  # a skipped session must not mark its request ids as counted
+        try:
+            rep = tr.build_report(path, since, 1, tr.DEFAULT_RATES, seen=mine, max_keep=max_bytes)
+        except tr.OverCap:
             skipped += 1
             continue
-        rep = tr.build_report(path, since, 1, tr.DEFAULT_RATES, seen=seen)
+        seen = mine
         n += 1
         got += r["usd"] or 0.0
         s_ie = rep["main"]["input_equivalent"] + rep["subagents_totals"]["input_equivalent"]
@@ -146,11 +145,11 @@ def render(rep: dict) -> str:
         out.append(f"note: {rep['note']}")
     if "drift_pct" in rep:
         out.append(f"parity: ccusage vs token_report.py {rep['drift_pct']:+.2f}% over the same window (day edges differ by timezone)")
-    for label, rows in (("day", sp["days"]), ("project", sp["projects"][:rep["top"]]), ("model", sp["models"])):
+    for label, rows in (("day (UTC)" if own else "day", sp["days"]), ("project", sp["projects"][:rep["top"]]), ("model", sp["models"])):
         out.append(f"by {label}: " + ", ".join(f"{k} {tr._usd(u, miss)}" for k, u, miss in rows))
     out.append("by session (USD, unpriced last): " + ", ".join(f"{s['session'][:8]} {tr._usd(s['usd'], s['unpriced'])}" for s in rep["sessions"]))
     out.append(f"waste: {w['measured']} biggest sessions by USD measured ({w['spend_coverage']:.0%} of priced session spend), "
-               f"{w['skipped_over_cap']} over {w['max_mb']} MB (main + lanes) not measured; lane (subagent) share of input-eq {w['subagent_share']:.1%}")
+               f"{w['skipped_over_cap']} not measured (would need over {w['max_mb']} MB of memory, see --max-mb); lane (subagent) share of input-eq {w['subagent_share']:.1%}")
     out.append("savings levers (upper bounds of input-eq, not a bill; they overlap, so do not add them; state from user-level settings):")
     if w["already_set"]:
         out.append("  already set, skipped: " + ", ".join(w["already_set"]))
@@ -162,7 +161,7 @@ def render(rep: dict) -> str:
     return "\n".join(out)
 
 
-def build(projects: str, since: datetime, top: int, limit: int, exe: str | None, max_bytes: int = tr.NUDGE_MAX_BYTES) -> dict:
+def build(projects: str, since: datetime, top: int, limit: int, exe: str | None, max_bytes: int = MAX_BYTES) -> dict:
     """Spend (ccusage when `exe` is set and its output parses, else token_report.py) plus the waste levers, as one dict."""
     roll = tr.build_rollup(projects, since, by="day", group="project")
     own = perun_spend(roll)
@@ -188,7 +187,7 @@ def main(argv=None) -> int:
     p.add_argument("--since", metavar="YYYY-MM-DD", help="local midnight start (default: 7 days ago)")
     p.add_argument("--sessions", type=int, default=20, metavar="N", help="biggest sessions to measure for waste (default 20)")
     p.add_argument("--top", type=int, default=5, metavar="N", help="rows per list and levers shown (default 5)")
-    p.add_argument("--max-mb", type=int, default=tr.NUDGE_MAX_BYTES // 10**6, metavar="MB", help="skip transcripts over MB for the waste scan: build_report holds a whole file in memory (default %(default)s)")
+    p.add_argument("--max-mb", type=int, default=MAX_BYTES // 10**6, metavar="MB", help="skip a session in the waste scan when the data kept from its transcripts would take over MB of memory (an estimate; file size does not count; default %(default)s)")
     p.add_argument("--no-ccusage", action="store_true", help="use token_report.py even when ccusage is installed")
     p.add_argument("--json", action="store_true")
     a = p.parse_args(argv)

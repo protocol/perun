@@ -122,25 +122,30 @@ class Waste(TmpCase):
         w = report(self.projects, max_bytes=1)["waste"]
         self.assertEqual((w["measured"], w["skipped_over_cap"], w["levers"], w["exposure"], w["spend_coverage"]), (0, 1, [], None, 0.0))
 
-    def test_lane_bytes_count_toward_the_cap(self):
+    def kept(self, *files) -> int:
+        """Estimated bytes the lean reader keeps from `files`: what --max-mb is compared with."""
+        room = [10**9]
+        for f in files:
+            tr.read_report_entries(str(f), SINCE, room)
+        return 10**9 - room[0]
+
+    def test_lanes_count_toward_the_cap(self):
         main = Path(self.projects) / "p1/s1.jsonl"
-        total = main.stat().st_size + sum(f.stat().st_size for f in (Path(self.projects) / "p1/s1/subagents").glob("*.jsonl"))
-        self.assertGreater(total, main.stat().st_size)
-        self.assertEqual(hub.transcript_bytes(str(main)), total)
-        for cap, measured in ((total, 1), (total - 1, 0), (main.stat().st_size + 1, 0)):  # a cap on the main file alone would measure the last two
+        total = self.kept(main, *(Path(self.projects) / "p1/s1/subagents").glob("*.jsonl"))
+        self.assertGreater(total, self.kept(main))
+        for cap, measured in ((total, 1), (total - 1, 0), (self.kept(main) + 1, 0)):  # a cap on the main file alone would measure the last two
             self.assertEqual(report(self.projects, max_bytes=cap)["waste"]["measured"], measured, cap)
 
-    def test_workflow_agent_bytes_count_toward_the_cap(self):
-        main = Path(self.projects) / "p1/s1.jsonl"
-        before = hub.transcript_bytes(str(main))
-        run = Path(self.projects) / "p1/s1/subagents/workflows/wf_1"
+    def test_workflow_agents_count_toward_the_cap(self):
+        sdir = Path(self.projects) / "p1/s1"
+        before = self.kept(sdir.with_suffix(".jsonl"), *(sdir / "subagents").glob("*.jsonl"))
+        run = sdir / "subagents/workflows/wf_1"
         run.mkdir(parents=True)
         (run / "agent-w.jsonl").write_text(synth("claude-opus-5-5", 2, "w"))
         (run / "journal.jsonl").write_text("{}\n")  # build_report does not read it
-        total = before + (run / "agent-w.jsonl").stat().st_size
-        self.assertEqual(hub.transcript_bytes(str(main)), total)
-        w = report(self.projects, max_bytes=total - 1)["waste"]
-        self.assertEqual((w["measured"], w["skipped_over_cap"]), (0, 1))
+        total = before + self.kept(run / "agent-w.jsonl")
+        for cap, measured in ((total, 1), (total - 1, 0)):
+            self.assertEqual(report(self.projects, max_bytes=cap)["waste"]["measured"], measured, cap)
 
     def test_top_limits_levers(self):
         self.assertEqual(len(report(self.projects, top=2)["waste"]["levers"]), 2)
