@@ -1,0 +1,2 @@
+### Fixed
+- `perun.js.xss` no longer reports `res.send` of an object or array literal, or a `send` after a literal content type a browser cannot run (JSON, plain text, Markdown, CSV, an office document) was set on the same response. A handler that also names another, an unknown or a variable content type keeps its rows. Every other value, `JSON.stringify` and service answers included, is still reported.

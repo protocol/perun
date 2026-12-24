@@ -1111,8 +1111,69 @@ rules:
       - pattern: $E.innerHTML = $S
       - pattern: $E.outerHTML = $S
       - pattern: document.write($S)
-      - pattern: res.send($S)
-      - pattern: response.send($S)
+    - focus-metavariable: $S
+  # An object or array literal goes out as JSON, and a literal content type set earlier on the same response decides how a browser reads the body. ponytail: a string, a service answer included, is still reported; a type held in a variable, chained onto send or set in an outer helper is not read.
+  - patterns:
+    - pattern: $RES.send($S)
+    - metavariable-regex:
+        metavariable: $RES
+        regex: ^(?:res|response)$
+    - pattern-not: $RES.send({...})
+    - pattern-not: $RES.send([...])
+    - pattern-not-inside:
+        patterns:
+        - pattern-either:
+          - pattern: |
+              $RES.type("$CT");
+              ...
+          - pattern: |
+              $RES.contentType("$CT");
+              ...
+        - metavariable-regex: &inert_type
+            metavariable: $CT
+            regex: ^(?![\s\S]*(?i:html|htm|svg|javascript|ecmascript))(?![\s\S]*(?<![A-Za-z])(?i:xml|js)(?![A-Za-z]))
+    - pattern-not-inside:
+        patterns:
+        - pattern-either:
+          - pattern: |
+              $RES.set("$H", "$CT");
+              ...
+          - pattern: |
+              $RES.set({..., $H: "$CT", ...});
+              ...
+          - pattern: |
+              $RES.header("$H", "$CT");
+              ...
+          - pattern: |
+              $RES.header({..., $H: "$CT", ...});
+              ...
+          - pattern: |
+              $RES.setHeader("$H", "$CT");
+              ...
+          - pattern: |
+              $RES.setHeader({..., $H: "$CT", ...});
+              ...
+        - metavariable-regex:
+            metavariable: $H
+            regex: ^["']?(?i:content-type)["']?$
+        - metavariable-regex: *inert_type
+    - focus-metavariable: $S
+  # Every other send keeps its row. The skip above holds only in a handler whose text names no type but the harmless ones listed here, never behind && || or ?: the last type set wins, an object goes out under a type that was set before, and an unknown type may run.
+  - patterns:
+    - pattern: $RES.send($S)
+    - metavariable-regex:
+        metavariable: $RES
+        regex: ^(?:res|response)$
+    - pattern-not-inside:
+        patterns:
+        - pattern-either:
+          - pattern: |
+              (..., $RES, ...) => { $...BODY }
+          - pattern: |
+              function $F(..., $RES, ...) { $...BODY }
+        - metavariable-regex:
+            metavariable: $...BODY
+            regex: (?i)^(?![\s\S]*(?:[&|?]\s*(?:res|response)\.(?:type|contentType|set|header|setHeader)\(|(?:\.(?:type|contentType)\(|["'`]content-type["'`])(?![\s,:]*["'`](?:\.?(?:json|te?xt|md|markdown|csv|pdf|zip|docx?|xlsx?|pptx?|png|jpe?g|gif|webp)|application/(?:(?:[\w.-]+\+)?json|octet-stream|pdf|zip|msword|vnd\.(?:ms-excel|openxmlformats-officedocument\.[\w.-]+))|text/(?:plain|markdown|csv)|image/(?:png|jpeg|gif|webp))(?:\s*;[^"'`,]*)?["'`])))
     - focus-metavariable: $S
   pattern-sanitizers:
   - pattern: escapeHtml(...)
