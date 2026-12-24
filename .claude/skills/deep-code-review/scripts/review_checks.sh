@@ -2315,6 +2315,8 @@ for r in sorted(out, key=lambda r: DUPT.index(r["tool"]) if r["tool"] in DUPT el
     hits = [h for l in r.get("_lines", [r["line"]]) for t, ru in [(r["tool"], r["rule"]), *also] if (h := ask(t, ru, r["file"], l))]
     hidden += bool(hits)
     if "_lines" in r or not any(low and old(r["file"], (r["line"], l)) for l, low in hits): continue  # a per-file summary row is counted, never lowered
+    # A bundled rule keeps its weight when its row is merged with a bandit or ruff row: "# nosec" and "# noqa" speak for those tools only, so the comment has to cover the bundled rule itself.
+    if any(ru.startswith("perun.") and not ((h := ask(t, ru, r["file"], r["line"])) and h[1] and old(r["file"], (r["line"], h[0]))) for t, ru in [(r["tool"], r["rule"]), *also]): continue
     if CMDI.search(r["rule"]): sg.setdefault(dk(r), []).append(r)
     else: r["hint"] = "suppressed-with-reason"; r["message"] += " [suppressed-with-reason: low]"; r["text"] += " [suppressed-with-reason: low]"
 scut = set()

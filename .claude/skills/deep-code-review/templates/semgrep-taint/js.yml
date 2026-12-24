@@ -18,6 +18,8 @@ rules:
   languages: [javascript, typescript]
   severity: ERROR
   message: Untrusted data reaches a SQL string passed to query(). Use bound parameters.
+  metadata:
+    cwe: "CWE-89"
   pattern-sources:
   - pattern-either:
     - pattern: req.query.$P
@@ -174,6 +176,8 @@ rules:
   languages: [javascript, typescript]
   severity: WARNING
   message: A request value is built into a PostgREST filter string, so it can add filter conditions of its own. Pass it to .eq(), .in() or another value method instead.
+  metadata:
+    cwe: "CWE-943"
   pattern-sources:
   - pattern-either:
     - pattern: req.query.$P
@@ -260,6 +264,8 @@ rules:
   languages: [javascript, typescript]
   severity: ERROR
   message: Untrusted data reaches a shell command. Use execFile with an argv array.
+  metadata:
+    cwe: "CWE-78"
   pattern-sources:
   - pattern-either:
     - pattern: req.query.$P
@@ -409,6 +415,8 @@ rules:
   languages: [javascript, typescript]
   severity: WARNING
   message: A request value is passed to git as an argument with no -- before it, so a value that starts with a dash is read as an option. Put -- before it or reject values that start with a dash.
+  metadata:
+    cwe: "CWE-88"
   pattern-sources:
   - pattern-either:
     - pattern: req.query.$P
@@ -520,6 +528,8 @@ rules:
   languages: [javascript, typescript]
   severity: WARNING
   message: Untrusted data reaches a filesystem path. Resolve and confine to a base directory, or use an allowlist. A path.resolve or path.normalize plus startsWith prefix check and a lookup in an allowlist map are not recognised and still report (accepted false positives, because a pattern cannot prove either sound); a switch or if-chain that assigns string-literal paths only keeps the request value away from the sink.
+  metadata:
+    cwe: "CWE-22"
   pattern-sources:
   - pattern-either:
     - pattern: req.query.$P
@@ -733,6 +743,8 @@ rules:
   languages: [javascript, typescript]
   severity: ERROR
   message: Untrusted data selects an outbound request URL. Allowlist scheme and host.
+  metadata:
+    cwe: "CWE-918"
   pattern-sources:
   - pattern-either:
     - pattern: req.query.$P
@@ -806,6 +818,10 @@ rules:
       - pattern: got($S, ...)
       - pattern: http.get($S, ...)
       - pattern: https.get($S, ...)
+    # a literal scheme and host: the data only fills the path or the query, unless replace(), split() or format() rewrites the text
+    - metavariable-regex:
+        metavariable: $S
+        regex: ^(?![`"']https?://[^$`"'/?#\\]+[/?#](?![\s\S]*\.\s*(?:replace|replaceAll|split|format)\())
     - pattern-not-inside: |
         if (!$A.has($G)) return ...;
         ...
@@ -1064,6 +1080,8 @@ rules:
   languages: [javascript, typescript]
   severity: WARNING
   message: Untrusted data is written into markup without escaping.
+  metadata:
+    cwe: "CWE-79"
   pattern-sources:
   - pattern-either:
     - pattern: req.query.$P
@@ -1104,6 +1122,8 @@ rules:
   languages: [javascript, typescript]
   severity: WARNING
   message: Browser URL input (location search or hash) is written into markup without escaping.
+  metadata:
+    cwe: "CWE-79"
   pattern-sources:
   - pattern-either:
     - pattern: location.search
@@ -1145,6 +1165,8 @@ rules:
   languages: [javascript, typescript]
   severity: WARNING
   message: A request URL parameter is written into an HTML response body without escaping.
+  metadata:
+    cwe: "CWE-79"
   pattern-sources:
   - pattern-either:
     - pattern: $R.nextUrl.searchParams
@@ -1188,6 +1210,8 @@ rules:
   languages: [javascript, typescript]
   severity: WARNING
   message: Markdown rendered to HTML from non-constant input is written into markup without sanitizing.
+  metadata:
+    cwe: "CWE-79"
   pattern-sources:
   - patterns:
     - pattern-either:
@@ -1233,6 +1257,8 @@ rules:
   languages: [javascript, typescript]
   severity: WARNING
   message: Untrusted data selects a redirect target. Allowlist relative paths or known hosts.
+  metadata:
+    cwe: "CWE-601"
   pattern-sources:
   - pattern-either:
     - pattern: req.query.$P
@@ -1301,6 +1327,8 @@ rules:
   languages: [javascript, typescript]
   severity: WARNING
   message: A password, secret, token or API key is compared to a non-empty string literal. Compare against a secret read from the environment or a vault, with a constant-time check.
+  metadata:
+    cwe: "CWE-798"
   patterns:
   - pattern-either:
     - pattern: $X === "$L"
@@ -1325,8 +1353,10 @@ rules:
 - id: perun.js.hardcoded-basic-auth
   mode: taint
   languages: [javascript, typescript]
-  severity: ERROR
+  severity: WARNING
   message: A decoded Basic-auth credential is compared to a string literal, so the password is hardcoded. Check it against a hashed secret from the environment or a vault, with a constant-time compare.
+  metadata:
+    cwe: "CWE-798"
   pattern-sources:
   - pattern-either:
     - pattern: Buffer.from(..., "base64")
@@ -1357,6 +1387,8 @@ rules:
   languages: [javascript, typescript]
   severity: WARNING
   message: A secret read from the environment falls back to a hardcoded string, so wherever the variable is unset (a new deploy, a preview, a staging box) the service silently runs with a known secret. Fail at startup when the variable is unset instead of falling back.
+  metadata:
+    cwe: "CWE-798"
   patterns:
   - pattern-either:
     - pattern: process.env.$N || "$L"
@@ -1390,6 +1422,8 @@ rules:
   languages: [javascript, typescript]
   severity: WARNING
   message: A secret-looking variable carries a public bundler prefix, and a bundler inlines such variables into any client code that reads them, so the value can reach every visitor's browser. Keep secrets out of public-prefixed variables and read them server-side.
+  metadata:
+    cwe: "CWE-540"
   patterns:
   - pattern-either:
     - pattern: process.env.$N
@@ -1433,6 +1467,8 @@ rules:
   languages: [javascript, typescript]
   severity: WARNING
   message: 'createDecipheriv() decrypts with an AES-GCM cipher but passes no authTagLength option, so Node accepts an authentication tag shorter than 16 bytes (a 4-byte tag passes). That weakens integrity only when the tag length is attacker-controlled, for example when the tag is whatever follows the ciphertext in the message. Pass { authTagLength: 16 } as the fourth argument.'
+  metadata:
+    cwe: "CWE-354"
   patterns:
   - pattern-either:
     - pattern: $C.createDecipheriv("$ALG", $K, $IV)
@@ -1448,6 +1484,8 @@ rules:
   languages: [javascript, typescript]
   severity: INFO
   message: The request body is read whole (formData, json, text or arrayBuffer) and its size is only checked afterwards, or only a content-length header is compared before reading. The whole body is already in memory when the cap runs, and a declared length does not bound a chunked body. Read the stream with getReader() and stop at a running byte total instead.
+  metadata:
+    cwe: "CWE-770"
   patterns:
   - pattern: await $REQ.$M()
   - metavariable-regex:
@@ -1500,6 +1538,8 @@ rules:
   languages: [javascript, typescript]
   severity: INFO
   message: A client or rate-limit key is derived from x-forwarded-for or x-real-ip. Check that only entries added by trusted proxies are used (a client controls the leftmost ones), that a missing header does not map every caller to one shared constant key, and that a missing header does not fail open and skip limiting.
+  metadata:
+    cwe: "CWE-348"
   patterns:
   - pattern-either:
     - pattern: $H.get("$HDR")
@@ -1568,6 +1608,8 @@ rules:
   languages: [javascript, typescript]
   severity: WARNING
   message: An authentication cookie (its name has session, sess, sessid, sessionid, phpsessid, sid, token, auth, authtoken or jwt as a whole word) is set without httpOnly, with httpOnly false, with no secure option or with secure false. Without httpOnly a script can read it, so one XSS steals the session, and without secure it also travels over plain HTTP. Set httpOnly true, secure true (or an environment check) and a sameSite value.
+  metadata:
+    cwe: ["CWE-1004", "CWE-614"]
   patterns:
   - pattern-either:
     - patterns:
@@ -1624,6 +1666,8 @@ rules:
   languages: [javascript, typescript]
   severity: WARNING
   message: CORS reflects any request origin and allows credentials. The config (origin true, a regex of /.*/ or a callback that always allows) or the handler (it copies the Origin header into Access-Control-Allow-Origin next to Access-Control-Allow-Credentials true) lets any origin read responses to credentialed requests, so another site can read the data of a signed-in user wherever the browser attaches the credentials, for example cookies marked SameSite=None or requests from a sibling subdomain. Allow only origins from a fixed allowlist.
+  metadata:
+    cwe: "CWE-942"
   pattern-either:
   - patterns:
     - pattern-either:
@@ -1694,6 +1738,8 @@ rules:
   languages: [javascript, typescript]
   severity: WARNING
   message: Whole request body written to a model (mass assignment). Pick named fields or validate against a schema before create or update.
+  metadata:
+    cwe: "CWE-915"
   patterns:
   - pattern-either:
     - patterns:
@@ -2317,6 +2363,8 @@ rules:
   languages: [javascript, typescript]
   severity: WARNING
   message: TLS certificate verification is turned off, so any on-path attacker can impersonate the API. Trust a CA bundle (the ca option) instead.
+  metadata:
+    cwe: "CWE-295"
   pattern-either:
   - pattern: '{ ..., rejectUnauthorized: false, ... }'
   - pattern: '{ ..., strictSSL: false, ... }'
@@ -2339,8 +2387,10 @@ rules:
 # CWE-1321 prototype pollution (search mode, so request input is matched by shape, not tracked). Reports (1) a copy `target[key] = source[key]` / `target[key] = f(target[key], ...)` / `target[key] = value` inside a for-in, Object.keys().forEach or Object.entries() for-of loop, where target is a parameter of the enclosing function (the merge/extend shape); (2) a nested write `t[k1][k2] = v` where k1 is a key-loop variable or comes from req/request body, query or params (inline, or a const/let/var local or destructured); (3) lodash `_.merge/mergeWith/defaultsDeep/set/setWith` with any argument is req/request body, query or params, or a JSON.parse(...) result; (4) `cur[keys[i]] = v` where keys comes from `x.split(...)`, or `k = x.split(...)[n]; o[k] = v`. The copy also counts when the value is derived from `source[key]` (`const v = source[key]`, `f(source[key])`). Left alone: a loop over a literal array or an UPPER_SNAKE constant, a single-level copy into a target that is not a function parameter (a local `{}` or `Object.create(null)`, typed or not, cannot reach Object.prototype with one write; the nested form is still reported), a sink that follows, in the same block, an `if` whose condition names the same key and whose body exits (`if (... key === "__proto__" ...) continue|return|throw`, `if (!ALLOW.has(key))`, `if (!ALLOW.includes(key))`, `if (BLOCK.has(key))`, `if (BLOCK.includes(key))`, `if (!Object.hasOwn(target, key))`, `if (!target.hasOwnProperty(key))`), a write inside `if (key !== "__proto__")` (exactly that test, no `||`) and a write inside a positive hasOwn check on the target. A guard on another variable, in a sibling branch or in another function does not count, nor does a guard whose body does not exit. hasOwnProperty on the SOURCE is no guard (JSON.parse makes "__proto__" an own key). ponytail: the lodash version is not checked, so a patched lodash adds a hit; a regex allowlist (`/^[a-z]+$/.test(key)`) or a `switch` that skips `__proto__` is still reported; a guard on `keys[i]` of a split path (array scan) is not recognised; a merge helper that reads keys through a callback or Reflect is not matched.
 - id: perun.js.prototype-pollution
   languages: [javascript, typescript]
-  severity: ERROR
+  severity: WARNING
   message: A key from untrusted input is used to write into an existing object (key-loop copy, nested `t[k1][k2] = v`, lodash deep merge or set, or a split path walk), so a "__proto__" or "constructor" key can pollute Object.prototype (CWE-1321). Skip "__proto__", "constructor" and "prototype" keys, copy into Object.create(null) or a Map, or upgrade the lodash version.
+  metadata:
+    cwe: "CWE-1321"
   patterns:
   - pattern-either:
     # copy shape in a key loop
@@ -2661,8 +2711,10 @@ rules:
     exclude: ["test", "tests", "__tests__", "spec", "fixtures", "mocks", "__mocks__", "e2e", "*.test.*", "*.spec.*"]
 - id: perun.js.raw-sql-concat
   languages: [javascript, typescript]
-  severity: ERROR
+  severity: WARNING
   message: A SQL string built by template interpolation or concatenation is passed to a raw query API (Prisma $queryRawUnsafe/$executeRawUnsafe, knex.raw, sequelize.query, pg .query), directly or through a variable assigned earlier in the same function (CWE-89). Use bound parameters ($1 / ? placeholders) or the tagged $queryRaw form. ponytail, search mode - any interpolated value is reported whether or not it is user-controlled, except UPPER_SNAKE constants (${TABLE}, ${ROW_COLUMNS}) and literal operands (the UPPER_SNAKE skip is name-based, so a tainted value held in an UPPER_SNAKE name is left to perun.js.sqli; also skipped are values that are numeric by construction (params.length, n + 1, i * 2 + 1, a plain name plus digits, single letters or CONSTANTS), the return of x.push(...) (a length), ident()/quoteIdent()/escapeIdentifier() calls, a map-to-$N-placeholders .join(), and a plain variable named like a SQL fragment (whereSql, idClause, tuples; plain order, orderBy, limit, offset and team are still reported) or sets/conds/clauses/parts.join(...), because those build bind-parameter indexes, quoted identifiers or fragments assembled from literals, not data; a tainted fragment is perun.js.sqli's job); a value that passed an unconditionally exiting (throw or return) !SET.has(x) / !ARR.includes(x) check, or that is wrapped by an SET.has(x) / ARR.includes(x) check, or that came from a same-file helper whose only statement is return MAP[x] ?? "literal", is skipped as allow-listed; the set, array or map must be an UPPER_SNAKE name (a lowercase or request-derived list still reports), the check must be on the same variable, and a reassignment of that variable after the check or helper call reports again; migration files (migrations/<digit>* and alembic/versions/) are skipped, other files under a migrations/ directory are still checked. Remaining limits -the receiver is matched by name (db, knex, pool, client, conn, prisma, sequelize, trx, tx, pg), so a client held under another name is missed; the variable form only follows one assignment or += in the same function, not a value built in a helper or across files, and it does not check that the interpolated value is user-controlled.
+  metadata:
+    cwe: "CWE-89"
   patterns:
   - pattern-either: *raw_sql_shapes  # the shapes are anchored at perun.js.unsafe-api-consumption's SQL yield, so both rules share one copy
   # allow-listed value: the interpolated $X passed a Set/array membership check that exits (or wraps the query), or came from a helper in this file that can only return literals
@@ -2730,6 +2782,8 @@ rules:
   languages: [javascript, typescript]
   severity: WARNING
   message: A Prisma where-filter takes a request value with no presence check. An undefined value drops the condition, so findFirst/update/delete match an arbitrary row (CWE-20, CWE-639). Reject a missing value first (if (!x) return 400).
+  metadata:
+    cwe: "CWE-639"
   patterns:
   - pattern-either:
     - patterns:
@@ -2765,6 +2819,8 @@ rules:
   languages: [javascript, typescript]
   severity: ERROR
   message: An auth guard returns true (or calls next()) when no token or credential is present, so an unauthenticated request passes (CWE-306, CWE-636). Deny when the credential is missing. Statements before the return (a log line) are tolerated; a guard that returns the allow value only after a nested branch, or via a differently named flag, is not matched.
+  metadata:
+    cwe: "CWE-306"
   patterns:
   - pattern-either:
     - pattern: |

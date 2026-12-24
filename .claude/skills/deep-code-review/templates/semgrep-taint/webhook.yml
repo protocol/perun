@@ -34,6 +34,8 @@ rules:
   languages: [javascript, typescript]
   severity: WARNING
   message: A webhook handler reads the request body and never verifies the sender's signature (no verif*Signature/validate*Signature/check*Signature/constructEvent/timingSafeEqual call, no verif* middleware; computing an HMAC and comparing with ===/!== does not count). Anyone who can reach the URL can send forged events. Verify the HMAC of the raw body against the provider's signing secret with a constant-time compare (stripe.webhooks.constructEvent, svix Webhook.verify, @octokit/webhooks verify, crypto.createHmac + crypto.timingSafeEqual) before parsing or acting on it.
+  metadata:
+    cwe: "CWE-347"
   patterns:
   - pattern-either:
     - patterns:
@@ -68,6 +70,8 @@ rules:
   languages: [typescript]
   severity: WARNING
   message: A NestJS webhook route (a @Post/@Put/@Patch path or @Controller path containing "webhook" or a hooks segment) takes the request body and has no signature check (no verif*Signature/validate*Signature/check*Signature/constructEvent/timingSafeEqual call and no @UseGuards naming a signature, verif or hmac guard on the method or class). Anyone who can reach the URL can send forged events. Verify the HMAC of the raw body with a constant-time compare, in a guard or in the handler, before acting on it.
+  metadata:
+    cwe: "CWE-347"
   patterns:
   - pattern-either:
     - patterns:
@@ -111,6 +115,8 @@ rules:
   languages: [javascript, typescript]
   severity: WARNING
   message: A Next.js route handler in a webhook path (a file or directory whose name contains "webhook", or a hooks directory) reads the request body and never verifies the sender's signature (no verif*Signature/validate*Signature/check*Signature/constructEvent/timingSafeEqual call; computing an HMAC and comparing with ===/!== does not count). Anyone who can reach the URL can send forged events. Read the raw body (await request.text()) and verify its HMAC against the provider's signing secret with a constant-time compare before parsing or acting on it.
+  metadata:
+    cwe: "CWE-347"
   patterns:
   - pattern-either:
     - patterns:
@@ -133,6 +139,8 @@ rules:
   languages: [python]
   severity: WARNING
   message: A webhook handler (a Flask/FastAPI route whose path contains "webhook" or a hooks segment, a @csrf_exempt/@require_POST view named like webhook, or a Django-style webhook class with a post method) reads the request body and never verifies the sender's signature (no verif*Signature/validate*Signature/check*Signature/construct_event/compare_digest call; computing an HMAC and comparing with == does not count). Anyone who can reach the URL can send forged events. Verify the HMAC of the raw body against the provider's signing secret with hmac.compare_digest (or stripe.Webhook.construct_event, svix Webhook.verify) before parsing or acting on it.
+  metadata:
+    cwe: "CWE-347"
   patterns:
   - pattern-either:
     - patterns:
@@ -181,6 +189,8 @@ rules:
   languages: [python]
   severity: WARNING
   message: A FastAPI webhook route (a path containing "webhook" or a hooks segment) takes the body as a typed parameter (bytes, dict, Any or a model) and has no signature check (no verif*Signature/validate*Signature/check*Signature call, no Depends on a signature or verif dependency). FastAPI parses the body before your code runs, so the signature cannot be checked against the raw bytes. Take the Request, read await request.body(), and verify its HMAC with hmac.compare_digest before parsing.
+  metadata:
+    cwe: "CWE-347"
   patterns:
   - pattern-either:
     - pattern: |
@@ -202,6 +212,8 @@ rules:
   languages: [go]
   severity: WARNING
   message: A net/http webhook handler (a func or method named like webhook, or a HandleFunc route whose path contains "webhook" or a hooks segment) reads r.Body and never verifies the sender's signature (no hmac.Equal, subtle.ConstantTimeCompare, ValidatePayload or verif*Signature/validate*Signature/check*Signature call; computing an HMAC and comparing with == does not count). Anyone who can reach the URL can send forged events. Verify the HMAC of the raw body against the provider's signing secret with hmac.Equal before parsing or acting on it.
+  metadata:
+    cwe: "CWE-347"
   patterns:
   - pattern-either:
     - patterns:
