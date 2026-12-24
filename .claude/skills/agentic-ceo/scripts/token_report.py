@@ -430,7 +430,6 @@ def extract_turns(entries: list, main: bool = False, seen: set | None = None) ->
     """
     grouped: dict = {}
     singleton_key = 0
-    order: list = []
     for entry in entries:
         if entry.get("type") != "assistant" or (main and entry.get("isSidechain")):
             continue
@@ -454,11 +453,8 @@ def extract_turns(entries: list, main: bool = False, seen: set | None = None) ->
             # usage: each non-"message" iteration becomes its own flagged turn below.
             grouped[key]["_iters"] = [i for i in usage.get("iterations") or []
                                       if isinstance(i, dict) and i.get("type") != "message"]
-        if key not in order:
-            order.append(key)
     turns = []
-    for k in order:
-        g = grouped[k]
+    for k, g in grouped.items():
         dup = seen is not None and k[0] == "req" and k[1] in seen
         if seen is not None and k[0] == "req":
             seen.add(k[1])

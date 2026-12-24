@@ -21,7 +21,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.dirname(HERE)
-CITE = re.compile(r"[\w./-]+\.\w+:\d+")
+CITE = re.compile(r"[\w./-]\.\w+:\d+")
 
 
 def last_text(path):
