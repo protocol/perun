@@ -1,6 +1,0 @@
-### Changed
-
-- A diff review that touches code now runs the route map, not only a full audit. It reads the committed head and the merge-base and lists a route unless the merge-base already lists it, so a new route without sign-in or a guard removed from shared middleware shows up and untouched old routes do not. A route is its file (a git rename is followed), severity, method, path and, where there is one, the router object named on its line and the imported wrapper it sits behind; routes are counted, and line numbers and line text are never paired. An old route can be listed again. A row that names no single route is listed, except that rows for Go, Java, Kotlin, PHP or Django files the diff does not touch are replaced by one row with their number. A run that fails on either side is a not-checked row. The map never downloads a missing blob: in a partial clone that lacks one it is not-checked. The tenant check still runs on full audits only.
-- `route_auth_map.py --each` prints one row per handler instead of one per wrapper, guard or read group.
-
-size-budget-raise: .claude/skills/deep-code-review/references/method-situational.md 44804→44884 state what the new flag means for route-auth rows
