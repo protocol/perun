@@ -101,7 +101,7 @@ def reason(viol, root):
         "(1) Run each shell command alone: no `;`, `&&`, for-loops or `$(...)`.\n"
         f"(2) If you have not yet run it, run `bash {s}/scripts/review_checks.sh --full`.\n"
         f"(3) Read `{s}/references/whole-project-report.md` and rewrite the WHOLE report in its headings and tables.\n"
-        f"(4) Check it with `python3 -I {s}/scripts/report_contract_lint.py --part N --root {root}` chunks, then `--done`.\n"
+        f"(4) Check it with `python3 -I {s}/scripts/report_contract_lint.py --part N --root {root}` chunks, then `--done`; correct failed lines with `--fix`.\n"
         "(5) Output the draft that printed ok, verbatim."
     )
 
