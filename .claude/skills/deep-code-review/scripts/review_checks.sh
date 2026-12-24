@@ -708,7 +708,7 @@ elif kind.startswith("trivy"):
             # names after a capitalised kind ("Container 'app' of Deployment 'web'") and the resource itself are not the offending key; the last dotted segment of the rest is
             skip = set(re.findall(r"[A-Z]\w* '([^']+)'", msg)) | set(re.split(r"[/\s]+", cm.get("Resource") or ""))
             words = [t.split(".")[-1] for t in re.findall(r"'([^']+)'", msg)]
-            rows.append((r["Target"], keyline(r["Target"], cm.get("StartLine", 0), cm.get("EndLine", 0), words, skip, r["Target"].lower().endswith((".yaml", ".yml"))), m.get("ID"), m.get("Title", "")))
+            rows.append((r["Target"], keyline(r["Target"], cm.get("StartLine", 0), cm.get("EndLine", 0), words, skip, r["Target"].lower().endswith((".yaml", ".yml"))), m.get("ID"), f"{dsev(m.get('Severity'))}: {m.get('Title', '')}"))
 elif kind == "audit":
     # "-" placeholders: the caller's `read` collapses empty leading TSV fields; it supplies the lockfile path itself
     rows += [("-", 0, k, f"{dsev(v.get('severity'))}: {v.get('name', k)}") for k, v in (d.get("vulnerabilities") or {}).items()]
@@ -1020,6 +1020,8 @@ EOT
           else add secret-exposure "" 0 not-checked "exposure triage failed: $(head -c 200 "$td/exposure.err" | tr '\n' ' ')"; fi
         fi
       else skip gitleaks-history "unparseable report"; fi
+      # git can die part way (a blob the clone left out cannot be fetched) and gitleaks still exits 0: what it read so far is kept, the pass is not complete
+      ! grep -q '\[git\] fatal:' "$out" || skip gitleaks-history "history not read to its end"
     fi
     # without --history the pass is part of gitleaks in the "ran X / wired Y" line, and counted on its own only when it failed
     case " $failed " in *" gitleaks-history "*) [ "$hist" = 1 ] || wiredx+=" gitleaks-history" ;; esac

@@ -101,7 +101,7 @@ def main():
         seen, nc = calls(warm, True, REVIEW_SEMGREP_CONFIG=os.path.join(t, "src", ".semgrep.yml"))
         check(bundled(seen) and not any("--config .semgrep" in c.lower() or "/.semgrep.yml" in c for c in seen), f"org: the repository's rules ran: {seen}")
         seen, nc = calls(warm, True, REVIEW_SEMGREP_REGISTRY="0")
-        check(bundled(seen) and not any("p-default" in c or "p/default" in c for c in seen) and not nc, f"org, pack switched off: {seen} {nc}")
+        check(bundled(seen) and not any("p-default" in c or "p/default" in c for c in seen) and nc == ["p/default registry pack not run: switched off (REVIEW_SEMGREP_REGISTRY=0)"], f"org, pack switched off: {seen} {nc}")
     print(f"OK {N[0]} checks")
 
 

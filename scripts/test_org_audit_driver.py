@@ -196,7 +196,7 @@ def main():
                               'echo "review_checks: trivy: secret-only (misconfig bundle unreachable)" >&2\n'
                               'echo \'[{"file":"","line":0,"rule":"not-checked","message":"m","tool":"jq"}]\'\n')
         r, o2, rows = drive(t, "acme/solo\n", dict(env, ORG_AUDIT_REVIEW_CHECKS=miss), "m")
-        got = [x["tool"] for x in json.load(open(glob.glob(o2 + "/acme__solo-*.json")[0]))]
+        got = [x["tool"] for x in json.load(open(glob.glob(o2 + "/acme__solo-*.json")[0])) if x["rule"] != "scan-info"]
         check(got == ["jq", "gitleaks", "ruff/pyflakes", "trivy"] and "gitleaks (not installed)" in rows["acme/solo"][3], f"missing tools: {got} {rows}")
         page_tests(t)
         # one-commit repo (nothing to unshallow) scans fine

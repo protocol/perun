@@ -113,7 +113,8 @@ the batch audit is described in the same section. For private repositories it re
 `ORG_AUDIT_TOKEN`. The [settings audit](../.claude/skills/deep-code-review/references/tool-hub.md#repo-settings-own-script-not-run-by-review_checkssh) needs
 `install.sh --with-delivery`.
 
-Each batch run also writes `PAGE.md` in its `--out` folder, one page over all repositories; `--page` renders it again without a scan.
+Each batch run also writes `PAGE.md` in its `--out` folder, one page over all repositories; `--page` renders it again without a scan. Two pages made with different rules or versions cannot be compared row by row:
+compare the rows themselves only when the Perun version and the checks value that both pages print are the same.
 
 Scanners are optional: in your project folder, `bash .claude/skills/deep-code-review/scripts/provision_tools.sh --print` prints one line that installs the missing ones, and you run it yourself. On Linux x86_64 without Homebrew it installs gitleaks, trufflehog, semgrep, trivy, osv-scanner, bandit and ruff; the list above the line names the rest.
 

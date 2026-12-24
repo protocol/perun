@@ -81,7 +81,10 @@ def norm(t):
 def fingerprint(repo, row, occ=0):
     """Stable id of repo, tool, rule, file and the row text (see `norm`). `occ` = the row's index (see `tag`) among rows of one scan with
     the same tool, rule, file and text (the same text on two lines of one file is two findings); index 0 hashes without a suffix."""
-    ident = norm(row.get("text", "")) + (f"#{occ}" if occ else "")
+    text = row.get("text", "")
+    if row.get("tool") == "trivy":  # a misconfiguration row now names its rating (an advisory row always did): a row recorded without it stays the same finding
+        text = re.sub(r"^(\S+: )(?:critical|high|medium|low|unrated): (?!\S+@\S*: )", r"\1", text)
+    ident = norm(text) + (f"#{occ}" if occ else "")
     return hashlib.sha256("|".join([repo, row.get("tool", ""), row.get("rule", ""), row.get("file", ""), ident]).encode()).hexdigest()
 
 
