@@ -3,6 +3,162 @@
 All notable changes to this repository are documented here. Format loosely
 follows Keep a Changelog; versioning follows Semantic Versioning.
 
+## [1.700.0] — 2026-12-24
+
+### Read this first
+
+- **Two audit runs cannot be compared row by row.** The checks change between versions. A row that is gone does not prove a fix, and a new row does not prove that the code got worse.
+- **The whole-repository audit is not a measured win.** In a blind test with 46 known flaws Perun found 37 and a plain review 38 ([Does it work?](https://github.com/protocol/perun/blob/v1.700.0/README.md#does-it-work)).
+
+### Added
+- The agent-injection check now reads agent command files, scheduled jobs and scripts that start an agent, not only GitHub workflows.
+- `agent-file-untrusted-input`: the agent reads text that others write and has rights to run commands, change files or publish.
+- `agent-file-no-tool-list`: the agent reads text that others write and names no tools.
+size-budget-raise: .claude/skills/deep-code-review/references/tool-hub.md 75235→75663 says that agent-injection exists and names its rows
+
+### Changed
+- A red CI run names every failed test of a `perpr` leg and every failed case of the gate suite: a leg runs the rest of its tests after a failure, and both list the failed names last. The evals step and the cheap step of the CI workflow still stop at their first failure.
+- `org_settings_audit.py`: it reads every page of installed apps, reports a missing or unknown allowed-actions value as not checked, refuses an API address that is not https (plain http only for localhost), stops a slow request after 60 seconds, and exits 2 when `gh` is missing.
+- `outcome_claim_guard.py`: the warning about unmeasured outcome claims no longer fires on a finished document ("the audit is done"), a small edit ("fixed one error"), triage of "already fixed" issues, or a count of merged pull requests beside an open backlog.
+- The CI test-time table is rebuilt from a current run, so the parallel legs are balanced again.
+
+### Fixed
+- `clean_finished.sh`: it asks every remote which branches it holds now, so a branch that is gone from the server no longer counts as pushed and its worktree stays; no remote-tracking ref is changed. When a remote does not answer, or a fetch refspec is a mirror, it removes nothing. After a worktree is removed, its local branch goes too when the pull request is merged at the same commit; name and commit are printed.
+
+### Added
+- `land-release.sh publish` lists open issues without a milestone. It never fails on them.
+
+size-budget-raise: .claude/skills/deep-code-review/references/merge-operations.md 81915→81967 cleanup also deletes a merged local branch
+
+### Changed
+- Four benchmark records name commits that are not on GitHub and say why, `CONTRIBUTING.md` says how a benchmark is registered, and the held-out table names the tags of its four unscored sets.
+
+### Fixed
+
+- `run-ci-tests.sh --affected` no longer runs for hours on a very large change. Matching is one pass, and above `PERUN_AFFECTED_MAX` files (default 2000) it says so and selects every test.
+- `--affected` now also runs the tests that read the whole tree, so fewer failures show up only in CI. Two slow ones, `standards-coverage.sh` and `conflict-free-prs.bg.sh`, are left to CI and named.
+- Guard and secret-rule tests time processor seconds instead of clock seconds, with the same limits, so a busy machine no longer fails them.
+- The ceiling for false positives in the tool-only benchmark is now 24 instead of 25, the number CI measures.
+
+### Changed
+
+- The README links the leader page at the top, and its pilot link opens the pilot. The pilot is now one full review of one repository, then `/code-review` and Perun on the same pull requests, decided by a rule set before the start.
+- The README and the leader page give one miss rate across the published tests with Claude models; the leader page adds the rate for three open models. The leader page gives the measured time per run and says what was not timed.
+- The pull request workflow is in "Commands by task", with what it is (a plain Claude review, without the skill's checks) and what a first run needs. Getting started also says how to remove the plugin.
+- Contributing names the step that rebuilds derived files before the gates, how to restore them, and what a Semgrep test must do without semgrep.
+
+### Fixed
+
+- The many-repository audit summary counts findings only, not "not checked" rows.
+
+### Security
+- `issue_gate.py`: an issue whose title, body or area matches the repository's privacy list is refused and never queued; the message names the line, not the text. If the list cannot be read, nothing is filed. On a public repository a critical or high security finding (an area such as `security`, `appsec` or `secrets`) is refused, with a pointer to a private advisory.
+- `issue_gate.py`: queued issues are now filed on the next `file` call for the same repository, oldest first, through the same checks and the same daily limit. A queued issue that matches an existing one moves to `issue-dropped.jsonl` next to the queue. What the gate filed in the last hour counts as existing, also when GitHub's search does not list it yet. Titles in every alphabet are compared, not only their Latin letters.
+- `privacy_guard.py` also checks closing and reopening comments, milestone titles and descriptions, label names and descriptions, and `git tag` messages. It and `comms_guard.py` now read a heredoc whose opening line goes on (`<<'EOF' > file`, `<<'EOF' --label bug`) and a value on the line after its flag, an apostrophe in a shell comment no longer hides the command after it, and in a command with two writes the text of the first is read too.
+
+### Added
+
+- On Linux x86_64 without Homebrew, the line `provision_tools.sh --print` prints now installs gitleaks, trufflehog, semgrep, trivy, osv-scanner, bandit and ruff: four checksum-checked downloads into `~/.local/bin`, and pipx, `uv tool` or a virtual environment for the other three. You still run that line yourself.
+
+size-budget-raise: .claude/skills/deep-code-review/references/tool-hub.md 74824→75011 names the Linux downloads and the test that keeps their pins equal
+
+### Changed
+- The bundled logging rules (`perun.{js,py,go}.log-sensitive`) now report an email address, phone number or date of birth written to a log.
+
+### Changed
+
+- One place each for plan, state and decisions: `docs/roadmap.md` now points to the four GitHub milestones and carries no status, `docs/decisions.md` lists the decisions that still hold, and `CONTRIBUTING.md` says where each kind of work lives. The old roadmap and its input stay readable at the tag `v1.698.0`.
+- The front page reaches the install command sooner and links the commands by task and the roadmap; `docs/getting-started.md` has a table from task to command.
+- The scoreboard records the blind whole-repository audit test (exploratory, not preregistered): not a win.
+
+### Added
+
+- `org_audit_driver.py` writes `PAGE.md` over all audited repositories: how many were checked fully, partly, cut off by the time limit or not at all, findings by severity with "no rating" counted apart, critical and high findings by place, and what was not checked. `--page` renders the page again without a scan.
+- A scanner that is not installed now also appears as a `not-checked` row in the repository's JSON file of a batch audit.
+
+### Fixed
+
+- A batch audit of a repository that is stopped by `--timeout` keeps the gitleaks, osv-scanner and trivy findings it already had; they were dropped before.
+- A path that contains the words of a skip line no longer makes `review_checks.sh` report a check as skipped and drop its findings.
+
+### Added
+
+- With a `PRIORITIES.md` in the project, the agent is told to say in one line, starting with `Priorities:`, when a request goes against it, and then to do the request. Works in Claude Code with the plugin, `--with-delivery` or `--full`. The line comes from the model, so it can be missing or wrong.
+
+### Fixed
+
+- The work queue no longer offers work that `PRIORITIES.md` sets aside. An issue number under "Not now" or "Out of scope" is never the next work, and a parked open P0 is listed as `PARKED: #N`.
+- The session brief shows the first ranked line of `PRIORITIES.md`, not the first list line.
+
+### Changed
+
+- The decision critic no longer waits for a second yes on a reversible request: it states the conflict, then does the request.
+
+### Added
+
+- When a release fixes a problem that Perun missed in real use and that has a public issue, its release text starts with that fix. CI shows that the fix's test fails on the previous release and passes now. The list of such fixes is `docs/real-misses.tsv`.
+- When a skill changed since the previous release, the release text says that the test on hidden cases was not run for this version.
+- The pull request that updates a project's copy of Perun links to the releases page.
+- The bug report form asks for a made-up example when Perun missed a problem.
+
+### Changed
+
+- A diff review that touches code now runs the route map, not only a full audit. It reads the committed head and the merge-base and lists a route unless the merge-base already lists it, so a new route without sign-in or a guard removed from shared middleware shows up and untouched old routes do not. A route is its file (a git rename is followed), severity, method, path and, where there is one, the router object named on its line and the imported wrapper it sits behind; routes are counted, and line numbers and line text are never paired. An old route can be listed again. A row that names no single route is listed, except that rows for Go, Java, Kotlin, PHP or Django files the diff does not touch are replaced by one row with their number. A run that fails on either side is a not-checked row. The map never downloads a missing blob: in a partial clone that lacks one it is not-checked. The tenant check still runs on full audits only.
+- `route_auth_map.py --each` prints one row per handler instead of one per wrapper, guard or read group.
+
+size-budget-raise: .claude/skills/deep-code-review/references/method-situational.md 44804→44884 state what the new flag means for route-auth rows
+
+### Changed
+
+- `review_checks.sh` hands Docker Compose files (`compose*.yml`, `docker-compose*.yml`) to kics, so rules such as a mounted container socket apply to them. Expect hardening rows too: several MEDIUM rows per compose file.
+- trivy is asked for development dependencies when it supports `--include-dev-deps`; npm and yarn rows carry ` (scope: dev)`.
+- zizmor's `self-hosted-runner` audit is shown for changed workflows.
+- `uv.lock`, `pdm.lock`, `Pipfile.lock`, `Gemfile.lock`, `bun.lock`, `packages.lock.json`, `gradle.lockfile`, `mix.lock`, `pubspec.lock` and `npm-shrinkwrap.json` are dependency-scanned, and named as not checked when no scanner read them.
+
+size-budget-raise: .claude/skills/deep-code-review/references/tool-hub.md 75011→75235 say what now reaches kics, zizmor and trivy
+
+### Changed
+- A writing route whose only sign-in evidence is a Fastify root hook is now a MED lead (`auth-unproven` in the review hub), not an INFO row. The scan does not evaluate the hook's conditions, so a hook that only blocks one IP address or checks the `Origin` header also reads `auth=root-hook`. Read each `addHook` once.
+- The label stays `root-hook`, GET rows stay INFO and no HIGH row changes. A full scan shows one lead for all such routes; a diff review shows one per writing route that is new or newly rests on such a hook.
+
+### Fixed
+- A review run that broke off on an internal error could exit 0 and look clean. It now prints the finished rows, says
+  `SCAN STOPPED` and exits non-zero.
+
+### Fixed
+- Findings of the bundled Semgrep rules now show their CWE and severity in the report, and merge with another scanner's row for the same defect when both name the same CWE. Two `unsafe-api-consumption` rules and two INFO leads stay unrated. After such a merge a `# nosec` or `# noqa` comment still does not lower the bundled rule's finding.
+- `perun.js.ssrf` no longer reports a request when the URL written in the call starts with a literal scheme and host. A URL that is stored in a variable first is still reported.
+
+### Changed
+- Six bundled rules that cannot tell whether a value is attacker-controlled or a real password now report WARNING instead of ERROR: `perun.js.raw-sql-concat`, `perun.py.raw-sql-format`, `perun.go.raw-sql-sprintf`, `perun.js.prototype-pollution`, `perun.js.hardcoded-basic-auth` and `perun.py.hardcoded-basic-auth`.
+
+### Fixed
+- An audit of a project with Perun installed no longer reports the installed skill files as project code. A file under a `skills/` folder is left out only when it is byte-identical to the same file of the Perun copy that runs the audit; an installed copy leaves out only the files that its install record lists with the same content, and nothing when that record is missing, unreadable or committed to git. A changed file, an added file and a skill Perun did not install are still read, and a diff review keeps rows about a committed change of an installed file. One `not-checked` row gives the number left out, and the organization audit does not list that row as unchecked. Perun's own repository is read in full. The tenant-scope and ownership checks print `?` for a control character in a file name, so such a name cannot split a row.
+
+### Fixed
+- Review runs no longer leave the scanners' temporary folders behind: the hub gives each scanner its own run folder as `TMPDIR` and
+  removes it when the run ends. The SBOM file that the run names is still kept.
+- An interrupted review run (SIGINT, SIGTERM or SIGHUP) now stops the scanner it is running, prints the rows of the scanners that had
+  finished and one line that names what is missing, and exits 130, 143 or 129. Before, the run removed its folder and went on.
+
+### Fixed
+- The spend report and the end-of-answer audit report check no longer stall for seconds on very long session logs or very long single words.
+
+### Added
+
+- The weekly card (`/perun:perun`) shows merged pull requests, lead time and gate pass rate, each next to
+  the same number of days before. It reads them from GitHub with your own `gh` login, read-only.
+- A value that cannot be read shows "unknown" with a short reason. Without GitHub, merged pull requests
+  come from git merge commits and show as "at least N", with no comparison.
+
+### Fixed
+
+- `token_report.py` now counts the agents that a workflow started. Session reports, rollups and the
+  weekly card missed their tokens before.
+- Token totals rise for sessions that ran workflows, so write a saved baseline again.
+
+**Test on hidden cases: not run for this version.** Results so far: [Does it work?](https://github.com/protocol/perun/blob/v1.700.0/README.md#does-it-work)
+
 ## [1.699.0] — 2026-12-23
 
 ### Changed
