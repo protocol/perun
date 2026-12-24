@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Tests: audit_report_gate.py blocks a failing audit report once and stays silent in every other case (offline)."""
+import importlib.util
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -150,6 +152,18 @@ class Gate(unittest.TestCase):
         cmd = h["hooks"]["Stop"][0]["hooks"][0]["command"]
         rel = cmd.split("${CLAUDE_PLUGIN_ROOT}/")[1].split('"')[0]
         self.assertTrue((ROOT / rel).is_file())
+
+
+class CiteSpeed(unittest.TestCase):
+    def test_one_long_word_is_fast(self):
+        spec = importlib.util.spec_from_file_location("audit_report_gate", GATE)
+        g = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(g)
+        text = "a" * 40000 + " src/app.py:1"
+        start = time.process_time()
+        found = g.CITE.findall(text)
+        self.assertLess(time.process_time() - start, 1)
+        self.assertEqual(len(found), 1)
 
 
 if __name__ == "__main__":

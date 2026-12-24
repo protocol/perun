@@ -8,6 +8,7 @@ import json
 import os
 import pathlib
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 
@@ -132,6 +133,15 @@ class Rollup(unittest.TestCase):
         self.assertEqual(len(tr.read_usage_entries(str(p), "2026-01-03T00:00:00")[0]), 1)  # line before floor dropped unparsed
         self.assertEqual(tr.read_usage_entries(str(self.root / "proj-a/bad.jsonl")), ([], False))
         self.assertEqual(tr.read_usage_entries(str(self.root / "proj-a/empty-usage.jsonl")), ([], True))
+
+
+class ExtractSpeed(unittest.TestCase):
+    def test_many_requests_are_fast(self):
+        entries = [json.loads(line(f"r{i}", i)) for i in range(20000)]
+        start = time.process_time()
+        turns = tr.extract_turns(entries)
+        self.assertLess(time.process_time() - start, 1)
+        self.assertEqual((len(turns), sum(t["output_tokens"] for t in turns)), (20000, 100000))
 
 
 if __name__ == "__main__":
