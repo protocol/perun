@@ -1,6 +1,7 @@
 # Bundled logging rules for OWASP A09:2025 (Security Logging and Alerting Failures). They complement, and do not duplicate, scripts/pii_data_map.py and scripts/insecure_defaults.py, neither of which inspects log calls.
 # perun.{js,py,go}.log-sensitive (CWE-532): a sensitive-named value (password, passwd, secret, token, api key, authorization, cookie, ssn, card number) or a whole request body reaches a log sink (console, logger, log, logging, pino, winston, bunyan, log.Printf). Search mode and name based: a value is matched by its identifier or member path, so a literal ("[REDACTED]"), a masking call (mask(token)) and a key whose value is a literal are clean. A sensitive value held in a neutrally named variable is not seen. A bare `token` or `secret` is skipped (in a 5-clone probe every such hit was a public slug or a secret's name), while `user.token`, `accessToken` and `clientSecret` report.
-# Email, phone and date-of-birth names match only as the last word of an identifier (user.email, phone_number, userEmail), so
+# Email, phone and date-of-birth names match only as the last word of an identifier (user.email, phone_number, userEmail, CustomerEmail,
+# emailAddress), written as a name, a member (also user?.email), a string key (user["email"]) or .get("email"), so
 # emailTemplate, EmailProvider, phone_errors and headphone stay clean. A fixed word list also keeps flags, counts, the product's own
 # address and masked values clean (has_email, num_emails, SUPPORT_EMAIL, maskedEmail). Names like welcome_email still report.
 # Count and pagination names are not secrets: a token count (total_tokens, maxTokens, prompt_tokens, TotalTokens) and a page, cursor,
@@ -32,7 +33,7 @@ rules:
       regex: ^(log|trace|debug|info|warn|warning|error|fatal|verbose|silly|http)$
   - metavariable-regex:
       metavariable: $ARG
-      regex: (?i)^((\w+\.)*(?!(is|has|num|total|max|send|sent|verify|validate)(_|(?-i:[A-Z]))|(\w*_)?(from|support|masked|hashed|redacted)_?(e_?mail|phone))((\w*_)?(e_?mail|phone(_?number)?|dob|date_?of_?birth|birth_?date)|(?-i:[a-z]\w*(Email|Phone(Number)?|DOB|Dob|DateOfBirth|BirthDate)))s?|(\w+\.)+body|(\w+\.)+headers(\.(authorization|cookie)|\[['"](authorization|cookie)['"]\])|(\w+\.)*(\w*(password|passwd|api_?key|ssn|cookie|card_?number|authorization)s?|\w+secrets?|(?!\w*(page|cursor|continuation|next)_?tokens?$)(?!\w*(total|max|num|prompt|completion|input|output|cached|reasoning|used|remaining)_?tokens$)\w+tokens?)|(\w+\.)+(secrets?|tokens?))$
+      regex: (?i)^((\w+(\[['"]?\w+['"]?\]|\(\))*[?!]?\.)*(\w+(\[['"]?\w+['"]?\])*(\?\.)?\[['"]|(?<=\.)get\(['"])?(?!(is|has|num|total|max|send|sent|verify|validate)(_|(?-i:[A-Z]))|(err|required?|enable|disable|allow|skip)(_|(?-i:(?<=[a-z])[A-Z]))|(\w*_)?((from|support)_?|(masked|hashed|redacted)\w*)(e_?mail|phone))((\w*_)?(e_?mail(_?address(es)?)?|phone(_?number)?|dob|date_?of_?birth|birth_?date)|(?-i:[A-Za-z]\w*(Email(Address(es)?)?|Phone(Number)?|DOB|Dob|DateOfBirth|BirthDate)))s?(['"]\]|['"](,[^()]*)?\))?!?|(\w+\.)+body|(\w+\.)+headers(\.(authorization|cookie)|\[['"](authorization|cookie)['"]\])|(\w+\.)*(\w*(password|passwd|api_?key|ssn|cookie|card_?number|authorization)s?|\w+secrets?|(?!\w*(page|cursor|continuation|next)_?tokens?$)(?!\w*(total|max|num|prompt|completion|input|output|cached|reasoning|used|remaining)_?tokens$)\w+tokens?)|(\w+\.)+(secrets?|tokens?))$
   - focus-metavariable: $ARG
 
 - id: perun.py.log-sensitive
@@ -56,7 +57,7 @@ rules:
       regex: ^(debug|info|warning|warn|error|exception|critical|fatal|log)$
   - metavariable-regex:
       metavariable: $ARG
-      regex: (?i)^((\w+\.)*(?!(is|has|num|total|max|send|sent|verify|validate)(_|(?-i:[A-Z]))|(\w*_)?(from|support|masked|hashed|redacted)_?(e_?mail|phone))((\w*_)?(e_?mail|phone(_?number)?|dob|date_?of_?birth|birth_?date)|(?-i:[a-z]\w*(Email|Phone(Number)?|DOB|Dob|DateOfBirth|BirthDate)))s?|(\w+\.)*request\.(json|data|body|get_json\(\))|(\w+\.)*request\.(headers|cookies)(\[['"](authorization|cookie|set-cookie)['"]\]|\.get\(['"](authorization|cookie)['"]\))|(\w+\.)*(\w*(password|passwd|api_?key|ssn|cookie|card_?number|authorization)s?|\w+secrets?|(?!\w*(page|cursor|continuation|next)_?tokens?$)(?!\w*(total|max|num|prompt|completion|input|output|cached|reasoning|used|remaining)_?tokens$)\w+tokens?)|(\w+\.)+(secrets?|tokens?))$
+      regex: (?i)^((\w+(\[['"]?\w+['"]?\]|\(\))*[?!]?\.)*(\w+(\[['"]?\w+['"]?\])*(\?\.)?\[['"]|(?<=\.)get\(['"])?(?!(is|has|num|total|max|send|sent|verify|validate)(_|(?-i:[A-Z]))|(err|required?|enable|disable|allow|skip)(_|(?-i:(?<=[a-z])[A-Z]))|(\w*_)?((from|support)_?|(masked|hashed|redacted)\w*)(e_?mail|phone))((\w*_)?(e_?mail(_?address(es)?)?|phone(_?number)?|dob|date_?of_?birth|birth_?date)|(?-i:[A-Za-z]\w*(Email(Address(es)?)?|Phone(Number)?|DOB|Dob|DateOfBirth|BirthDate)))s?(['"]\]|['"](,[^()]*)?\))?!?|(\w+\.)*request\.(json|data|body|get_json\(\))|(\w+\.)*request\.(headers|cookies)(\[['"](authorization|cookie|set-cookie)['"]\]|\.get\(['"](authorization|cookie)['"]\))|(\w+\.)*(\w*(password|passwd|api_?key|ssn|cookie|card_?number|authorization)s?|\w+secrets?|(?!\w*(page|cursor|continuation|next)_?tokens?$)(?!\w*(total|max|num|prompt|completion|input|output|cached|reasoning|used|remaining)_?tokens$)\w+tokens?)|(\w+\.)+(secrets?|tokens?))$
   - focus-metavariable: $ARG
 
 - id: perun.go.log-sensitive
@@ -78,7 +79,7 @@ rules:
       regex: ^(Print|Printf|Println|Fatal|Fatalf|Fatalln|Panic|Panicf|Panicln|Debug|Debugf|Info|Infof|Warn|Warnf|Error|Errorf)$
   - metavariable-regex:
       metavariable: $ARG
-      regex: (?i)^((\w+\.)*(?!(is|has|num|total|max|send|sent|verify|validate)(_|(?-i:[A-Z]))|(\w*_)?(from|support|masked|hashed|redacted)_?(e_?mail|phone))((\w*_)?(e_?mail|phone(_?number)?|dob|date_?of_?birth|birth_?date)|(?-i:[a-z]\w*(Email|Phone(Number)?|DOB|Dob|DateOfBirth|BirthDate)))s?|(\w+\.)*(\w*(password|passwd|api_?key|ssn|cookie|card_?number|authorization)s?|\w+secrets?|(?!\w*(page|cursor|continuation|next)_?tokens?$)(?!\w*(total|max|num|prompt|completion|input|output|cached|reasoning|used|remaining)_?tokens$)\w+tokens?)|(\w+\.)+(secrets?|tokens?)|\w+\.Header\.Get\("(authorization|cookie)"\))$
+      regex: (?i)^((\w+(\[['"]?\w+['"]?\]|\(\))*[?!]?\.)*(\w+(\[['"]?\w+['"]?\])*(\?\.)?\[['"]|(?<=\.)get\(['"])?(?!(is|has|num|total|max|send|sent|verify|validate)(_|(?-i:[A-Z]))|(err|required?|enable|disable|allow|skip)(_|(?-i:(?<=[a-z])[A-Z]))|(\w*_)?((from|support)_?|(masked|hashed|redacted)\w*)(e_?mail|phone))((\w*_)?(e_?mail(_?address(es)?)?|phone(_?number)?|dob|date_?of_?birth|birth_?date)|(?-i:[A-Za-z]\w*(Email(Address(es)?)?|Phone(Number)?|DOB|Dob|DateOfBirth|BirthDate)))s?(['"]\]|['"](,[^()]*)?\))?!?|(\w+\.)*(\w*(password|passwd|api_?key|ssn|cookie|card_?number|authorization)s?|\w+secrets?|(?!\w*(page|cursor|continuation|next)_?tokens?$)(?!\w*(total|max|num|prompt|completion|input|output|cached|reasoning|used|remaining)_?tokens$)\w+tokens?)|(\w+\.)+(secrets?|tokens?)|\w+\.Header\.Get\("(authorization|cookie)"\))$
   - focus-metavariable: $ARG
 
 - id: perun.py.log-injection
