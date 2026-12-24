@@ -136,7 +136,8 @@ def render(rep: dict) -> str:
     own = sp["source"] == "token_report.py"
     out = [f"spend {tr._usd(sp['total_usd'], rep['unpriced'] if own else ())} since {rep['since']} (source: {sp['source']})"]
     if rep["unpriced"]:
-        out.append("unpriced: " + ", ".join(rep["unpriced"]) + " (token_report.py has no rate row for them: UNPRICED, never $0)")
+        out.append("unpriced: " + ", ".join(rep["unpriced"]) + " (UNPRICED, never $0)")
+        out.extend(tr.unpriced_hint(rep["unpriced"]))
     if any(rep["unreadable"].values()):
         out.append(f"unreadable: {rep['unreadable']['sessions']} sessions, {rep['unreadable']['lanes']} lane transcripts (skipped by token_report.py, so their spend is missing from its totals)")
     if rep["lower_bound"]:
