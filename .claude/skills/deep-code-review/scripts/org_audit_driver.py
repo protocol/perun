@@ -8,7 +8,8 @@ FILE: one `owner/repo` per line ('#' and blank lines skipped). Per repo: shallow
 into a fresh mkdtemp dir, then `review_checks.sh --full --full-history` (never --tests, which runs repo
 code). Semgrep runs the bundled rules plus the cached p/default snapshot (REVIEW_SEMGREP_REGISTRY=cached: never a download; without a snapshot, one
 not-checked row names the pack; REVIEW_SEMGREP_REGISTRY=0 leaves it out). The repo's own .semgrep.yml and .semgrep are removed, and an inherited REVIEW_SEMGREP_CONFIG is ignored.
-Output in --out: `<owner>__<repo>-<YYYYMMDD>.json` (the findings array) and `summary-<YYYYMMDD>.tsv`
+Output in --out: `<owner>__<repo>-<YYYYMMDD>.json` (the findings array, plus one "scan-info" row of tool "perun" with
+version, commit and checks_sha256, see used(); the page prints them) and `summary-<YYYYMMDD>.tsv`
 (repo, status OK|PARTIAL|FAILED, findings, NOT CHECKED tools or the failure reason). A clone or scan failure is a FAILED
 row (a review_checks failure appends its last stderr line, 200 chars max), never skipped. A review_checks run killed at --timeout is a PARTIAL row: its findings so far are kept and each unfinished tool
 (plus "review_checks" for checks never started) is a not-checked row "timed out"; if its progress file is unreadable every tool `review_checks.sh --list-tools` names counts as timed out. The clone uses --filter=blob:limit=5m;
@@ -38,7 +39,7 @@ files from UNTRUSTED_CFG are stripped: nested or other-named configs and linter 
 Every tracked symlink is removed too. Children run with stdin closed, no prompts, no host git config, hooks off,
 and are killed (whole process group) on --timeout. Two repos mapping to one output name: the later is FAILED.
 """
-import argparse, base64, collections, datetime, glob, json, os, re, signal, subprocess, sys, tempfile
+import argparse, base64, collections, datetime, glob, hashlib, json, os, re, signal, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Repo-root config an untrusted repo could use to allowlist or silence its own findings; review_checks.sh and the
@@ -69,6 +70,35 @@ def run(cmd, timeout=None, env=None, inp=None):
     return subprocess.CompletedProcess(cmd, p.returncode, out, err)
 
 
+def used():
+    """The "scan-info" row of every result file, what the scan was made with: Perun's version, its commit when this is a git checkout of Perun (else "unknown") and one
+    SHA-256 over the scripts and rule files the checks read (by sorted path and content; no tests, fixtures or caches).
+    Raises OSError when one of those files cannot be read."""
+    skill = os.path.dirname(HERE)
+    files = [os.path.join(skill, "templates", "gitleaks.toml")]
+    for top in (HERE, os.path.join(skill, "templates", "semgrep-taint")):
+        for d, dirs, names in os.walk(top):
+            dirs[:] = [x for x in dirs if x not in ("__pycache__", "fixtures") and not x.startswith(".")]
+            files += [os.path.join(d, n) for n in names if not n.startswith((".", "test_", "test-")) and not n.endswith(".pyc")]
+    h = hashlib.sha256()
+    for rel, path in sorted((os.path.relpath(p, skill), p) for p in files):
+        with open(path, "rb") as f:
+            h.update(f"{rel}\0{hashlib.sha256(f.read()).hexdigest()}\n".encode())
+    try:
+        with open(os.path.join(skill, "VERSION")) as f:
+            version = f.read().strip() or "unknown"
+    except OSError:
+        version = "unknown"
+    commit, root = "unknown", os.path.abspath(os.path.join(skill, "..", "..", ".."))
+    # only a Perun checkout with its own .git: elsewhere HEAD is the commit of the repository around the copy, not Perun's
+    if os.path.isfile(os.path.join(root, "scripts", "perun_marker.py")) and os.path.exists(os.path.join(root, ".git")):
+        r = run(GIT + ["-C", root, "rev-parse", "HEAD"], timeout=60)
+        commit = r.stdout.strip() if r.returncode == 0 else "unknown"
+    msg = f"Perun {version}, commit {commit}, checks {h.hexdigest()}"
+    return {"file": ".", "line": 0, "rule": "scan-info", "message": msg, "text": msg, "tool": "perun",  # not a finding, not a gap
+            "version": version, "commit": commit, "checks_sha256": h.hexdigest()}
+
+
 def timed_out(rcd, timeout, rc_script):
     """Rows for a review_checks run killed at --timeout: its raw findings so far plus a not-checked row per unfinished tool."""
     rows, nc, seen, ok = [], set(), set(), False
@@ -97,7 +127,7 @@ def timed_out(rcd, timeout, rc_script):
 
 
 def audit(repo, tmp, rc_script, base_url, timeout):
-    """Return (findings_json_text, rows, not_checked) or raise RuntimeError(reason)."""
+    """Return (rows, not_checked, partial) or raise RuntimeError(reason)."""
     dest = os.path.join(tmp, "clone")
     url = f"{base_url}/{repo}.git"
     tok = os.environ.get("ORG_AUDIT_TOKEN")
@@ -152,20 +182,27 @@ def audit(repo, tmp, rc_script, base_url, timeout):
     rl = run(GIT + ["-C", dest, "rev-list", "--objects", "--all", "--missing=print"], timeout=timeout)
     if rl.returncode:  # an unreadable listing must not read as "no blob skipped"
         raise RuntimeError(f"rev-list --missing failed (exit {rl.returncode})")
-    miss = rl.stdout.split()
+    miss = [l for l in rl.stdout.split("\n") if l.startswith("?")]
     rows += [{"file": o[1:13], "line": 0, "rule": "not-checked", "message": "blob over 5m skipped by the clone filter",
-              "text": f"not-checked: blob {o[1:13]} over 5m skipped by the clone filter", "tool": "git-clone"} for o in miss if o.startswith("?")]
+              "text": f"not-checked: blob {o[1:13]} over 5m skipped by the clone filter", "tool": "git-clone"} for o in miss]
     have = {x.get("tool") for x in rows if x.get("rule") == "not-checked"}
     absent = dict.fromkeys(re.findall(r"^review_checks: not run: (\S+) \(not installed\)$", r.stderr, re.M), "not installed")
     if re.search(r"^review_checks: trivy: secret-only", r.stderr, re.M):
         absent["trivy"] = "only the secret scan ran"
+    for x in rows:
+        if miss and x.get("tool") == "gitleaks-history" and x.get("message") == "history not read to its end":
+            x["message"] += ": the clone left out a file over 5 MB"
+            x["text"] = f"not-checked: {x['message']}"
     rows += [{"file": ".", "line": 0, "rule": "not-checked", "message": m, "text": f"not-checked: {m}", "tool": t}
              for t, m in absent.items() if t not in have]  # otherwise only stderr names them and the JSON reads as covered
+    if env.get("REVIEW_SEMGREP_REGISTRY") == "0" and "semgrep" not in absent:
+        m = f"{PACK}: switched off (REVIEW_SEMGREP_REGISTRY=0)"
+        rows.append({"file": ".", "line": 0, "rule": "not-checked", "message": m, "text": f"not-checked: {m}", "tool": "semgrep"})
     nc = {m.strip() for m in re.findall(r"NOT CHECKED: ([^\n]*)", r.stderr)}
     nc |= {f"{x.get('tool')} ({x.get('message')})" for x in rows if x.get("rule") == "not-checked" and x.get("tool") not in ("git-clone", "own-files")}  # own-files: Perun's installed files, not a gap
     if n := sum(x.get("tool") == "git-clone" for x in rows):
         nc.add(f"git-clone ({n} blobs over 5m skipped)")
-    return json.dumps(rows), rows, sorted(nc), partial
+    return rows, sorted(nc), partial
 
 
 SEVERITIES = ("critical", "high", "medium", "low", "none")
@@ -176,6 +213,10 @@ IDLE = ("SKIPPED: no ", "SKIPPED: --full has no base")  # nothing in this reposi
 # Rules that review_checks.sh makes only from lines that a check of this repository calls HIGH; the row does not say so.
 HIGH = (("route-auth", "missing-auth"), ("sql-policy", "open-write-policy"), ("sql-policy", "definer-dynamic-sql"),
         ("tenant-scope", "unscoped-tenant-list"), ("tenant-scope", "unscoped-tenant-access"))
+# Severity words these tools put in front of their message. Only here: another tool's "error: " is not a rating, and
+# neither is staticcheck's, which says whether a check fails the run.
+WORDS = dict(SEMGREP, notice="low")  # "notice" is tflint's lowest level
+WORD_TOOLS = ("njsscan", "mobsfscan", "psalm", "rubocop", "tflint")
 def severity(row):
     """The rating a tool itself put on this row, "high" for a rule in HIGH, else "none". Never derived from the wording of a message."""
     if (row.get("tool"), row.get("rule")) in HIGH:
@@ -183,7 +224,10 @@ def severity(row):
     msg = str(row.get("message", ""))
     tags = re.findall(r"\[CWE-\d+, (\w+)\]", msg)  # scanner metadata, see cw() in review_checks.sh
     lead = re.match(r"(\w+): ", msg)  # dependency rows (see dsev()), kics, kube-score, nuclei
-    for s in (row.get("severity"), SEMGREP.get(tags[-1], tags[-1]) if tags else None, lead and lead[1]):
+    word = lead and lead[1]
+    if word and row.get("tool") in WORD_TOOLS:
+        word = WORDS.get(word.lower(), word)
+    for s in (row.get("severity"), SEMGREP.get(tags[-1], tags[-1]) if tags else None, word):
         if str(s).lower() in SEVERITIES[:4]:
             return str(s).lower()
     return "none"
@@ -203,7 +247,10 @@ def count(n, one, many):
 def why(messages):
     """Fixed phrases for why a check did not run; the raw reasons stay in the JSON files."""
     said = (("SKIPPED", "found nothing it can read"), (("install:", "not installed"), "not installed"),
-            ("off by default", "off by default"), ("timed out", "timed out"),
+            ("off by default", "off by default"), (("timed out", "timeout"), "timed out"),
+            (f"{PACK}: switched off", "registry pack switched off"),
+            ("history not read to its end: the clone", "history not read to its end: the clone left out a file over 5 MB"),
+            ("history not read to its end", "history not read to its end: git stopped"),
             ("blob over 5m", "history not read to its end: the clone left out a file over 5 MB"))
     return "; ".join(sorted({next((p for start, p in said if m.startswith(start)), "failed or covered only part") for m in messages}))
 
@@ -211,7 +258,7 @@ def why(messages):
 def load(out):
     """(date, {repo: entry}) of the newest run in `out`; raises OSError when there is no summary. An entry is
     state "fully"|"partly"|"cut"|"not" plus either `why` (not) or findings, whole (checks that did not run), part ((check, file))
-    and idle (checks with nothing to read)."""
+    and idle (checks with nothing to read), and used ((version, short hash) of used(), None when the file has none)."""
     names = sorted(glob.glob(os.path.join(glob.escape(out), "summary-*.tsv")))
     if not names:
         raise OSError(f"no summary-*.tsv in {out}")
@@ -238,9 +285,12 @@ def load(out):
         except (OSError, ValueError, RecursionError):
             repos[repo] = {"state": "not", "why": "result file missing or unreadable"}
             continue
-        whole, part, idle, findings, reasons = set(), set(), set(), [], collections.defaultdict(list)
+        whole, part, idle, findings, reasons, made = set(), set(), set(), [], collections.defaultdict(list), None
         for r in rows:
             tool, path = str(r.get("tool", "?")), str(r.get("file", ""))
+            if tool == "perun" and r.get("rule") == "scan-info":
+                made = (str(r.get("version", "?")), str(r.get("checks_sha256", "?"))[:12])
+                continue
             if r.get("rule") != "not-checked":
                 findings.append(r)
                 continue
@@ -256,7 +306,7 @@ def load(out):
             else:
                 part.add((tool, path))
         state = "cut" if "review_checks" in whole else "partly" if status == "PARTIAL" or whole or part else "fully"
-        repos[repo] = {"state": state, "findings": findings, "whole": whole, "part": part, "idle": idle, "reasons": reasons}
+        repos[repo] = {"state": state, "findings": findings, "whole": whole, "part": part, "idle": idle, "reasons": reasons, "used": made}
     return day, repos
 
 
@@ -290,6 +340,13 @@ def render(out):
             f"{count(unrated, 'finding has', 'findings have')} no rating.", "",
             "# Repository audit", "", f"Run of {cell(day)}.",
             "A repository is checked partly when at least one check that applies to it did not run. Findings are leads from scanners, not yet verified."]
+    made = collections.Counter(e["used"] for e in repos.values() if e["state"] != "not")
+    if any(made):  # result files of an older Perun record nothing: their page stays as it was
+        page.append("")
+        page += [f"- {f'Perun {cell(v[0])}, checks {cell(v[1])}' if v else 'Perun version and checks not recorded'}: "
+                 f"{count(n, 'repository', 'repositories')}" for v, n in sorted(made.items(), key=str)]
+        if len(made) > 1:
+            page += ["", "These repositories were not all scanned with the same rules and versions, so their rows cannot be compared one to one."]
     head = ["Repository", "State", "Critical", "High", "Medium", "Low", "No rating", "Checks not run"]
     page += ["", "| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
     words = {"fully": "checked fully", "partly": "checked partly", "cut": "SCAN CUT OFF", "not": "NOT CHECKED"}
@@ -326,7 +383,9 @@ def render(out):
             groups[-n, why(reasons[t])].append(t)
         page += ["| Checks that did not run, fully or on some files | Repositories | Why |", "|---|---|---|"]
         page += [f"| {', '.join(map(cell, sorted(t)))} | {-n} | {reason} |" for (n, reason), t in sorted(groups.items())]
-    if not missed and not state["not"] and not state["cut"]:
+    if not repos:
+        page.append("No repository was checked.")
+    elif not missed and not state["not"] and not state["cut"]:
         page.append("Every check that applied ran.")
     return "\n".join(page) + "\n"
 
@@ -380,10 +439,11 @@ def main():
             if fn.lower() in seen:
                 raise RuntimeError("output name collision with an earlier repo")
             seen.add(fn.lower())
+            info = used()  # for each repository: Perun can be updated in place while a long run goes on
             with tempfile.TemporaryDirectory(prefix="org-audit-", ignore_cleanup_errors=True) as tmp:  # own mkdtemp dir, removed on exit; a killed scan's stray writer must not turn PARTIAL into FAILED
-                text, rows, nc, part = audit(repo, tmp, rc_script, base_url, a.timeout)
+                rows, nc, part = audit(repo, tmp, rc_script, base_url, a.timeout)
             with open(os.path.join(a.out, fn), "w") as f:
-                f.write(text)
+                f.write(json.dumps(rows + [info]))
             partial += bool(part)
             lines.append(f"{repo}\t{'PARTIAL' if part else 'OK'}\t{sum(r.get('rule') != 'not-checked' for r in rows)}\t" + ("; ".join(nc) or "-"))
         except (RuntimeError, subprocess.TimeoutExpired, OSError) as e:
