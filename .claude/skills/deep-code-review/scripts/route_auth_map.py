@@ -1176,7 +1176,7 @@ def groups(r):
 
 
 def django_routes(files):
-    """[(rel, line, "ANY", path)] of Django urlconfs (files: {rel: raw}): `path|re_path|url("route", view)` (a view's methods are not read), under the prefixes of
+    """[(rel, line, "ANY", path)] of Django urlconfs (files: {rel: raw}): `path|re_path|url(ROUTE, view)` (a view's methods are not read), under the prefixes of
     `include("pkg.urls")` calls that name a scanned file by its dotted path suffix (`include(module)`, a list and an unresolvable name are skipped). A urlconf some other one includes is read only under that prefix."""
     mks = {r: pymask(raw, True) for r, raw in files.items() if "urlpatterns" in raw}
     ents = {r: list(DJ.finditer(mk)) for r, mk in mks.items()}

@@ -1,10 +1,12 @@
 # Perun for leaders
 
-**Bottom line:** Perun is a free checklist that makes an AI coding assistant review software the same careful way every time. Its review is not measurably better than a plain "review this" request and costs about 2 times as much per review ([source](bench/bench90-results.md)).
+**Bottom line:** Perun is a free checklist that makes an AI coding assistant review software the same careful way every time. On 89 and 22 known bugs it found no more than a plain "review this" request, at 1.9 and 1.3 times the cost ([larger test](bench/bench90-results.md), [newer test](../.claude/skills/deep-code-review/scripts/fixtures/bench-results.md)).
 
-That is on a prompt-only benchmark of 89 held-out real bug fixes ([source](bench/bench90-results.md)). No difference in bugs found or in real-versus-false alarms is distinguishable from zero. A small pilot will tell you whether it pays off for your team.
+What helped was letting the assistant open the project's other files while it reviews a change: it then found 64% of 90 known bugs instead of 37%, and Perun's instructions on top found no more ([source](bench/bench90-results.md)). A small pilot will tell you whether it pays off for your team.
 
 For a diff or pull request, Claude Code's `/code-review` found more known bugs (strict recall 0.818 against 0.591, 22 cases, 2026-12-07, [results](../.claude/skills/deep-code-review/scripts/fixtures/bench-results.md)).
+
+First step: the [three-step pilot](#three-step-pilot). Questions: open an issue at https://github.com/protocol/perun/issues. Security reports: [SECURITY.md](../SECURITY.md). Unknown words: [glossary](#glossary).
 
 ## What Perun does
 
@@ -12,27 +14,19 @@ It is a set of plain-text instructions your engineers' AI assistant reads before
 
 ## What changes for a team
 
-- Reviews follow one method instead of the assistant's mood that day. Source: [README](#the-story-one-change-five-steps).
-- Each review costs more model usage: one Perun pass costs about $0.080 per case against $0.043 for a plain review (about 1.9 times); two passes cost $0.163. Source: [bench90 results](bench/bench90-results.md).
+- Reviews follow one method instead of the assistant's mood that day. See the [made-up example](#the-story-one-change-five-steps).
+- Each review costs more model usage ([how much](#measured-numbers)).
 - Engineers still decide what to fix. Perun reports; it does not change code on its own.
 
 ## Measured numbers
 
-Unless a line names another test, all numbers come from one test of held-out real bug fixes, one run per setup, described in the [bench90 results](bench/bench90-results.md). This is a clean 89-case run with isolated run directories and replaces the earlier 30-case and 64-case numbers. Each line below cites its source.
+A review of a whole repository in all areas has been neither timed nor priced. Each test below had one run per case and an AI model as judge (in the first only for alarms that matched no planted flaw); more tests: [evidence log](perun-vs-rivals.md), [open models](bench/xmodel2-summary.md) (no clear gain).
 
-- Bugs found, on 89 cases: plain assistant 36.0%, Perun one pass 32.6% (-3.4 points, margin of error -10.1 to +3.4), Perun two merged passes 39.3% (+3.4 points, margin of error -2.2 to +9.0). No difference clears zero. Source: [bench90 results](bench/bench90-results.md).
-- Share of flagged issues that were real (checked by a verifier model): plain assistant 61.8%, Perun one pass 65.3% (+3.5 points, margin of error -3.8 to +10.5), two passes 65.3% (+3.5 points, margin of error -3.6 to +10.0). No difference clears zero. Source: [bench90 results](bench/bench90-results.md).
-- Cost per review, review only: plain $0.043, Perun one pass $0.080 (1.9 times plain), two passes $0.163 (3.8 times plain). With the benchmark's grading pass added (a second model judged each finding; your team does not run it): $0.082, $0.119 and $0.240. Source: [bench90 results](bench/bench90-results.md).
-- Time per run: median 1.7 minutes with Perun's entry text only, 1.3 plain (46 cases, exploratory, [whole-repository audit](perun-vs-rivals.md#h16-whole-repository-security-audit-blind-2026-12-23-exploratory-not-preregistered-not-a-win)); a full audit that loads the checks or runs scanners was not timed.
-- Open models (30 cases, one run): the full skill showed no clear gain over a plain prompt ([xmodel2](bench/xmodel2-summary.md)).
-- Time saved, money saved, customer count: unmeasured. Nobody has measured these yet.
-
-## More on the numbers
-
-- **In plain numbers.** Imagine 100 hidden bugs. The plain assistant finds about 36, Perun with one pass about 33, two independent passes about 39; none of these gaps is distinguishable from zero. Source: [bench90 results](bench/bench90-results.md).
-- **Smaller to read, cheaper to run.** The text an agent must read before every review was cut 19% in v1.501.0, from 28,589 to 23,173 estimated tokens. Nothing was deleted; it moved to files read only when needed. Source: [`CHANGELOG.md`](../CHANGELOG.md), entry 1.501.0.
-- **Other models.** A portability check of the skills' own tests on four other models (26 cases) found no significant lift; it did not measure bug-finding. Source: [`CHANGELOG.md`](../CHANGELOG.md), entry 1.495.0.
-- **Your own estimate.** Fill in your numbers: (reviews per month) x (in the benchmark, about $0.080 each for one pass or $0.163 for two) against (the cost of one bug that reaches customers) x (the extra bugs your own pilot finds; the benchmark showed no measurable gain). The result is an estimate from your assumptions, not a measured saving. ([source](bench/bench90-results.md))
+- **Security audit of a whole small project** (six practice projects, 6 November 2026): 150 of 156 planted flaws found, 6 false alarms, $0.65 per audit. No plain prompt ran beside it, and five earlier rounds missed the bar ([test](bench/g6-data-api/ledger.jsonl)).
+- **Whole repositories** (46 cases, exploratory): Perun found 37 known flaws, a plain review 38, in a median 1.7 minutes against 1.3. Perun ran without opening its detailed checks ([test](perun-vs-rivals.md#h16-whole-repository-security-audit-blind-2026-12-23-exploratory-not-preregistered-not-a-win)).
+- **Single changes, only the change visible** (89 bug fixes): Perun found 32.6% of the bugs against 36.0%, and 65.3% of its alarms were real against 61.8%. Both gaps may be chance. Cost per change $0.080 against $0.043 ([test](bench/bench90-results.md)).
+- **Single changes, newer test** (22 bug fixes, only the change visible): 59.1% of the bugs each, and 82.4% of Perun's alarms were real against 61.9%, a measurable gain. Cost per change $0.047 against $0.035 ([test](../.claude/skills/deep-code-review/scripts/fixtures/bench-results.md)).
+- **Time saved, money saved, customer count:** unmeasured. For your own estimate, compare (reviews per month) x (cost of a review in your pilot) with (the cost of one bug that reaches customers) x (the extra bugs your pilot finds).
 
 ## Risks and controls
 
@@ -43,8 +37,8 @@ Unless a line names another test, all numbers come from one test of held-out rea
 
 ## Three-step pilot
 
-1. **Pick one team and one repository.** Have an engineer run `git clone --depth 1 https://github.com/protocol/perun.git`, then `perun/install.sh /path/to/repo` (review only; [other hosts](../README.md#other-hosts-and-installsh)), and turn the sandbox on ([host safety](host-safety.md)).
-2. **Review the whole repository once.** Ask for `run a deep code review FULL` and have people judge each finding.
+1. **Pick one team and one repository.** Have an engineer do the [script install](../README.md#other-hosts-and-installsh) (review only; the plugin brings every skill) and turn the sandbox on ([host safety](host-safety.md)).
+2. **Review the whole repository once.** Ask for `run a deep code review FULL`, note its time and cost (Claude Code's `/usage` estimates both), and have people judge each finding.
 3. **Compare on pull requests, then decide.** Run `/code-review` and `run a deep code review DIFF origin/main native` on the same changes; without `native`, Perun hands a small change over to `/code-review` and you would compare it with itself. Decide by a rule you set before the start. Cost tips: [token cost tips](token-cost-tips.md).
 
 ## The story: one change, five steps
@@ -91,10 +85,10 @@ Inbound webhook accepts unsigned body
 
 | You are | You get | Where to look |
 |---|---|---|
-| **Engineer** | A repeatable review of a PR, a branch or a whole repo, with evidence per finding, in any language. | [Install in 60 seconds](../README.md), [`SKILL.md`](../.claude/skills/deep-code-review/SKILL.md) |
+| **Engineer** | A repeatable review of a PR, a branch or a whole repo, with evidence per finding, in any language. | [Install](../README.md), [`SKILL.md`](../.claude/skills/deep-code-review/SKILL.md) |
 | **Engineering manager** | A report ranked by severity and a measured view (each area PASS, below target, FAIL or UNMEASURED), so "reviewed" has a visible meaning. | [Example report](example-review-report.md) |
 | **Security** | Checks against public web, AI-model and agent security guidance, with `unverified` marked rather than asserted. It complements scanners and human review; it does not replace them. | [`standards-index.md`](standards-index.md), [Limits](#limits) |
-| **Finance** | No licence fee. The only spend is your assistant's model usage: about $0.080 per case for one pass in the benchmark, about $0.163 for two. Your own cost depends on size and model. | [Measured numbers](#measured-numbers), [FAQ](#faq) ([source](bench/bench90-results.md)) |
+| **Finance** | No licence fee. The only spend is your assistant's model usage; your own cost depends on size and model. | [Measured numbers](#measured-numbers), [FAQ](#faq) |
 | **Product and marketing** | A plain-language summary of risk and the decisions that need an owner, without reading code. Optional skills help test a positioning or a metric as hypotheses to check with real users. They never invent market data. | [Optional skills](../README.md#what-you-get) |
 | **Running many agents at once** | Rules written as scripts that fail loudly: a cap on how long helpers may report back, proof that "done" means done. | [`docs/for-fleets.md`](for-fleets.md) |
 
@@ -104,7 +98,6 @@ Inbound webhook accepts unsigned body
 - **It is not a replacement** for human review, tests, or a security scanner. It
   checks what an assistant can read; it cannot see production behaviour.
 - **One corpus, one model family.** The main benchmark is held-out cases measured once each with one model family. Results are directional, and the intervals include zero. One case of 90 was excluded because a run returned no usable answer. ([source](bench/bench90-results.md))
-- **A review costs more than a plain prompt.** About 1.9 times for one pass and 3.8 times for two in the benchmark, with no measured gain in bugs found. ([source](bench/bench90-results.md))
 - **Your code goes where your agent sends it.** Perun has no server of its own. Use
   an agent whose data handling you accept.
 - **Quality follows the agent.** Weaker models follow the checklist less well.
@@ -138,8 +131,8 @@ Start with `DIFF` or `FILE` scope to keep a first run small.
 **How is this different from a good prompt?** A prompt gives one pass shaped by
 the model's mood. Perun fixes the method (pinned commit, same areas every time,
 an evidence line per finding, an adversarial pass, a definition of done), and its
-detail files and test-covered scripts hold what one prompt cannot. The benchmark
-above compares exactly this.
+detail files and test-covered scripts hold what one prompt cannot. The tests above
+compare single passes; no test compares all these steps together with a plain prompt yet.
 
 **Which agents work?** Any that can read files: Claude Code, Cursor, Codex,
 Copilot, Gemini, Aider, Windsurf, OpenCode, Hermes, Kiro, or a plain chat given
@@ -148,9 +141,6 @@ the pasted `SKILL.md`.
 **Does my code leave my machine?** Perun has no server and sends your code to no service of its own. Your agent sends code
 wherever it already does. The review may fetch public standards pages to confirm
 versions.
-
-**Who do I ask?** Open an issue at https://github.com/protocol/perun/issues.
-Security reports: [SECURITY.md](../SECURITY.md).
 
 **When should I skip it?** For a throwaway script where a quick read is enough.
 

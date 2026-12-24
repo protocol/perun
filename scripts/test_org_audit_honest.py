@@ -127,7 +127,7 @@ def driven(t):
     info = by.get("perun", [{}])[0]
     check(len(info.get("checks_sha256", "")) == 64 and info.get("version", "unknown") != "unknown" and info.get("commit"), f"what was used: {info}")
     check(r.stdout.splitlines()[1].split("\t")[2] == "0", f"the record is no finding: {r.stdout}")
-    with open(os.path.join(out, "PAGE.md")) as f:
+    with open(glob.glob(out + "/PAGE-*.md")[0]) as f:
         page = f.read()
     check(f"| `git-clone`, `gitleaks-history` | 1 | {FULL} |" in page and "registry pack switched off" in page, page)
     check(f"checks `{info.get('checks_sha256', '?')[:12]}`" in page and f"Perun `{info.get('version')}`" in page and "cannot be compared" not in page, page)
@@ -178,7 +178,7 @@ def record(t):
         out = os.path.join(t, tag)
         r = sh(sys.executable, os.path.join(skill, "scripts", "org_audit_driver.py"), "--repos", os.path.join(t, "repos.txt"), "--out", out,
                env=dict(os.environ, ORG_AUDIT_BASE_URL="file://" + t, ORG_AUDIT_REVIEW_CHECKS=os.path.join(t, "rc.sh")))
-        page = os.path.join(out, "PAGE.md")
+        page = (glob.glob(out + "/PAGE-*.md") + [""])[0]
         return r, [json.load(open(f)) for f in sorted(glob.glob(out + "/acme__*.json"))], open(page).read() if os.path.exists(page) else ""
 
     r, files, page = drive("moved")
