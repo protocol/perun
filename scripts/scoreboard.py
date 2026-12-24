@@ -454,7 +454,7 @@ def blind_audit_rows():
     return [row("Whole-repository security audit (46 known flaws)", "Plain review, same model", "outcome", verdict(float(m[2]), float(m[3]), 0),
                 f"found 37 of 46 vs 38 of 46, paired difference {m[1]} [{m[2]}, {m[3]}], n=46", date="2026-12-23",
                 proofs=[("docs/perun-vs-rivals.md", ["37 of 46", "38 of 46", *(x.lstrip("+-") for x in m.groups())])],
-                caveat="exploratory, not preregistered, one run per case, same-vendor judge; no run opened the check files")]
+                caveat="exploratory, not preregistered, one run per case, same-vendor judge; no run opened the check files; Perun 1.697.0 with only its own Python scripts: the task text switched off other scanners, git and the network")]
 
 
 def build():
