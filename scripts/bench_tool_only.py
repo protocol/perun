@@ -44,7 +44,10 @@ def run(truth_path=ROOT / "bench/tool-only/answer.json", fixtures=ROOT / "bench/
         # Real-scanner bench: read the host tool caches too. scrub_env.sh points DCR_CACHE_ROOT at an empty dir,
         # which leaves semgrep without its p/default snapshot (bundled rules only) and fails recall for no code reason.
         env = {k: v for k, v in os.environ.items() if k != "DCR_CACHE_ROOT"}
-        out = subprocess.run(["bash", str(HUB), "--full"], cwd=t, capture_output=True, text=True, env=env).stdout
+        p = subprocess.run(["bash", str(HUB), "--full"], cwd=t, capture_output=True, text=True, env=env)
+        if p.returncode:  # a stopped run prints its finished rows as valid JSON
+            sys.exit(f"FAIL bench_tool_only: the hub exited {p.returncode}: {p.stderr.strip()[-300:]}")
+        out = p.stdout
     rows = [r for r in json.loads(out or "[]") if r.get("tool") != "not-checked" and r.get("rule") != "not-checked"]
     noise = {r["rule"] for r in rows if r["file"].startswith("clean/") and r.get("hint") != "suppressed-with-reason"}  # rules that also fire on clean twins prove nothing
     found, per = set(), {}

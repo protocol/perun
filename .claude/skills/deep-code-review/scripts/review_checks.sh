@@ -54,6 +54,7 @@
 # All temp files live in one private mktemp -d dir per run, removed on exit.
 # Each tool run is timeboxed (default 60s); a semgrep chunk whose p/default pack hangs spends a second timebox on the bundled-rules rerun. Exit 0 even with findings; 2 on usage/unresolvable base.
 # An interrupted run (HUP, INT, TERM) stops its scanner, prints the finished rows and one line that names the rest, and exits 129, 130 or 143.
+# A run that breaks off prints the finished rows, says SCAN STOPPED and exits non-zero.
 set -euo pipefail
 # pipx and `uv tool` install into ~/.local/bin, which a sandboxed shell's PATH may lack: append it so provisioned scanners are found (DCR_USER_BIN overrides; empty disables)
 lb=${DCR_USER_BIN-${HOME:-/nonexistent}/.local/bin}
@@ -94,7 +95,7 @@ cd "$(git rev-parse --show-toplevel)"
 root=$PWD
 
 # One private per-run dir (mode 700) holds every temp file, so concurrent runs sharing $TMPDIR never touch each other's files.
-td=$(mktemp -d "${TMPDIR:-/tmp}/review.XXXXXX") && trap 'trap "" HUP INT TERM; rm -rf "$td" || true' EXIT || exit 2 # a signal must not stop the removal, nor a failed removal change the exit code
+td=$(mktemp -d "${TMPDIR:-/tmp}/review.XXXXXX") && trap 'r=$?; trap "" HUP INT TERM; rm -rf "$td" || true; exit $((r ? r : 1))' EXIT || exit 2 # a signal must not stop the removal, nor a failed removal change the exit code
 # A signal ends the run (the EXIT trap still removes $td); cut_short replaces these once there are rows to report.
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 raw=$td/raw out=$td/out tsv=$td/tsv lf=$td/lf rep=$td/rep gla=$td/gla gli=$td/gli
@@ -239,7 +240,8 @@ run_one() {
 }
 # scan_ok TOOL [OKRC...]: false (with a not-run line) when the last run_one exit code is not 0 or an OKRC (findings), i.e. a crash.
 scan_ok() { local t=$1 c; shift; for c in 0 "$@"; do [ "$rc" = "$c" ] && return 0; done; skip "$t" "exit $rc"; return 1; }
-# cut_short SIG CODE: stop the running scanner, print what finished (the "# report" part below, read from this file) and exit non-zero.
+# cut_short CAUSE CODE: stop the running scanner, print what finished (the "# report" part below, read from this file) and exit with CODE
+# (an empty CODE returns instead: ended, below, is the EXIT trap and exits itself).
 cut= cur= ks= # all three set here: a value from the caller's environment must never reach the rm below
 cut_short() {
   [ "$BASH_SUBSHELL" = 0 ] || exit "$2" # a $(...) or a pipe part that has just started still holds this trap: only the main shell reports
@@ -253,23 +255,36 @@ cut_short() {
     kill -KILL -- "-$tp" 2>/dev/null || true; kill -KILL "$tp" 2>/dev/null || true
   done
   lease_drop; rm -f "${ks:-}" # an SBOM copy that no line has named yet
-  local t late=
+  local r t late= # r and t: the report below sets both, and ended keeps the exit code in its own r
   [ -z "$cur" ] || { ran=" $ran "; ran=${ran/ $cur / }; }
   for t in $(bash "$here/${0##*/}" --list-tools) $([ "$tests" = 0 ] || echo tests); do case " $ran $failed $missing $cur " in *" $t "*) ;; *) grep -q "^done $t " "$td/progress" 2>/dev/null || late+=" $t" ;; esac; done
-  t="run cut short by SIG$cut, results are incomplete; stopped at (some of its rows may be missing): ${cur:-none}; not run (some may not apply to this repository):${late:- none}"
+  t="run cut short by $cut, results are incomplete; stopped at (some of its rows may be missing): ${cur:-none}; not run (some may not apply to this repository):${late:- none}"
   echo "review_checks: $t" >&2
   add review_checks "" 0 not-checked "$t"
-  nr="${cur:+$cur (run cut short by SIG$cut), }all later scanners (run cut short by SIG$cut)${nr:+, $nr}" # the closing NOT RUN line must not say "none"
+  nr="${cur:+$cur (run cut short by $cut), }all later scanners (run cut short by $cut)${nr:+, $nr}" # the closing NOT RUN line must not say "none"
   unset REVIEW_EXPLOIT_RANK
   eval "$(sed -n '/^# report: /,$p' "$here/${0##*/}")"
-  exit "$2"
+  [ -z "$2" ] || exit "$2"
 }
 # The copies of stdout and stderr are for cut_short alone. git can start its file monitor, which stays: with a copy it would keep a caller's pipe open.
 # In a subshell, because `command git 3>&-` makes bash itself put a copy at 10 or above, which git inherits.
 (: 3>&1) 2>/dev/null || exec >/dev/null; (: 4>&2) || exec 2>/dev/null # a caller may have closed one: the copy would end the run
 exec 3>&1 4>&2
 git() (exec 3>&- 4>&-; exec git "$@")
-trap 'cut_short HUP 129' HUP; trap 'cut_short INT 130' INT; trap 'cut_short TERM 143' TERM
+trap 'cut_short SIGHUP 129' HUP; trap 'cut_short SIGINT 130' INT; trap 'cut_short SIGTERM 143' TERM
+# Only the last line of this script counts as success: a set -e or set -u abort gets here too, and bash 3.2 then exits 0 after set -u.
+done_=0 rp= # rp: the report has started, so it must not be run a second time
+ended() {
+  local r=$?
+  set +eu; trap '' HUP INT TERM; trap 'rm -rf "$td"; trap - PIPE; kill -PIPE $$' PIPE # the reader may be gone: the folder still goes
+  if [ "$done_" != 1 ]; then
+    [ "$r" != 0 ] || r=1
+    [ -n "$cut$rp" ] || cut_short "an early exit" ""
+    echo "review_checks: SCAN STOPPED before its end (exit $r): the result is incomplete" >&4
+  fi
+  rm -rf "$td"; exit "$r"
+}
+trap ended EXIT
 
 # Findings parsed from $out by a sed script (TSV columns) land via `add`.
 sh_files=$(changed '\.(sh|bash)$')
@@ -1988,7 +2003,7 @@ if [ "$tests" = 1 ]; then
 fi
 
 # report: everything from here to the end of the file also runs from cut_short.
-trap '' HUP INT TERM # all scanners are done: a signal must not print the report twice
+trap '' HUP INT TERM; rp=1 # all scanners are done: a signal must not print the report twice
 r=; for t in $ran; do case " $failed " in *" ${t%%(*} "*) ;; *) r+=" $t" ;; esac; done; ran=$r
 # "new" flags, diff mode only (a --full or --history row may sit on a line no diff added). Flags are pinned so user git config cannot change the parse:
 # --inter-hunk-context=0 and --no-color keep hunk counts and headers exact, the prefixes fix the "+++ b/" name, and -a gives a text file with a NUL byte (invisible-chars rows) hunks instead of "Binary files differ".
@@ -2389,3 +2404,4 @@ PY
 echo "review_checks: NOT RUN: ${nr:-none}" >&2
 [ ! -s "$td/hyg" ] || echo "review_checks: hygiene: $(awk '{n+=$1} END{print n}' "$td/hyg") rows hidden (--hygiene shows them)" >&2
 [ -z "$gap" ] || echo "review_checks: missing tools: $gap" >&2
+done_=1

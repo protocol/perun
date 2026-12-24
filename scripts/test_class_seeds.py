@@ -64,6 +64,7 @@ def hub(path, c):
             subprocess.run(GIT + ["commit", "-qm", "seed"], cwd=repo, check=True)
         env = {**os.environ, "HOME": home, "REVIEW_SEMGREP_REGISTRY": "0", "CI": "true"}
         r = subprocess.run(["bash", HUB, *base, *c.get("flags", [])], cwd=repo, capture_output=True, text=True, env=env)
+    assert r.returncode == 0, (path, r.returncode, r.stderr[-300:])  # a stopped run prints its finished rows as valid JSON
     rows = json.loads(r.stdout)  # a crash or non-JSON output raises: broken run, never a pass
     mine = [x for x in rows if x["tool"] == name]
     hits = [x for x in mine if x["rule"] != "not-checked" and c.get("rule", "") in x["rule"]]
