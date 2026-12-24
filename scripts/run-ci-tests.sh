@@ -216,14 +216,17 @@ bound=(perl -e '$s = shift; $p = fork // exit 127;
   for $g (qw(INT TERM HUP QUIT)) { $SIG{$g} = sub { k(); $SIG{$_[0]} = "DEFAULT"; kill $_[0], $$ } }
   $SIG{ALRM} = sub { k(); exit 142 }; alarm $s; waitpid $p, 0; $r = $?; kill "KILL", -$p;
   exit(($r & 127) ? 128 + ($r & 127) : $r >> 8)' "$secs")
+# Many tests never remove their temporary folders: they all get one folder made here, removed when the run ends.
+own="$(mktemp -d "${TMPDIR:-/tmp}/run-ci-tests-tmp.XXXXXX")" && [ -n "$own" ] || { echo "run-ci-tests: FAIL mktemp" >&2; exit 1; }
+trap '[ "$affected" -eq 0 ] || { unregen; rm -f "$chg" "$tsv"; }; rm -rf "$own"' EXIT
 i=0 fail=
 for t in $sel; do
   echo "== $t"
   # (a ci-test that truly needs the network exports PERUN_ALLOW_NET=1 itself; see scrub_env.sh)
   # scrubbed child env: no real gh login/token/network, no git hook vars, no CLAUDE* session vars (scrub_env.sh)
   case "$t" in
-    *.py) SCRUB_PREFIXES="${SCRUB_PREFIXES:-CLAUDE}" bash .claude/skills/agentic-delivery/scripts/scrub_env.sh "${bound[@]}" python3 "$t"; r=$? ;;
-    *) SCRUB_PREFIXES="${SCRUB_PREFIXES:-CLAUDE}" bash .claude/skills/agentic-delivery/scripts/scrub_env.sh "${bound[@]}" bash -e "$t"; r=$? ;;
+    *.py) TMPDIR="$own" SCRUB_PREFIXES="${SCRUB_PREFIXES:-CLAUDE}" bash .claude/skills/agentic-delivery/scripts/scrub_env.sh "${bound[@]}" python3 "$t"; r=$? ;;
+    *) TMPDIR="$own" SCRUB_PREFIXES="${SCRUB_PREFIXES:-CLAUDE}" bash .claude/skills/agentic-delivery/scripts/scrub_env.sh "${bound[@]}" bash -e "$t"; r=$? ;;
   esac
   [ "$affected" -eq 0 ] || res[$i]="$t=$r"
   i=$((i + 1))

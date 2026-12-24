@@ -16,8 +16,8 @@ mkdir -p "$T/stub" "$T/repo" "$T/tmp" "$T/nowf" "$T/wf/.github/workflows"
 : >"$T/wf/.github/workflows/ci.yml"
 cat >"$T/stub/semgrep" <<'S'
 #!/usr/bin/env bash
-# records how many entries sit directly in $TMPDIR while a scanner runs; sleeps so runs overlap
-ls "$TMPDIR" | wc -l | tr -d " " >>"$SG_ENTRIES"
+# records how many entries sit directly in the run's TMPDIR (the parent of the scanner's own) while it runs; sleeps so runs overlap
+ls "$(dirname "$TMPDIR")" | wc -l | tr -d " " >>"$SG_ENTRIES"
 sleep "${SG_SLEEP:-0}"
 r="{\"path\":\"app.py\",\"start\":{\"line\":2},\"check_id\":\"perun.$TAG\",\"extra\":{\"message\":\"m\"}}"; [ -z "${SG_EMPTY:-}" ] || r=
 echo "{\"results\":[$r],\"errors\":[${SG_ERR:-}]}"
