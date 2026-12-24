@@ -128,7 +128,7 @@ class Rollup(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(tr.main(["--rollup", str(self.d), "--top", "1"]), tr.OK)
-        self.assertEqual(len(out.getvalue().strip().splitlines()), 2)  # summary line + 1 session
+        self.assertEqual(len(out.getvalue().strip().splitlines()), 3)  # summary line + the unpriced hint + 1 session
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(tr.main(["--rollup", str(self.d), "--top", "1", "--json"]), tr.OK)

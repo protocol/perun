@@ -284,19 +284,22 @@ CACHE_READ_MULT = 0.1
 CACHE_WRITE_5M_MULT = 1.25
 CACHE_WRITE_1H_MULT = 2.0
 # Built-in USD-per-1M rates (input, 5m write, 1h write, cache read, output), read from the
-# official pricing page on RATES_DATE (see docs/standards-index.md). Retired models are omitted on
+# official pricing page (PRICING_URL) on RATES_DATE (see docs/standards-index.md). Retired models are omitted on
 # purpose: no row = UNPRICED, never a guess. --rates overrides. Haiku 5.5 is tiered per request by
 # prompt size (input + cache write + cache read): a prompt over LONG_PROMPT tokens (exactly
 # LONG_PROMPT stays in the base tier) pays LONG_RATES instead; sum_turns books those turns under "long".
-RATES_DATE = "2026-10-22"
+RATES_DATE = "2026-12-24"
+PRICING_URL = "https://platform.claude.com/docs/en/about-claude/pricing"
 LONG_PROMPT = 100_000
 DEFAULT_RATES = {
     m: dict(zip(("input_tokens", "cache_write_5m", "cache_write_1h", "cache_read", "output_tokens"), p))
     for m, p in {
+        "claude-fable-5-2": (8, 10, 16, 0.2, 40),
         "claude-fable-5-1": (10, 12.5, 20, 0.25, 50), "claude-fable-5": (10, 12.5, 20, 1, 50),
-        "claude-opus-5-5": (4, 5, 8, 0.2, 20),
+        "claude-opus-5-6": (4, 5, 8, 0.2, 20), "claude-opus-5-5": (4, 5, 8, 0.2, 20),
         **{m: (5, 6.25, 10, 0.5, 25) for m in
            ("claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-opus-4-5")},
+        "claude-sonnet-5-6": (2, 2.5, 4, 0.1, 10),
         "claude-sonnet-5-5": (2, 2.5, 4, 0.1, 10), "claude-sonnet-5": (2, 2.5, 4, 0.2, 10),
         "claude-sonnet-4-6": (3, 3.75, 6, 0.3, 15), "claude-sonnet-4-5": (3, 3.75, 6, 0.3, 15),
         "claude-haiku-4-5": (1, 1.25, 2, 0.1, 5), "claude-haiku-5-5": (0.1, 0.125, 0.2, 0.01, 0.5),
@@ -550,7 +553,7 @@ def price(by_model: dict, rates, ndigits: int | None = 4):
     usd, missing = 0.0, []
     for model, tot in by_model.items():
         # Default rows match exactly or with a -YYYYMMDD suffix (claude-opus-5 must not price a future
-        # claude-opus-5-6); user rows keep the documented longest-prefix rule.
+        # claude-opus-5-9); user rows keep the documented longest-prefix rule.
         ok = (lambda k: re.fullmatch(re.escape(k) + r"(-\d{8})?", str(model))) if rates is DEFAULT_RATES \
             else (lambda k: str(model).startswith(k))
         match = None if model == "unknown" else max((k for k in rates if ok(k)), key=len, default=None)
@@ -1293,6 +1296,20 @@ def _usd(x, unpriced=()) -> str:
     return base
 
 
+def unpriced_hint(models) -> list:
+    """[one line on how to price `models` (ids with no rate row): the price page and `--rates`], or [].
+
+    The "unknown" bucket (turns with no model id) is left out: no rate row can price it.
+
+    A `--rates` file replaces the built-in table, so the line says to list every model. Pure.
+    """
+    models = [m for m in models if m != "unknown"]
+    if not models:
+        return []
+    return [(f"No rate row for {', '.join(models)}: read the price on {PRICING_URL} and pass a rate card with "
+             "token_report.py --rates TSV (it replaces the built-in table, so list every model).")]
+
+
 def _model_line(label: str, by_model: dict) -> str:
     parts = [f"{m} raw={t['raw_tokens']} out={t['output_tokens']}" for m, t in by_model.items()]
     return f"{label} by model: " + ("; ".join(parts) or "n/a")
@@ -1493,6 +1510,8 @@ def render_text(report: dict) -> str:
                      f"subagents {_usd(c['subagents'], c['subagents_unpriced'])} "
                      f"total {_usd(c['total'], c['unpriced_models'])}"
                      + (f" (priced with default rates as of {RATES_DATE})" if report["rates"] != "--rates file" else ""))
+        if c["unpriced_models"]:
+            lines.extend(unpriced_hint(c["unpriced_models"]))
     lines += _gap_tier_lines(report)
     bb = report.get("burn_blocks") or {"blocks": []}
     if bb["blocks"]:
@@ -2259,6 +2278,8 @@ def build_rollup(directory: str, since, rates=DEFAULT_RATES, by: str | None = No
 
 def render_rollup(roll: dict, top: int) -> str:
     out = [roll["line"] + f"; cache hit {_pct(roll['cache_hit'])}"]
+    if roll["unpriced_models"]:
+        out.extend(unpriced_hint(roll["unpriced_models"]))
     for r in (roll["sessions"][:top] if top > 0 else roll["sessions"]):
         out.append(f"  {r['session'][:8]} {_usd(r['usd'], r['unpriced_models'])} lanes={r['lanes']} raw={r['raw_tokens']} hit={_pct(r['cache_hit'])}")
     if "groups" in roll:
@@ -2907,7 +2928,7 @@ def _selftest() -> int:
         check("default-rates-price-exact-and-dated-ids", price({"claude-opus-5": sum_turns([{**ZERO_USAGE, "input_tokens": 1_000_000}]),
               "claude-opus-5-20261231": sum_turns([{**ZERO_USAGE, "input_tokens": 1_000_000}])}, DEFAULT_RATES) == (10.0, []), "")
         check("default-rates-never-guess-unknown-or-prefix-model",
-              price({"claude-opus-5-6": sum_turns([{**ZERO_USAGE, "input_tokens": 1}])}, DEFAULT_RATES) == (None, ["claude-opus-5-6"]), "")
+              price({"claude-opus-5-9": sum_turns([{**ZERO_USAGE, "input_tokens": 1}])}, DEFAULT_RATES) == (None, ["claude-opus-5-9"]), "")
         check("default-rates-labelled-in-text", f"priced with default rates as of {RATES_DATE}" in render_text(arep), render_text(arep))
         check("rates-file-overrides-default-no-label", "default rates" not in render_text(build_report(adv, None, 5, rates)), "")
 
