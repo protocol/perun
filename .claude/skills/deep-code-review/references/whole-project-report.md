@@ -2,7 +2,7 @@ Read this when writing a whole-project security audit report, or when `scripts/r
 
 # Whole-project security report: contract and template
 
-A report that claims coverage must say what ran and what did not. `scripts/report_contract_lint.py REPORT.md --root REPO` checks the contract below and exits 1 with one line per violation.
+A report that claims coverage must say what ran and what did not. `scripts/report_contract_lint.py REPORT.md --root REPO` checks the form below and exits 1 with one line per violation; it cannot tell if a tool ran or a route is missing.
 
 The final answer opens with the "In one line" and "The top fixes" sections of the human-readable report in [`report-format.md`](report-format.md).
 
@@ -10,6 +10,7 @@ The final answer opens with the "In one line" and "The top fixes" sections of th
 
 ```markdown
 # Security audit: <project>
+Commit <sha>, <date>, deep-code-review <version>
 
 ## Per-standard table
 | Item | Status | Basis | Files | Negative |
@@ -48,8 +49,8 @@ Example: `- [pii-data] src/api/users.py:42 high: serves SSNs and dates of birth 
 
 - `finding-no-class`: a Findings line lacks a vocabulary label or the `[class] path:line severity: text` shape. `finding-multi-cite`: a second cite before `evidence:`, or a `path:12,15` list, on one finding. Elsewhere `path:12,15,20` is accepted as lines of one path.
 - All four sections above exist; every item has a status of `pass`, `fail` or `not-checked`.
-- `pass` needs a check that ran: `tool:<name>` whose tool is not under NOT RUN, or `guided:<id>`. A guided pass also lists the files it examined and a backtick-quoted negative that appears in a cited file. Cited paths resolve inside `--root`, as `path` or `path:line[-line]` only.
-- Every cited `path` or `path:line` exists under `--root`; cite the repo-relative path; a bare file name such as `app.py:9` resolves only for a file at the repo root, in prose or backticks (`bad-citation`).
+- `pass` needs a check that ran: `tool:<name>` whose tool is not under NOT RUN, or `guided:<id>`. A guided pass also lists the files it examined and a backtick-quoted negative that appears in a cited file.
+- Every cited `path` or `path:line[-line]` exists under `--root`; a bare file name such as `app.py:9` resolves only for a file at the repo root, in prose or backticks (`bad-citation`).
 - `missing-route-inventory`: no `## Route inventory` section. List one route or handler per line, never grouped (not "POST /a, /b"), each at its own declaration `file:line`; fill it from `route_auth_map.py --all` where it supports the stack, else grep. `inventory-no-cite`: a list line there without exactly one repo-relative `path:line` that exists under `--root` (only tokens with a file extension count as cites, so `host:8080` does not). An empty section fails `missing-route-inventory` unless it holds an explicit `- none` line. `inventory-not-list`: a non-blank line in the section that is not a list item.
 - `inventory-no-csrf`: an inventory row with METHOD POST, PUT, PATCH or DELETE and an `auth=` value naming a cookie or session has no `csrf=<value>` field.
 - `csrf-unfiled`: such a row has `csrf=none` and no `- [csrf]` Findings line either names the row's route path or cites the row's file at a line from the row's line up to the next inventory row of that file.

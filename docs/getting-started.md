@@ -46,7 +46,7 @@ The default install copies `deep-code-review` into `.claude/skills/`,
 a marked block in `AGENTS.md` that records the installed version and commit. It
 makes no network calls and needs no `sudo`.
 
-The installer prints, for example (shortened): `installed: deep-code-review 1.535.0 (@ 84acfb19) -> your-project/.claude/skills/deep-code-review`, then a `safety:` line, then `Perun installed 1 skill(s) into 3 tool folder(s) of your-project.` The "safety" line is the sandbox setting to switch on for that agent. The "3 tool folders" are where different agents look for skills, so one install works for several of them.
+The installer prints, for example (shortened): `installed: deep-code-review <version> (@ <commit>) -> your-project/.claude/skills/deep-code-review`, then a `safety:` line, then `Perun installed 1 skill(s) into 3 tool folder(s) of your-project.` The "safety" line is the sandbox setting to switch on for that agent. The "3 tool folders" are where different agents look for skills, so one install works for several of them.
 
 ### Choose where it lands
 
@@ -72,6 +72,7 @@ above, because a plugin install keeps these files in its own folder. Rows marked
 |---|---|---|
 | Review a diff or pull request | `/code-review` in Claude Code; elsewhere `run a deep code review DIFF origin/main` | Findings with severity, file and line |
 | Audit a whole repository | `run a deep code review FULL` | A ranked report that also names what was not checked |
+| Audit the security of a whole repository | `run a deep code review: security audit of this whole project (FULL scope)` | Findings, every route, and a table of what was checked and what was not. In a blind test on six small practice projects Perun found [150 of 156 planted flaws](bench/g6-data-api/ledger.jsonl); no plain prompt ran beside it. With only Perun's entry text loaded, another test found [no more flaws](perun-vs-rivals.md#h16-whole-repository-security-audit-blind-2026-12-23-exploratory-not-preregistered-not-a-win) than a plain review |
 | Review every pull request on GitHub | [set up the workflow](for-fleets.md#what---with-gates-writes) | One plain Claude review comment per pull request (the skill's checks are not loaded); it never blocks a merge |
 | Run the scanners without an agent | `bash .claude/skills/deep-code-review/scripts/review_checks.sh --repo . --full` | Findings of every installed scanner; missing scanners are named. Perun's own unchanged skill files are left out and counted in one `own-files` row. Without that row (a copy that came with a clone or a worktree has no install record), rows under `.claude/skills/` can be about Perun's own files too. Looks up dependency names online unless `REVIEW_OFFLINE=1` is set |
 | Check dependencies for known holes | `bash .claude/skills/deep-code-review/scripts/supply_chain_check.sh --online .` | One result per check; a missing tool counts as incomplete. `--online` sends package names and versions to api.osv.dev |
@@ -105,7 +106,9 @@ more than `FILE`. The typed `/perun:` commands exist only with the plugin
 agent first prints a short block stating the scope, the exact commit it pinned,
 and the project type, then works through the phases. You get a short summary
 in chat; the full findings table goes outside the repo unless you ask for it in
-a `code-review/` folder. A worked example:
+a `code-review/` folder. To compare a later run with this one, save the report and
+add to the next request: `say for each finding in <saved report> whether it is
+fixed, still open or not checked again`. A worked example:
 [`example-review-report.md`](example-review-report.md).
 
 **Audit many repositories:** start with the [org repo inventory](../.claude/skills/deep-code-review/references/tool-hub.md#org-repo-inventory-own-script-not-run-by-review_checkssh);
@@ -113,8 +116,8 @@ the batch audit is described in the same section. For private repositories it re
 `ORG_AUDIT_TOKEN`. The [settings audit](../.claude/skills/deep-code-review/references/tool-hub.md#repo-settings-own-script-not-run-by-review_checkssh) needs
 `install.sh --with-delivery`.
 
-Each batch run also writes `PAGE.md` in its `--out` folder, one page over all repositories; `--page` renders it again without a scan. Two pages made with different rules or versions cannot be compared row by row:
-compare the rows themselves only when the Perun version and the checks value that both pages print are the same.
+Each batch run also writes `PAGE-DATE.md` in its `--out` folder, one page over all repositories; `--page` renders the newest again without a scan. To compare next month, use the same folder and the same Perun copy, not updated in between:
+rows of two pages can be compared only when both print the same Perun version and checks value. A scanner that was updated in between can still add or remove rows.
 
 Scanners are optional: in your project folder, `bash .claude/skills/deep-code-review/scripts/provision_tools.sh --print` prints one line that installs the missing ones, and you run it yourself. On Linux x86_64 without Homebrew it installs gitleaks, trufflehog, semgrep, trivy, osv-scanner, bandit and ruff; the list above the line names the rest.
 

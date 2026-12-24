@@ -76,10 +76,10 @@ Inbound webhook accepts unsigned body
 - **Against a plain prompt, no clear recall gain.** 22 cases: 0.591 each; precision 0.824 against 0.619. [Tables](.claude/skills/deep-code-review/scripts/fixtures/bench-results.md)
 - **Against `/code-review`, it loses strict recall (2026-12-07).** 22 cases: 0.591 against 0.818 (-0.227, interval -0.409 to -0.045); precision, F1 tie.
 - **Whole-repository audit: [not a win](docs/scoreboard.md).** 46 cases, `claude-sonnet-5-6`, exploratory, no other scanners, git or network: Perun 1.697.0 found 37, plain review 38.
-- **Ties.** On `claude-opus-5-5`, F1 0.777 against 0.772 plain (interval -0.051 to +0.061). With tools, 50 cases: 0.601 against 0.563 (interval -0.006 to +0.086). Three other review skills, 37 cases: 0.442 against 0.430, 0.451 and 0.422. [Rivals](docs/perun-vs-rivals.md#review-results-first-published-in-the-readme), [matrix](docs/capability-matrix.md)
+- **Ties.** All in F1. On `claude-opus-5-5`, 0.777 against 0.772 plain (interval -0.051 to +0.061). With tools, 50 cases: 0.601 against 0.563 (interval -0.006 to +0.086). Three other review skills, 37 cases: 0.442 against 0.430, 0.451 and 0.422. [Rivals](docs/perun-vs-rivals.md#review-results-first-published-in-the-readme), [matrix](docs/capability-matrix.md)
 - **A caught bug costs more.** 22 patch-only cases: $0.093 per caught bug (review calls only) against $0.030 for Anthropic's toolkit reviewer, 3.1 times. False alarms per case: equal (0.50). [Cost](docs/review-cost-per-recall.md).
 - **Large changes need spend.** 78 ranges: one pass found 31% with or without Perun; five passes 47%, chunked 46%, both 58%. [Details](docs/perun-vs-rivals.md#review-results-first-published-in-the-readme).
-- **Tokens and safety.** Instructions read before each review shrank by [19%](CHANGELOG.md). Time and money saved, and the sandbox advice's effect, are unmeasured.
+- **Unmeasured:** time and money saved, and the effect of the sandbox advice.
 
 ## Other hosts and install.sh
 
@@ -103,7 +103,7 @@ Script install. It copies text files only, with no admin rights, and adds files 
 Step 2 prints (shortened):
 
 ```
-installed: deep-code-review 1.535.0 (@ 84acfb19) -> your-project/.claude/skills/deep-code-review
+installed: deep-code-review <version> (@ <commit>) -> your-project/.claude/skills/deep-code-review
 safety: Claude Code: OS sandbox is off by default; set sandbox.enabled=true (or run /sandbox) and keep allowUnsandboxedCommands=false. https://code.claude.com/docs/en/sandboxing
 Perun installed 1 skill(s) into 3 tool folder(s) of your-project.
 Next, run this one command to confirm it works: python3 perun/scripts/perun_doctor.py your-project

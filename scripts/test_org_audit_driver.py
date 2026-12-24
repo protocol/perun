@@ -4,7 +4,7 @@ scanned from a full (unshallowed) clone with --full-history, --full and no --tes
 plus the cached pack; NOT CHECKED tools are listed; a missing repo and a bad name are FAILED rows with exit 1; a repo-local
 .gitleaks.toml/.gitleaksignore and every symlink are gone from the scanned tree and HEAD; a one-commit repo works; a
 failing config-strip commit fails closed; a duplicate output name is FAILED; an empty list exits 2; the temp clone is
-removed. Also: the REAL review_checks.sh runs end to end on a file:// repo; owner/.github is accepted, owner/.. rejected; a failing review_checks puts its last stderr line in the reason. PAGE.md: counts, severity only from
+removed. Also: the REAL review_checks.sh runs end to end on a file:// repo; owner/.github is accepted, owner/.. rejected; a failing review_checks puts its last stderr line in the reason. The page: counts, severity only from
 the row, inert text, no secrets, cut list,
 broken files, same bytes twice. No network; every name is fictional."""
 import base64, glob, importlib.util, json, os, re, shutil, subprocess, sys, tempfile
@@ -92,7 +92,7 @@ def page_tests(t):
     check(r.returncode == 2 and "no summary" in r.stderr and "Traceback" not in r.stderr and not os.listdir(empty), f"empty folder: {r.returncode} {r.stderr}")
     open(os.path.join(empty, "summary-20260101.tsv"), "w").write("<html>\nnot found\n")
     r = sh(sys.executable, D, "--page", "--out", empty)
-    check(r.returncode == 2 and "is not a summary" in r.stderr and not os.path.exists(os.path.join(empty, "PAGE.md")), f"damaged summary: {r.stderr}")
+    check(r.returncode == 2 and "is not a summary" in r.stderr and not glob.glob(empty + "/PAGE*"), f"damaged summary: {r.stderr}")
     page = M.render(folder(t, "own", ok=[nc("own-files")]))
     check("| `acme/ok` | checked fully |" in page and "Every check that applied ran." in page and "own-files" not in page, page)
     page = M.render(folder(t, "clean", ok=[]))
@@ -103,7 +103,7 @@ def page_tests(t):
              row("w", message="x [CWE-1, warning]"), row("n", message="high: left-pad"), row("l", message="error: lint"), row("g", severity="low"), row("not-checked", "", 0, "off by default (license)", "codeql")]
     page = M.render(folder(t, "sev", a=rated, b=("FAILED", "clone failed (exit 128): SECRETTAIL"), c="{not json", d=None, e="[1]"))
     check(line_of(page, "a") == "| `acme/a` | checked partly | 1 | 4 | 2 | 1 | 2 | 1 |", page)
-    check("5 repositories: 0 checked fully, 1 partly, 4 not at all. 5 findings rated critical or high, in 1 repository.** 2 findings" in page, page)
+    check("5 repositories: 0 checked fully, 1 partly (1 only because of checks that are off by default), 4 not at all. 5 findings rated critical or high, in 1 repository.** 2 findings" in page, page)
     # a rule that a check of this repository calls HIGH is rated high although review_checks.sh drops the word; its MED and LEAD rules are not
     src = lambda f: open(os.path.join(os.path.dirname(D), f)).read()
     own = [("sql-policy", r) for r in re.findall(r'"HIGH", "([a-z-]+)"', src("sql_policy_map.py"))]
@@ -156,14 +156,14 @@ def page_tests(t):
     # CLI: --page renders an existing folder again, byte for byte, and no message text reaches it
     b = folder(t, "again", a=[row()])
     r = sh(sys.executable, D, "--page", "--out", b)
-    one = open(os.path.join(b, "PAGE.md"), "rb").read()
-    check(r.returncode == 0 and sh(sys.executable, D, "--page", "--out", b).returncode == 0 and open(os.path.join(b, "PAGE.md"), "rb").read() == one == M.render(b).encode(), r.stderr)
+    one = open(os.path.join(b, "PAGE-20260101.md"), "rb").read()
+    check(r.returncode == 0 and sh(sys.executable, D, "--page", "--out", b).returncode == 0 and open(os.path.join(b, "PAGE-20260101.md"), "rb").read() == one == M.render(b).encode(), r.stderr)
     # set order differs between processes: the page must not
     many = folder(t, "seeds", a=[nc(c) for c in "abcdefgh"] + [nc("i", "x"), row("not-checked", "", 0, "SKIPPED: n", "j"), row("not-checked", "", 0, "timed out", "k"), row("not-checked", "", 0, "install: n", "l"), row("p", severity="high"), row("q", severity="high")])
     pages = set()
     for seed in "1234":
         sh(sys.executable, D, "--page", "--out", many, env=dict(os.environ, PYTHONHASHSEED=seed))
-        pages.add(open(os.path.join(many, "PAGE.md"), "rb").read())
+        pages.add(open(os.path.join(many, "PAGE-20260101.md"), "rb").read())
     check(len(pages) == 1, "page bytes depend on set order")
 
 
@@ -188,7 +188,7 @@ def main():
         check(ln == "0", f"symlink left in scanned tree: {ln}")
         check(not os.path.exists(clone), "temp clone not cleaned")
         check(len(glob.glob(out + "/acme__widgets-*.json")) == 1 and glob.glob(out + "/summary-*.tsv"), "result files")
-        page = open(os.path.join(out, "PAGE.md")).read()
+        page = open(glob.glob(out + "/PAGE-*.md")[0]).read()
         check("3 repositories: 1 checked fully, 0 partly, 2 not at all." in page, f"page after a batch: {page}")
         # a scanner that only stderr names as not installed becomes a not-checked row, once
         miss = os.path.join(t, "miss.sh")

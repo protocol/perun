@@ -4,18 +4,18 @@
 Usage: org_audit_driver.py --repos FILE --out DIR [--timeout SECS] [--allow-partial]
        org_audit_driver.py --page --out DIR
 
-FILE: one `owner/repo` per line ('#' and blank lines skipped). Per repo: shallow clone then `git fetch --unshallow`
+FILE: one `owner/repo` per line ('#' and blank lines skipped), or the TSV of org_inventory.py. Per repo: shallow clone then `git fetch --unshallow`
 into a fresh mkdtemp dir, then `review_checks.sh --full --full-history` (never --tests, which runs repo
 code). Semgrep runs the bundled rules plus the cached p/default snapshot (REVIEW_SEMGREP_REGISTRY=cached: never a download; without a snapshot, one
 not-checked row names the pack; REVIEW_SEMGREP_REGISTRY=0 leaves it out). The repo's own .semgrep.yml and .semgrep are removed, and an inherited REVIEW_SEMGREP_CONFIG is ignored.
 Output in --out: `<owner>__<repo>-<YYYYMMDD>.json` (the findings array, plus one "scan-info" row of tool "perun" with
-version, commit and checks_sha256, see used(); the page prints them) and `summary-<YYYYMMDD>.tsv`
-(repo, status OK|PARTIAL|FAILED, findings, NOT CHECKED tools or the failure reason). A clone or scan failure is a FAILED
+version, commit and checks_sha256, see used(), and the scanned_commit of the repository; the page prints them) and `summary-<YYYYMMDD>.tsv`
+(repo, status OK|PARTIAL|FAILED, findings without lint rows, NOT CHECKED tools or the failure reason). A clone or scan failure is a FAILED
 row (a review_checks failure appends its last stderr line, 200 chars max), never skipped. A review_checks run killed at --timeout is a PARTIAL row: its findings so far are kept and each unfinished tool
 (plus "review_checks" for checks never started) is a not-checked row "timed out"; if its progress file is unreadable every tool `review_checks.sh --list-tools` names counts as timed out. The clone uses --filter=blob:limit=5m;
 each history blob it skipped is a git-clone not-checked row in the JSON (one aggregated entry in the summary). Exit 0 = every repo scanned; 1 = any FAILED (also a failed rev-list of skipped blobs); 3 = any PARTIAL and no FAILED, unless --allow-partial (then 0); 2 = usage or an empty list. NOT CHECKED tools do not fail the
 run but are listed per repo: they are unchecked surface, not a clean result.
-One page over all repositories: every run also writes `PAGE.md` in --out, rendered only from the newest summary-*.tsv
+One page over all repositories: every run also writes `PAGE-<YYYYMMDD>.md` in --out, rendered only from the newest summary-*.tsv
 there and its JSON files (same input, same bytes). --page renders it again without a scan (exit 0 written, 2 no usable
 summary or not writable). A not-checked row is no finding. Severity comes from the
 row or from HIGH, else "No rating". The page holds no message text, so no secret; names and paths are printed as inert code spans.
@@ -39,7 +39,7 @@ files from UNTRUSTED_CFG are stripped: nested or other-named configs and linter 
 Every tracked symlink is removed too. Children run with stdin closed, no prompts, no host git config, hooks off,
 and are killed (whole process group) on --timeout. Two repos mapping to one output name: the later is FAILED.
 """
-import argparse, base64, collections, datetime, glob, hashlib, json, os, re, signal, subprocess, sys, tempfile
+import argparse, base64, collections, datetime, glob, hashlib, json, os, re, shutil, signal, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Repo-root config an untrusted repo could use to allowlist or silence its own findings; review_checks.sh and the
@@ -127,7 +127,7 @@ def timed_out(rcd, timeout, rc_script):
 
 
 def audit(repo, tmp, rc_script, base_url, timeout):
-    """Return (rows, not_checked, partial) or raise RuntimeError(reason)."""
+    """Return (rows, not_checked, partial, scanned commit) or raise RuntimeError(reason)."""
     dest = os.path.join(tmp, "clone")
     url = f"{base_url}/{repo}.git"
     tok = os.environ.get("ORG_AUDIT_TOKEN")
@@ -140,6 +140,7 @@ def audit(repo, tmp, rc_script, base_url, timeout):
             continue  # already complete (one-commit repo): nothing to unshallow
         if r.returncode:
             raise RuntimeError(f"{'fetch' if '-C' in cmd else 'clone'} failed (exit {r.returncode})")
+    at = run(GIT + ["-C", dest, "rev-parse", "-q", "--verify", "HEAD"]).stdout.strip()  # "" in an empty repository; what the scan reads: origin/HEAD can be newer after the fetch, and the next step may add a commit
     # Drop untrusted config and every symlink (a link could make a tool read a host file), commit it in the temp clone.
     r = run(GIT + ["-C", dest, "ls-files", "-s", "-z"], timeout=timeout)
     if r.returncode:
@@ -202,7 +203,7 @@ def audit(repo, tmp, rc_script, base_url, timeout):
     nc |= {f"{x.get('tool')} ({x.get('message')})" for x in rows if x.get("rule") == "not-checked" and x.get("tool") not in ("git-clone", "own-files")}  # own-files: Perun's installed files, not a gap
     if n := sum(x.get("tool") == "git-clone" for x in rows):
         nc.add(f"git-clone ({n} blobs over 5m skipped)")
-    return rows, sorted(nc), partial
+    return rows, sorted(nc), partial, at
 
 
 SEVERITIES = ("critical", "high", "medium", "low", "none")
@@ -217,6 +218,7 @@ HIGH = (("route-auth", "missing-auth"), ("sql-policy", "open-write-policy"), ("s
 # neither is staticcheck's, which says whether a check fails the run.
 WORDS = dict(SEMGREP, notice="low")  # "notice" is tflint's lowest level
 WORD_TOOLS = ("njsscan", "mobsfscan", "psalm", "rubocop", "tflint")
+LINT = ("ruff", "pyflakes", "shellcheck")  # the lint pass of review_checks.sh, hundreds of style rows per Python repository; ruff's security rules are tool "ruff-security"
 def severity(row):
     """The rating a tool itself put on this row, "high" for a rule in HIGH, else "none". Never derived from the wording of a message."""
     if (row.get("tool"), row.get("rule")) in HIGH:
@@ -247,7 +249,8 @@ def count(n, one, many):
 def why(messages):
     """Fixed phrases for why a check did not run; the raw reasons stay in the JSON files."""
     said = (("SKIPPED", "found nothing it can read"), (("install:", "not installed"), "not installed"),
-            ("off by default", "off by default"), (("timed out", "timeout"), "timed out"),
+            (("off by default", "REVIEW_OSV not set", "no dependency scan ran; set REVIEW_OSV=1"), "off by default"),
+            ("offline: ", "online lookup switched off (always so with `ORG_AUDIT_TOKEN`)"), (("timed out", "timeout"), "timed out"),
             (f"{PACK}: switched off", "registry pack switched off"),
             ("history not read to its end: the clone", "history not read to its end: the clone left out a file over 5 MB"),
             ("history not read to its end", "history not read to its end: git stopped"),
@@ -258,7 +261,7 @@ def why(messages):
 def load(out):
     """(date, {repo: entry}) of the newest run in `out`; raises OSError when there is no summary. An entry is
     state "fully"|"partly"|"cut"|"not" plus either `why` (not) or findings, whole (checks that did not run), part ((check, file))
-    and idle (checks with nothing to read), and used ((version, short hash) of used(), None when the file has none)."""
+    and idle (checks with nothing to read), used ((version, short hash) of used(), None when the file has none) and at (the scanned commit, short, or "")."""
     names = sorted(glob.glob(os.path.join(glob.escape(out), "summary-*.tsv")))
     if not names:
         raise OSError(f"no summary-*.tsv in {out}")
@@ -285,14 +288,15 @@ def load(out):
         except (OSError, ValueError, RecursionError):
             repos[repo] = {"state": "not", "why": "result file missing or unreadable"}
             continue
-        whole, part, idle, findings, reasons, made = set(), set(), set(), [], collections.defaultdict(list), None
+        whole, part, idle, findings, reasons, made, at = set(), set(), set(), [], collections.defaultdict(list), None, ""
         for r in rows:
             tool, path = str(r.get("tool", "?")), str(r.get("file", ""))
             if tool == "perun" and r.get("rule") == "scan-info":
-                made = (str(r.get("version", "?")), str(r.get("checks_sha256", "?"))[:12])
+                made, at = (str(r.get("version", "?")), str(r.get("checks_sha256", "?"))[:12]), str(r.get("scanned_commit", ""))[:12]
                 continue
             if r.get("rule") != "not-checked":
-                findings.append(r)
+                if tool not in LINT:
+                    findings.append(r)
                 continue
             if tool == "own-files":  # Perun's installed files, not a gap: as in scan()
                 continue
@@ -306,12 +310,12 @@ def load(out):
             else:
                 part.add((tool, path))
         state = "cut" if "review_checks" in whole else "partly" if status == "PARTIAL" or whole or part else "fully"
-        repos[repo] = {"state": state, "findings": findings, "whole": whole, "part": part, "idle": idle, "reasons": reasons, "used": made}
+        repos[repo] = {"state": state, "findings": findings, "whole": whole, "part": part, "idle": idle, "reasons": reasons, "used": made, "at": at}
     return day, repos
 
 
 def render(out):
-    """The text of PAGE.md for the run in `out`. Raises OSError without a summary."""
+    """The text of the page for the newest run in `out`. Raises OSError without a summary."""
     day, repos = load(out)
     counts, top, missed, reasons = {}, [], collections.Counter(), collections.defaultdict(list)
     for name, e in repos.items():
@@ -332,14 +336,18 @@ def render(out):
         worst[1].add(rule)
     listed = sorted((rank, name, path, line, sorted(rules)) for (name, path, line), (rank, rules) in places.items())
     state = collections.Counter(e["state"] for e in repos.values())
+    off = sum(e["state"] == "partly" and {why(e["reasons"][t]) for t in e["whole"] | {t for t, _ in e["part"]}} == {"off by default"} for e in repos.values())
+    off = f" ({off} only because of checks that are off by default)" if off else ""
     unrated = sum(c["none"] for c in counts.values())
     cut = f"{state['cut']} cut off, " if state["cut"] else ""
-    page = [f"**{count(len(repos), 'repository', 'repositories')}: {state['fully']} checked fully, {state['partly']} partly, {cut}"
+    page = [f"**{count(len(repos), 'repository', 'repositories')}: {state['fully']} checked fully, {state['partly']} partly{off}, {cut}"
             f"{state['not']} not at all. {count(len(top), 'finding', 'findings')} rated critical or high, "
             f"in {count(len({t[1] for t in top}), 'repository', 'repositories')}.** "
             f"{count(unrated, 'finding has', 'findings have')} no rating.", "",
             "# Repository audit", "", f"Run of {cell(day)}.",
-            "A repository is checked partly when at least one check that applies to it did not run. Findings are leads from scanners, not yet verified."]
+            "A repository is checked partly when at least one check that applies to it did not run. Findings are leads from scanners, not yet verified; "
+            "an agent's audit has its own report. Medium, low and unrated ones are only counted: the JSON file of each repository has them, "
+            "with the `ruff`, `pyflakes` and `shellcheck` lint rows that are not counted here."]
     made = collections.Counter(e["used"] for e in repos.values() if e["state"] != "not")
     if any(made):  # result files of an older Perun record nothing: their page stays as it was
         page.append("")
@@ -353,7 +361,7 @@ def render(out):
     order = sorted(repos, key=lambda n: (-counts.get(n, {}).get("critical", 0), -counts.get(n, {}).get("high", 0), repos[n]["state"] != "not", n))
     for name in order:
         e = repos[name]
-        row = [cell(name), words[e["state"]]]
+        row = [cell(name) + (f" at {cell(e['at'])}" if e.get("at") else ""), words[e["state"]]]
         if e["state"] == "not":
             row += ["-"] * 6
         else:
@@ -391,10 +399,10 @@ def render(out):
 
 
 def write_page(out):
-    """Write `out`/PAGE.md. True on success; an error is one stderr line, never a traceback or a new scan exit code."""
+    """Write `out`/PAGE-<date of the newest run>.md, so the page of an earlier month stays. True on success; an error is one stderr line, never a traceback or a new scan exit code."""
     try:
         text = render(out)
-        with open(os.path.join(out, "PAGE.md"), "w", encoding="utf-8") as f:
+        with open(os.path.join(out, f"PAGE-{load(out)[0]}.md"), "w", encoding="utf-8") as f:
             f.write(text)
         return True
     except OSError as e:
@@ -404,9 +412,9 @@ def write_page(out):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--repos", help="file with one owner/repo per line (required unless --page)")
-    ap.add_argument("--out", required=True, help="folder for the result files and PAGE.md")
-    ap.add_argument("--page", action="store_true", help="only write PAGE.md again from the files in --out; no scan")
+    ap.add_argument("--repos", help="file with one owner/repo per line, or the TSV of org_inventory.py (required unless --page)")
+    ap.add_argument("--out", required=True, help="folder for the result files and the page")
+    ap.add_argument("--page", action="store_true", help="only write the page of the newest run in --out again; no scan")
     ap.add_argument("--timeout", type=int, default=3600)
     ap.add_argument("--allow-partial", action="store_true", help="exit 0 even when a repo is PARTIAL (timed out)")
     ap.add_argument("--noise-re", help="ERE of paths the code scanners and the jq check skip in the --full scan (replaces REVIEW_NOISE_RE's default; skipped files are NOT CHECKED rows); set only for a tree you own, e.g. its bench output corpus")
@@ -418,7 +426,7 @@ def main():
     if a.noise_re is not None:
         ENV["REVIEW_NOISE_RE"] = a.noise_re
     try:
-        names = [l.strip() for l in open(a.repos) if l.strip() and not l.lstrip().startswith("#")]
+        names = ["/".join(l.strip().split("\t")[:2]) for l in open(a.repos) if l.strip() and not l.lstrip().startswith(("#", "org\trepo\t"))]
     except OSError as e:
         print(f"org_audit_driver: {e}", file=sys.stderr)
         return 2
@@ -440,12 +448,16 @@ def main():
                 raise RuntimeError("output name collision with an earlier repo")
             seen.add(fn.lower())
             info = used()  # for each repository: Perun can be updated in place while a long run goes on
-            with tempfile.TemporaryDirectory(prefix="org-audit-", ignore_cleanup_errors=True) as tmp:  # own mkdtemp dir, removed on exit; a killed scan's stray writer must not turn PARTIAL into FAILED
-                rows, nc, part = audit(repo, tmp, rc_script, base_url, a.timeout)
+            tmp = tempfile.mkdtemp(prefix="org-audit-")
+            try:
+                rows, nc, part, at = audit(repo, tmp, rc_script, base_url, a.timeout)
+            finally:
+                run(["chmod", "-R", "u+rwx", tmp])  # rmtree would leave a folder that a scanner made read-only; chmod -R follows no link
+                shutil.rmtree(tmp, ignore_errors=True)  # a killed scan's stray writer must not turn PARTIAL into FAILED; TemporaryDirectory can ignore that only from Python 3.10, macOS brings 3.9
             with open(os.path.join(a.out, fn), "w") as f:
-                f.write(json.dumps(rows + [info]))
+                f.write(json.dumps(rows + [dict(info, scanned_commit=at or "unknown")]))
             partial += bool(part)
-            lines.append(f"{repo}\t{'PARTIAL' if part else 'OK'}\t{sum(r.get('rule') != 'not-checked' for r in rows)}\t" + ("; ".join(nc) or "-"))
+            lines.append(f"{repo}\t{'PARTIAL' if part else 'OK'}\t{sum(r.get('rule') != 'not-checked' and r.get('tool') not in LINT for r in rows)}\t" + ("; ".join(nc) or "-"))
         except (RuntimeError, subprocess.TimeoutExpired, OSError) as e:
             failed += 1
             msg = str(e).replace(chr(9), ' ').replace(chr(10), ' ')
