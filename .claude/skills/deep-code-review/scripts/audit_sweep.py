@@ -327,6 +327,7 @@ def scan(repo, base, full):
         raw = hist + diff
         rows = [x for x in diff if x.get("new") is not False] + hist
     raw = [x for x in raw if not (x.get("rule") == "not-checked" and NA.get(x.get("tool")) == msg(x))]  # checker does not apply: no gap
+    raw = [x for x in raw if x.get("tool") != "own-files"]  # the hub's count of Perun's own installed files it left out: nothing to close
     gaps = sum(1 for x in raw if x.get("rule") == "not-checked")
     miss = {DEP_MISSING.fullmatch(msg(x))[1] if x.get("tool") == "dep-scan" else x.get("tool", "") for x in raw if not_installed(x)}
     block = [x for x in raw if x.get("rule") == "not-checked" and not not_installed(x) and not env_gap(x) and not (x.get("file") and msg(x) == NOISE)]

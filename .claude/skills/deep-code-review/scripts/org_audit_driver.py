@@ -162,7 +162,7 @@ def audit(repo, tmp, rc_script, base_url, timeout):
     rows += [{"file": ".", "line": 0, "rule": "not-checked", "message": m, "text": f"not-checked: {m}", "tool": t}
              for t, m in absent.items() if t not in have]  # otherwise only stderr names them and the JSON reads as covered
     nc = {m.strip() for m in re.findall(r"NOT CHECKED: ([^\n]*)", r.stderr)}
-    nc |= {f"{x.get('tool')} ({x.get('message')})" for x in rows if x.get("rule") == "not-checked" and x.get("tool") != "git-clone"}
+    nc |= {f"{x.get('tool')} ({x.get('message')})" for x in rows if x.get("rule") == "not-checked" and x.get("tool") not in ("git-clone", "own-files")}  # own-files: Perun's installed files, not a gap
     if n := sum(x.get("tool") == "git-clone" for x in rows):
         nc.add(f"git-clone ({n} blobs over 5m skipped)")
     return json.dumps(rows), rows, sorted(nc), partial
@@ -243,6 +243,8 @@ def load(out):
             tool, path = str(r.get("tool", "?")), str(r.get("file", ""))
             if r.get("rule") != "not-checked":
                 findings.append(r)
+                continue
+            if tool == "own-files":  # Perun's installed files, not a gap: as in scan()
                 continue
             reasons[tool].append(str(r.get("message", "")))
             if reasons[tool][-1].startswith(IDLE):

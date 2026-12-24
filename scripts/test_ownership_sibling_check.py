@@ -409,6 +409,13 @@ class OwnershipSiblingCheck(unittest.TestCase):
             self.assertIn("boom", r.stderr)
             self.assertEqual(len(r.stdout.splitlines()), 1, r.stdout)
 
+    def test_line_break_in_name_does_not_split_a_row(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "a\nb.js").write_text(CASES["pos_express_mongoose.js"][0])
+            r = subprocess.run([sys.executable, "-I", str(SCRIPT), "."], cwd=d, capture_output=True, text=True, timeout=60, check=False)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual([x.split(":")[0] for x in r.stdout.splitlines()], ["a?b.js"], r.stdout)
+
     def test_coverage_floor(self):
         self.assertGreaterEqual(sum(w is not None for _, w in CASES.values()), 8)
         self.assertGreaterEqual(sum(w is None for _, w in CASES.values()), 8)
