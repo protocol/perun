@@ -57,17 +57,26 @@ flowchart TD
     F --> G[Report worst first with file and line]
 ```
 
-A list of problems, worst first, each with the file and line, the evidence and a fix.
-A made-up example from the [example report](docs/example-review-report.md):
+One run on a [small fictional sample](docs/example-diff-review.md). Its project rule:
 
-```
-### F3 - High - CONFIRMED
-Inbound webhook accepts unsigned body
-- Evidence: routes/hooks.mjs:22 parses JSON; no signature check.
-- Fix: verify the signature; bind the account to the verified sender.
+> Every query on `invoices` is limited to the caller's organisation (`org_id = req.user.orgId`).
+
+The offending line in the change:
+
+```diff
++    'SELECT number, amount_cents, currency, status, paid_at FROM invoices WHERE id = $1',
 ```
 
-"CONFIRMED" means the assistant re-checked the problem against the exact code it reviewed.
+Perun's comment, shortened at `[…]`:
+
+> **Critical: the receipt query isn't limited to the caller's organisation**
+> `src/routes/invoices.js:30` (confidence 100)
+>
+> The query filters only on `WHERE id = $1`, which breaks project rule 1. […]
+>
+> **Failing case:** a user in organisation A requests `GET /invoices/57/receipt`, where invoice 57 is a paid invoice of organisation B. They get 200 with B's invoice number, total, currency and payment date. […]
+
+[Full page](docs/example-diff-review.md): diff, whole answer and fix. Longer: a [fictional report](docs/example-review-report.md).
 
 ## Does it work?
 
