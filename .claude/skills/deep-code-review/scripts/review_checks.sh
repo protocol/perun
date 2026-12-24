@@ -1794,11 +1794,14 @@ if [ -n "$cf" ]; then
   fi
 fi
 
-# Built-in, no tool to install: AI-agent steps in changed workflows that attacker text can steer (agent_workflow_injection.py). Rows: tool agent-injection, rule agent-untrusted-input|agent-head-checkout|agent-broad-tools|not-checked.
-# Cheap, so unleased. Leads, not findings; zizmor still owns generic script injection.
-wf=$(changed '^\.github/workflows/[^/]+\.ya?ml$')
+# Built-in, no tool to install: AI agents that text written by others can steer, in changed workflows and agent start files
+# (agent_workflow_injection.py; every tracked file under --full). Rows: tool agent-injection, rule agent-untrusted-input|agent-head-checkout|agent-broad-tools|
+# agent-file-untrusted-input|agent-file-no-tool-list|not-checked. Cheap, so unleased. Leads, not findings; zizmor still owns generic script injection.
+ai="$here/agent_workflow_injection.py"
+wf=$(changed '^\.github/workflows/[^/]+\.ya?ml$|(^|/)(commands|agents|routines)/.*\.md$|(^|/)(crontab[^/]*|cron\.d/[^/]+|Makefile|makefile|GNUmakefile|package\.json)$|\.(cron|crontab|plist|timer|service|ya?ml|mk|sh|bash|zsh|py|js|cjs|mjs|jsx|ts|cts|mts|tsx)$|(^|/)(bin|scripts)/[^/.]+$')
+# only agent files and files with an agent start go on; if the filter itself fails, all of them do
+if [ -n "$wf" ] && [ -f "$ai" ] && rel=$(tlim python3 -I "$ai" --relevant <<<"$wf"); then wf=$rel; fi
 if [ -n "$wf" ]; then
-  ai="$here/agent_workflow_injection.py"
   if [ ! -f "$ai" ]; then skip agent-injection "agent_workflow_injection.py missing"
   else
     aiok=0; run_one agent-injection python3 -I "$ai" <<<"$wf" && scan_ok agent-injection && aiok=1

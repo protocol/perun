@@ -78,7 +78,7 @@ The C and C++ partial rows: on 2026-11-24 `cppcheck` 2.22.0 fired `arrayIndexOut
 
 | ID | Name | Status | Hub tool, rule | Seeded probe |
 |---|---|---|---|---|
-| LLM01:2026 | Prompt Injection | partial | `agent-injection` `agent-untrusted-input` (one slice: outsider-written issue, PR or comment text reaching an AI-agent step in a CI workflow) | `bench/class-seeds/vuln/llm01-agent-injection` |
+| LLM01:2026 | Prompt Injection | partial | `agent-injection` `agent-untrusted-input` (one slice: others' issue or PR text reaching an agent in a workflow, command file, job or script) | `bench/class-seeds/vuln/llm01-agent-injection` |
 | LLM02:2026 | Sensitive Information Disclosure | partial | `gitleaks` any rule (via CWE-798) | `bench/class-seeds/builders/llm02-secret.py` |
 | LLM03:2026 | Excessive Agency | partial | `mcp-config` `agent-broad-allow` (one slice: a `permissions.allow` rule of `*`, `Bash` or `Bash(*)` in agent settings) | `bench/class-seeds/vuln/llm06-agent-allow` |
 | LLM04:2026 | Supply Chain | partial | `semgrep` `perun.py.llm-trust-remote-code` (via CWE-94) | `bench/class-seeds/vuln/llm03-trust-remote-code.py` |
