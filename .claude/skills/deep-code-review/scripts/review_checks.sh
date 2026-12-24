@@ -53,6 +53,7 @@
 # each lead tagged [heuristic]; every package left unscanned is named in a not-checked row). A newly added lock entry with hasInstallScript is a lead of its own; see references/tool-hub.md.
 # All temp files live in one private mktemp -d dir per run, removed on exit.
 # Each tool run is timeboxed (default 60s); a semgrep chunk whose p/default pack hangs spends a second timebox on the bundled-rules rerun. Exit 0 even with findings; 2 on usage/unresolvable base.
+# An interrupted run (HUP, INT, TERM) stops its scanner, prints the finished rows and one line that names the rest, and exits 129, 130 or 143.
 set -euo pipefail
 # pipx and `uv tool` install into ~/.local/bin, which a sandboxed shell's PATH may lack: append it so provisioned scanners are found (DCR_USER_BIN overrides; empty disables)
 lb=${DCR_USER_BIN-${HOME:-/nonexistent}/.local/bin}
@@ -74,7 +75,7 @@ while [ $# -gt 0 ]; do
     --hygiene) hyg=1; shift ;;
     --full) wr=1 full=1 hmax=${REVIEW_HISTORY_MAX:-1000}; shift ;;
     --full-history) hist=1 full=1; shift ;;
-    # --list-tools: every tool name this script can run (run_one literals, the lint choice, the hub= array), read from its own source, for the org driver's timeout report
+    # --list-tools: every tool name this script can run (the names after run_one, the lint choice, the hub= array), read from its own source, for the org driver's timeout report
     --list-tools) { grep -oE 'run_one +[a-z][a-z0-9_-]*|ln=[a-z]+' "$0" | sed -E 's/^(run_one +|ln=)//'; sed -n "/^hub=(/,/^)/p" "$0" | grep -oE "^  '[a-z0-9_-]+" | tr -d " '"; } | grep -vxE 'exit|tests' | sort -u; exit 0 ;;
     *) echo "usage: review_checks.sh [--repo DIR] [--base REF] [--tests] [--fuzz] [--history] [--full] [--hygiene] [--timeout SECS]" >&2; exit 2 ;;
   esac
@@ -90,9 +91,12 @@ cd "$repo"
 if [ "$wr" = 1 ]; then base=$(git hash-object -t tree /dev/null); ref=HEAD # whole repo: every tracked file against the empty tree
 else ref=$base; git rev-parse --verify -q "$base^{commit}" >/dev/null || { echo "review_checks: unresolvable base '$base'" >&2; exit 2; }; fi
 cd "$(git rev-parse --show-toplevel)"
+root=$PWD
 
 # One private per-run dir (mode 700) holds every temp file, so concurrent runs sharing $TMPDIR never touch each other's files.
-td=$(mktemp -d "${TMPDIR:-/tmp}/review.XXXXXX") && trap 'rm -rf "$td"' EXIT INT TERM HUP || exit 2
+td=$(mktemp -d "${TMPDIR:-/tmp}/review.XXXXXX") && trap 'trap "" HUP INT TERM; rm -rf "$td" || true' EXIT || exit 2 # a signal must not stop the removal, nor a failed removal change the exit code
+# A signal ends the run (the EXIT trap still removes $td); cut_short replaces these once there are rows to report.
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 raw=$td/raw out=$td/out tsv=$td/tsv lf=$td/lf rep=$td/rep gla=$td/gla gli=$td/gli
 sgh=$(mktemp -d "$td/review-sg.XXXXXX") # semgrep HOME: the macOS agent sandbox denies writes to ~/.semgrep
 : >"$raw"; : >"$out"; : >"$tsv"; : >"$lf"; : >"$rep"; : >"$gla"; : >"$gli"
@@ -144,12 +148,23 @@ skip() {
 # process group and sends SIGTERM to that group at the deadline (exit 124), as timeout(1) does, so a grandchild that still holds the output pipe
 # dies too: a SIGALRM kept across exec does not stop a Go binary (gh, gosec, actionlint), the Go runtime ignores it.
 # A TERM, INT or HUP sent to perl is passed on to the group. A failed exec exits 127 and a child killed by a signal exits 128+N, never a silent 0.
+tperl='$t=shift; $p=fork // exit 127; unless ($p) { $SIG{INT}=$SIG{QUIT}="DEFAULT"; setpgrp(0,0); exec @ARGV or exit 127 } setpgrp($p,$p); $SIG{ALRM}=sub{kill "TERM",-$p; exit 124}; $SIG{$_}=sub{kill "TERM",-$p; for(1..20){last if waitpid($p,1); select undef,undef,undef,0.1} kill "KILL",-$p; exit 143} for qw(TERM INT HUP); alarm $t; waitpid $p,0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)'
 tlim() {
-  if command -v timeout >/dev/null; then timeout "$tmo" "$@"
-  elif command -v gtimeout >/dev/null; then gtimeout "$tmo" "$@"
-  else perl -e '$t=shift; $p=fork // exit 127; unless ($p) { setpgrp(0,0); exec @ARGV or exit 127 } setpgrp($p,$p); $SIG{ALRM}=sub{kill "TERM",-$p; exit 124}; $SIG{$_}=sub{kill "TERM",-$p; exit 143} for qw(TERM INT HUP); alarm $t; waitpid $p,0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$tmo" "$@"; fi
+  if command -v timeout >/dev/null; then timeout "$tmo" "$@" 3>&- 4>&-
+  elif command -v gtimeout >/dev/null; then gtimeout "$tmo" "$@" 3>&- 4>&-
+  else perl -e "$tperl" "$tmo" "$@" 3>&- 4>&-; fi
 }
-tbox() { tlim "$@" >"$out" 2>&1; }
+# The scanner runs in the background and the shell waits for it: a trapped signal ends a wait at once, but is held back while a foreground command runs.
+# It is the only background job of this script: cut_short finds it with `jobs -p`. A background command of a script ignores SIGINT; `set -m` while it
+# starts prevents that for the project's own code, whose tests may rely on Ctrl-C (not for scanners: bash 3.2 then prints a setpgid error now and then).
+tbox() {
+  local r=0
+  case $tool in tests|fuzz) set -m ;; esac
+  if command -v timeout >/dev/null; then timeout "$tmo" "$@" <&0 >"$out" 2>&1 3>&- 4>&- &
+  elif command -v gtimeout >/dev/null; then gtimeout "$tmo" "$@" <&0 >"$out" 2>&1 3>&- 4>&- &
+  else perl -e "$tperl" "$tmo" "$@" <&0 >"$out" 2>&1 3>&- 4>&- & fi
+  set +m; wait $! || r=$?; return "$r"
+}
 # have TOOL: 0 when installed, else prints the not-run line.
 # Heavy scanners take the machine-wide heavy lease (held by this shell) lazily, only once installed and about to run, so
 # concurrent sessions queue instead of piling on; lease_drop frees it after the last one. Waits REVIEW_LEASE_WAIT s
@@ -202,8 +217,12 @@ add() { printf '%s\t%s\t%s\t%s\t%s%s\n' "$1" "$2" "$3" "$4" "$5" "${6:+$'\t'$6}"
 # run_one TOOL CMD... : sets rc; returns 1 on timeout, with a not-run line unless it is semgrep with the p/default pack in its config (sgreg=1: the caller reruns with the bundled rules and reports that).
 run_one() {
   local tool=$1 nz=(); shift; rc=0
+  # Scanners leave temporary folders behind (KICS when its time limit ends it, others on ordinary runs): theirs go in this run's folder, which the
+  # EXIT trap removes. Not the project's own tests or fuzzers.
+  case $tool in tests|fuzz) ;; *) local -x TMPDIR="$td" ;; esac
   # lease full: heavy scanners run at lowest priority and are named in the summary (never take the lease while degraded)
   if [ "$lease" = degraded ]; then case $tool in gitleaks*|trufflehog|osv-scanner|semgrep|trivy|grype|checkov|gosec|govulncheck|staticcheck|codeql) [ "$nice19" != 1 ] || nz=(nice -n 19); case " $dg " in *" $tool "*) ;; *) dg+=" $tool" ;; esac ;; esac; fi
+  cur=$tool # kept until the next scanner starts: its rows are complete only once the caller has read all its results; set before $ran gains the name
   [ -n "${hubtool:-}" ] || case " $ran " in *" $tool "*) ;; *) ran+=" $tool" ;; esac # hub tools count as ran only after a good parse
   echo "start $tool $(date +%s)" >>"$td/progress" # the org driver reads this after a kill to name unfinished tools
   tbox ${nz[@]+"${nz[@]}"} "$@" || rc=$?
@@ -220,6 +239,38 @@ run_one() {
 }
 # scan_ok TOOL [OKRC...]: false (with a not-run line) when the last run_one exit code is not 0 or an OKRC (findings), i.e. a crash.
 scan_ok() { local t=$1 c; shift; for c in 0 "$@"; do [ "$rc" = "$c" ] && return 0; done; skip "$t" "exit $rc"; return 1; }
+# cut_short SIG CODE: stop the running scanner, print what finished (the "# report" part below, read from this file) and exit non-zero.
+cut= cur= ks= # all three set here: a value from the caller's environment must never reach the rm below
+cut_short() {
+  [ "$BASH_SUBSHELL" = 0 ] || exit "$2" # a $(...) or a pipe part that has just started still holds this trap: only the main shell reports
+  trap '' HUP INT TERM
+  exec 1>&3 2>&4; cd "$root" || true # the signal may arrive inside a redirected block, or in one that works in another folder
+  cut=$1
+  local tp i=0 IFS=$' \t\n' # the signal may arrive in a "while IFS=... read": that IFS would hold here too and keep the lists below in one piece
+  for tp in $(jobs -p); do
+    kill -TERM "$tp" 2>/dev/null || true
+    while [ $((i += 1)) -le 30 ] && kill -0 "$tp" 2>/dev/null; do sleep 0.1; done
+    kill -KILL -- "-$tp" 2>/dev/null || true; kill -KILL "$tp" 2>/dev/null || true
+  done
+  lease_drop; rm -f "${ks:-}" # an SBOM copy that no line has named yet
+  local t late=
+  [ -z "$cur" ] || { ran=" $ran "; ran=${ran/ $cur / }; }
+  for t in $(bash "$here/${0##*/}" --list-tools) $([ "$tests" = 0 ] || echo tests); do case " $ran $failed $missing $cur " in *" $t "*) ;; *) grep -q "^done $t " "$td/progress" 2>/dev/null || late+=" $t" ;; esac; done
+  t="run cut short by SIG$cut, results are incomplete; stopped at (some of its rows may be missing): ${cur:-none}; not run (some may not apply to this repository):${late:- none}"
+  echo "review_checks: $t" >&2
+  add review_checks "" 0 not-checked "$t"
+  nr="${cur:+$cur (run cut short by SIG$cut), }all later scanners (run cut short by SIG$cut)${nr:+, $nr}" # the closing NOT RUN line must not say "none"
+  unset REVIEW_EXPLOIT_RANK
+  eval "$(sed -n '/^# report: /,$p' "$here/${0##*/}")"
+  exit "$2"
+}
+# The copies of stdout and stderr are for cut_short alone. git can start its file monitor, which stays: with a copy it would keep a caller's pipe open.
+# In a subshell, because `command git 3>&-` makes bash itself put a copy at 10 or above, which git inherits.
+(: 3>&1) 2>/dev/null || exec >/dev/null; (: 4>&2) || exec 2>/dev/null # a caller may have closed one: the copy would end the run
+exec 3>&1 4>&2
+git() (exec 3>&- 4>&-; exec git "$@")
+trap 'cut_short HUP 129' HUP; trap 'cut_short INT 130' INT; trap 'cut_short TERM 143' TERM
+
 # Findings parsed from $out by a sed script (TSV columns) land via `add`.
 sh_files=$(changed '\.(sh|bash)$')
 if [ -n "$sh_files" ]; then
@@ -314,7 +365,7 @@ json_files=$(changed '\.json$')
 if [ -n "$json_files" ] && have jq; then
   jl=$json_files
   if [ "$bt" = 1 ] && [ "$wr" = 0 ] && command -v python3 >/dev/null; then # batch: python flags the files that may be invalid; jq stays the judge (same rows and messages) and runs only on those
-    case " $ran " in *" jq "*) ;; *) ran+=" jq" ;; esac
+    cur=jq; case " $ran " in *" jq "*) ;; *) ran+=" jq" ;; esac
     jl=$(printf '%s\n' "$json_files" | python3 -I -c '
 import sys, json
 def strict(c): raise ValueError(c)  # NaN/Infinity: jq may accept them, so be stricter than jq and let jq judge
@@ -1196,7 +1247,7 @@ hubcmd() {
     hadolint) cmd=(hadolint -f json --no-fail "$1") ;;
     scorecard) cmd=(env -u GITHUB_AUTH_TOKEN -u GITHUB_TOKEN -u GH_TOKEN scorecard --local=. --checks=Binary-Artifacts,Dangerous-Workflow,Token-Permissions,Pinned-Dependencies --format=json) ;; # whole repo (cwd), no token
     ruff-security) cmd=(ruff check --isolated --ignore-noqa --select S --ignore S404 --output-format json --no-cache --exit-zero "$@") ;; # same rule id as bandit's B404 above
-    syft) sb=$(mktemp "${TMPDIR:-/tmp}/review_sbom.XXXXXX"); cmd=(env SYFT_CHECK_FOR_APP_UPDATE=false syft "$1" -o "syft-json=$sb") ;; # the update check phones home; the SBOM outlives the run
+    syft) sb=$(mktemp "$td/sbom.XXXXXX"); cmd=(env SYFT_CHECK_FOR_APP_UPDATE=false syft "$1" -o "syft-json=$sb") ;; # the update check phones home; the SBOM outlives the run
     staticcheck) cmd=(env GOPROXY=off GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOWORK=off staticcheck -f json ./...); okrc="1" ;; # exit 1 = a problem found, but also a setup failure (lintcmd/cmd.go): empty output with exit 1 is not run, and a missing module cache fails offline; one JSON object per line
     # cargo-deny: --offline is global (docs: no network for cargo or cargo-deny; fetch policy Disallow); --format json prints one JSON object per line on stderr (merged into $out); exit is a bitset of failed checks (advisories 1, bans 2, licenses 4, sources 8), so 1-15 are findings, but 1 is also a plain crash: sjson and the guard below need an error diagnostic
     slither) jf=$rep; rm -f "$rep"; printf '{}\n' >"$td/slither.json"; local sp; sp=$(pwd -P); cmd=(bash -c 'cd "$1" && shift && exec "$@"' _ "$td" slither "$sp/${1#./}" --sarif "$rep" --compile-force-framework solc --config-file "$td/slither.json" --solc-working-dir "$sp"); okrc="255" ;; # slither exits -1 (255) on any finding at its default --fail-pedantic and on an error: only a row makes 255 a finding
@@ -1342,8 +1393,8 @@ while IFS=';' read -r hn hs hm hre _ hh; do
     if [ "$hn" = psalm ]; then hubcmd psalm; elif [ "$hm" = batch ]; then hubcmd "$hn" "${targets[@]}"; else
       hubcmd "$hn" "./$f"
     fi
-    run_one "$hn" "${cmd[@]}" || { [ "$hn" != syft ] || rm -f "$sb"; [ "$hm" = batch ] && break; continue; }
-    scan_ok "$hn" $okrc || { [ "$hn" != syft ] || rm -f "$sb"; [ "$hm" = batch ] && break; continue; }
+    run_one "$hn" "${cmd[@]}" || { [ "$hm" = batch ] && break; continue; }
+    scan_ok "$hn" $okrc || { [ "$hm" = batch ] && break; continue; }
     if [ "$hn" = licensee ]; then # inventory only: name the detected license, never a finding row
       if n=$(python3 -I -c 'import json,sys;s=open(sys.argv[1]).read();print(",".join(str(l["spdx_id"]) for l in json.JSONDecoder().raw_decode(s[s.index("{"):])[0]["licenses"]) or "none")' "$out" 2>/dev/null); then
         echo "review_checks: license inventory (not a scan): licensee detected $(printf %s "$n" | tr -cd 'A-Za-z0-9.+,_-') in $f" >&2
@@ -1351,9 +1402,9 @@ while IFS=';' read -r hn hs hm hre _ hh; do
       continue
     fi
     if [ "$hn" = syft ]; then # inventory only: count packages, never a finding row
-      if n=$(python3 -I -c 'import json,sys;print(len(json.load(open(sys.argv[1]))["artifacts"]))' "$sb" 2>/dev/null); then
-        echo "review_checks: SBOM inventory (not a vulnerability scan): syft listed $n packages in $f (SBOM: $sb)" >&2
-      else rm -f "$sb"; skip syft "unparseable output"; fi
+      if n=$(python3 -I -c 'import json,sys;print(len(json.load(open(sys.argv[1]))["artifacts"]))' "$sb" 2>/dev/null) && ks=$(mktemp "${TMPDIR:-/tmp}/review_sbom.XXXXXX") && cat "$sb" >"$ks"; then
+        echo "review_checks: SBOM inventory (not a vulnerability scan): syft listed $n packages in $f (SBOM: $ks)" >&2; ks=
+      else rm -f "${ks:-}"; ks=; skip syft "unparseable output"; fi
       continue
     fi
     # --soft-fail hides tfsec's exit, so an HCL parse failure can leave an empty SARIF: any non-JSON stderr line that names an error is not run (unverified wording: tfsec's real parse-error text was not fetched)
@@ -1911,7 +1962,7 @@ if [ "$fuzz" = 1 ] || [ "${REVIEW_FUZZ:-}" = 1 ]; then
       fzr=$((tmo0 - (SECONDS - fzt))); [ "$fzr" -ge 7 ] || { skip fuzz "total fuzz time (--timeout ${tmo0}s) spent; $f:$l not run"; continue; }
       n=${s#func }; n=${n%%(*}; d=$(dirname "$f"); ft=$((fzr - 5)); [ "$ft" -le 10 ] || ft=10
       tmo=$((fzr + 3)) # outer timebox sits just above the perl group-killer
-      run_one fuzz perl -e 'setpgrp(0,0); my $t=shift; my $p=fork; exec @ARGV or exit 127 unless $p; $SIG{ALRM}=sub{$SIG{TERM}="IGNORE"; kill "TERM",-$$; exit 124}; alarm $t; waitpid($p,0); exit($?>>8)' "$fzr" \
+      run_one fuzz perl -e 'setpgrp(0,0); my $t=shift; my $p=fork; exec @ARGV or exit 127 unless $p; $SIG{ALRM}=sub{$SIG{TERM}="IGNORE"; kill "TERM",-$$; exit 124}; $SIG{$_}=sub{$SIG{TERM}="IGNORE"; kill "TERM",-$$; for(1..20){last if waitpid($p,1); select undef,undef,undef,0.1} kill "KILL",-$$} for qw(TERM INT HUP); alarm $t; waitpid($p,0); exit($?>>8)' "$fzr" \
         env GOPROXY=off GOTOOLCHAIN=local go -C "$d" test -mod=readonly -run='^$' -fuzz="^$n\$" -fuzztime="${ft}s" . </dev/null || { tmo=$tmo0; continue; }
       tmo=$tmo0
       [ "$rc" = 0 ] || { c=$(sed -n 's/.*Failing input written to //p' "$out" | head -n1)
@@ -1936,13 +1987,15 @@ if [ "$tests" = 1 ]; then
   fi
 fi
 
+# report: everything from here to the end of the file also runs from cut_short.
+trap '' HUP INT TERM # all scanners are done: a signal must not print the report twice
 r=; for t in $ran; do case " $failed " in *" ${t%%(*} "*) ;; *) r+=" $t" ;; esac; done; ran=$r
 # "new" flags, diff mode only (a --full or --history row may sit on a line no diff added). Flags are pinned so user git config cannot change the parse:
 # --inter-hunk-context=0 and --no-color keep hunk counts and headers exact, the prefixes fix the "+++ b/" name, and -a gives a text file with a NUL byte (invisible-chars rows) hunks instead of "Binary files differ".
 # Most rows read the working tree but the diff reads commits (sibling-sweep reads HEAD, so for it null is only cautious), so a row in a file whose working copy differs from HEAD (edited, staged or not, or untracked) is flagged null, not a guessed true/false: $td/dirty is `git status --porcelain -z` (an "XY path" entry per file; --no-renames lists both sides of a rename, -uall every untracked file). --no-optional-locks keeps it a pure read: `git diff HEAD` rewrote .git/index for a file that only changed its mtime even with that flag (git 2.50.1). If a git read here fails, "new" is omitted from every row and stderr says so.
 # ponytail: ignored untracked files and assume-unchanged/skip-worktree edits are not listed (add --ignored if a row ever needs the first); a file staged different from HEAD but reverted in the working tree is listed too, where null is only cautious.
 ud=; if [ "$wr" = 0 ]; then ud=$td/udiff; { git -c core.quotePath=false diff -U0 --inter-hunk-context=0 -M -a --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ "$base"...HEAD >"$ud" && git --no-optional-locks status --porcelain -z --no-renames -uall >"$td/dirty"; } || { ud=; echo 'review_checks: could not list files that differ from HEAD; "new" omitted' >&2; }; fi
-REVIEW_WR="$wr" REVIEW_HIST="$hist" REVIEW_STATE="$(git rev-parse --git-common-dir)/review-checks-last.json" HERE="$here" python3 -I - "$raw" "$ran" "$missing" "$nex" "$dg" "$w1" "$nice19" "$wired" "$gap" "$wiredx" "$ud" "$td/dirty" <<'PY'
+REVIEW_WR="$wr" REVIEW_HIST="$hist" REVIEW_STATE="${cut:+/dev/null/}$(git rev-parse --git-common-dir)/review-checks-last.json" HERE="$here" python3 -I - "$raw" "$ran" "$missing" "$nex" "$dg" "$w1" "$nice19" "$wired" "$gap" "$wiredx" "$ud" "$td/dirty" <<'PY'
 import functools, json, os, re, shlex, sys, time
 from collections import Counter
 rows = [l.rstrip("\n").split("\t") for l in open(sys.argv[1], encoding="utf-8", errors="replace")]
