@@ -4,6 +4,7 @@
 # Exit 0 only when all pass; then records the last-known-good pointer (lkg.py record, HEAD). A failure records nothing.
 # PERUN_TEST_TIMEOUT_S: wall-clock seconds each test may run (default 900; a missing, non-numeric or non-positive value means 900). A test past it
 #   is killed and fails with "run-ci-tests: FAIL <test> (timed out after <secs>s)", like any other failure (a receipt records its rc, 142).
+# Each test also gets a soft process limit (the user's processes now + 800, never raised; PERUN_TEST_NPROC_EXTRA changes the 800).
 # --affected [BASE]: run only the tests a changed file can reach. BASE = the argument, else RUN_CI_BASE, else BASE_SHA (the pre-push
 #   hook's resolved base), else merge-base with origin/main; none resolves: prints "affected: NOT RUN (no base)", exit 0 (never blocks a push).
 #   changed = BASE vs the working tree plus untracked files (NUL-delimited, unquoted names; a path that is not a file, symlink or deleted
@@ -219,18 +220,33 @@ bound=(perl -e '$s = shift; $p = fork // exit 127;
 # Many tests never remove their temporary folders: they all get one folder made here, removed when the run ends.
 own="$(mktemp -d "${TMPDIR:-/tmp}/run-ci-tests-tmp.XXXXXX")" && [ -n "$own" ] || { echo "run-ci-tests: FAIL mktemp" >&2; exit 1; }
 trap '[ "$affected" -eq 0 ] || { unregen; rm -f "$chg" "$tsv"; }; rm -rf "$own"' EXIT
-i=0 fail=
+# A test that starts itself again without end must hit a process limit of its own, not the user's: soft limit = the user's processes
+# when that test starts (threads on Linux, which counts them) + 800 (PERUN_TEST_NPROC_EXTRA), only ever lowering the present one. Root is exempt on Linux.
+extra="${PERUN_TEST_NPROC_EXTRA:-}"
+case "$extra" in ''|*[!0-9]*|??????*) extra=800 ;; *) extra=$((10#$extra)) ;; esac
+threads=; [ "$(uname -s)" != Linux ] || threads=-L
+i=0 fail= told=
 for t in $sel; do
+  # Counted before each test, as other programs of the user come and go during a long run. The kernel can count more than ps shows (the same user id in
+  # another container): a limit under which nothing can start would fail every good test, so one trial process must start under it.
+  if procs="$(ps -U "$(id -u)" $threads -o pid= 2>/dev/null)" && [ -n "$procs" ] && lim=$(($(wc -l <<<"$procs") + extra)) &&
+    ( ulimit -S -u "$lim"; exec perl -e '$p = fork // exit 1; waitpid $p, 0 if $p' ) 2>/dev/null; then
+    soft="$(ulimit -S -u)"; [ "$soft" = unlimited ] || [ "$soft" -gt "$lim" ] || lim=
+  else
+    [ -n "$told" ] || echo "run-ci-tests: cannot count this user's processes (ps failed or shows too few): tests run without a process limit of their own" >&2
+    lim= told=1
+  fi
   echo "== $t"
   # (a ci-test that truly needs the network exports PERUN_ALLOW_NET=1 itself; see scrub_env.sh)
   # scrubbed child env: no real gh login/token/network, no git hook vars, no CLAUDE* session vars (scrub_env.sh)
-  case "$t" in
-    *.py) TMPDIR="$own" SCRUB_PREFIXES="${SCRUB_PREFIXES:-CLAUDE}" bash .claude/skills/agentic-delivery/scripts/scrub_env.sh "${bound[@]}" python3 "$t"; r=$? ;;
-    *) TMPDIR="$own" SCRUB_PREFIXES="${SCRUB_PREFIXES:-CLAUDE}" bash .claude/skills/agentic-delivery/scripts/scrub_env.sh "${bound[@]}" bash -e "$t"; r=$? ;;
-  esac
+  ( [ -z "$lim" ] || ulimit -S -u "$lim"  # in a subshell: the runner itself keeps its limit and can still report
+    case "$t" in
+      *.py) TMPDIR="$own" SCRUB_PREFIXES="${SCRUB_PREFIXES:-CLAUDE}" bash .claude/skills/agentic-delivery/scripts/scrub_env.sh "${bound[@]}" python3 "$t" ;;
+      *) TMPDIR="$own" SCRUB_PREFIXES="${SCRUB_PREFIXES:-CLAUDE}" bash .claude/skills/agentic-delivery/scripts/scrub_env.sh "${bound[@]}" bash -e "$t" ;;
+    esac ); r=$?
   [ "$affected" -eq 0 ] || res[$i]="$t=$r"
   i=$((i + 1))
-  [ "$r" -eq 0 ] || { echo "run-ci-tests: FAIL $t$([ "$r" -ne 142 ] || echo " (timed out after ${secs}s)")" >&2; fail=1; break; }
+  [ "$r" -eq 0 ] || { echo "run-ci-tests: FAIL $t$([ "$r" -ne 142 ] || echo " (timed out after ${secs}s)")${lim:+ (process limit $lim, PERUN_TEST_NPROC_EXTRA)}" >&2; fail=1; break; }
 done
 if [ "$affected" -eq 1 ]; then  # a partial run proves nothing about HEAD: a receipt for the tree, never the last-known-good pointer
   unregen  # the receipt keys on the pre-rebuild tree

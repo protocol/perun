@@ -672,6 +672,103 @@ WCMD = re.compile(r"\b(tee|mkdir|cp|mv)\b([^;&|\n]*)")
 WTOK = re.compile(r"""["']?\$(?:\{(\w+)\}|(\w+))["']?/""")
 
 
+QUOTEDSH = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.", re.S)
+MASK = {ord(c): 0xE000 + i for i, c in enumerate(";&|()<>\n")}  # quoted or escaped operator characters are words, not operators
+UNMASK = {v: k for k, v in MASK.items()}
+SHWORD = r"(?:'[^']*'|\"[^\"]*\"|[^\s;&|<>()'\"])+"
+NOTOUT = re.compile(r"(?<![^\s;&|()])(?:[02-9]>>?(?:&[\d-]|\s*" + SHWORD + r")|1?>&[\d-])|<+\s*" + SHWORD)  # stderr, fd copies, input
+OUT = re.compile(r">+\s*(" + SHWORD + ")")
+BOUNDED = re.compile(r"-[A-Za-z]*[lLcqmt]\w*|--(?:files|count|quiet|silent|max-count|type|exclude-from)\S*")  # names, counts, first N: cannot feed itself
+NEXTVAL = re.compile(r"-[A-Za-z]*[efgABCdDjM]|--(?:regexp|file|include|exclude|exclude-dir|i?glob|(?:after-|before-)?context|threads|sort|max-\w+)")
+
+
+def _searched(name, args):
+    """(folders, reads) of a recursive grep/rg/ugrep or a `find ... -exec grep`, else None. `reads(parts)`: is the file at that relative path read."""
+    drop = []
+    if name == "find":
+        n = next((i for i, a in enumerate(args) if a[:1] in "-(!"), len(args))
+        m = re.fullmatch(r"((?:-(?:name|type)\0[^\0]+\0|(?:[()]|-o|-a|-print|-follow|-xdev)\0)*)-exec(?:dir)?\0(?:[^\0]*/)?[efu]?grep\0(.*)", "\0".join(args[n:]), re.S)
+        if not m or any(map(BOUNDED.fullmatch, m[2].split("\0"))):
+            return None  # a test this cannot evaluate (`!`, `-path`, `-prune`), or a bounded result
+        roots, keep = args[:n], re.findall(r"-name\0([^\0]+)", m[1])
+    elif name == "rg" or name in ("grep", "egrep", "fgrep", "ugrep") and any(re.fullmatch(r"-[A-Za-z]*[rR]\w*|--(?:dereference-)?recursive", a) for a in args):
+        words, keep, given, it = [], [], False, iter(args)
+        for a in it:
+            k, _, v = a.partition("=")
+            if BOUNDED.fullmatch(a):
+                return None
+            if re.match("-g.", a):  # -g'!*.lock'
+                k, v = "-g", a[2:]
+            elif NEXTVAL.fullmatch(k) and not v:
+                v = next(it, "")
+            given |= bool(re.fullmatch(r"-[A-Za-z]*[ef]|--regexp|--file", k))
+            if k in ("--include", "-g", "--glob", "--iglob"):
+                (drop if v[:1] == "!" else keep).extend(_brace(v.lstrip("!")))
+            elif k.startswith("--exclude"):
+                drop += _brace(v)
+            elif k[:1] != "-":
+                words.append(a)
+        roots = words if given else words[1:]
+    else:
+        return None
+
+    def reads(parts):
+        names = [*parts, *itertools.accumulate(parts, "{}/{}".format)]
+        keeps, drops = (any(fnmatch.fnmatch(x, re.sub(r"^(?:\*\*/|\.?/)+|/\*{0,2}$", "", g)) for g in gs for x in names) for gs in (keep, drop))
+        return (keeps or not keep) and not drops and not (name == "rg" and any(x[0] == "." for x in parts))  # rg skips hidden files
+
+    return roots, reads
+
+
+def _search_into_itself(cmd, cwd):
+    """(output, folder) pairs where a recursive search streams its result into a file inside a folder it searches.
+
+    Warning input only, never a block. Skips rather than guesses: variables other than TMPDIR, globs, `bash -c` bodies, and loops, brace
+    groups or subshells redirected as a whole are not followed. rg leaves out the file its own stdout goes to, so only a piped
+    result counts for it. Reads nothing from disk and runs nothing."""
+    if len(cmd) > MAXCMD or ">" not in cmd and "tee" not in cmd:
+        return []
+    cmd = QUOTEDSH.sub(lambda m: m[0].translate(MASK), _nocomment(HEREDOC.sub(lambda m: m[0].split("\n", 1)[0], cmd.replace("\\\n", ""))))
+    cmd = re.sub(r"\|&?[ \t]*\n?", "|", re.sub(r"&>|>[&|]|(?<!\S)1>", ">", NOTOUT.sub(lambda m: " <" if m[0][0] == "<" else " ", cmd)))
+    unknown = ["/\ue0ff"]  # relative paths still compare with each other, never with absolute ones
+    here, stack, found = [cwd] if cwd else unknown, [], {}
+    shared = f"/tmp/claude-{os.getuid()}" if hasattr(os, "getuid") else ""  # the sandbox sets TMPDIR to this; the hook may see another value
+    tmps = [] if "TMPDIR=" in cmd else [x for x in (os.environ.get("TMPDIR"), shared) if x]
+
+    def paths(word):
+        """Every path `word` may name from here, or [] when it cannot be told; /private/tmp is /tmp (macOS)."""
+        tmp = r"\$(?:TMPDIR\b|\{TMPDIR\})"
+        return [re.sub(r"^/private(?=/tmp(?:/|$))", "", posixpath.normpath(posixpath.join(h, os.path.expanduser(w))))
+                for w in ([re.sub(tmp, lambda _: t, word) for t in tmps] if re.search(tmp, word) else [word]) if not re.search(r"[$`*?\[]", w) for h in here]
+
+    for part in re.split(r"(\|\||[;&\n()])", cmd):
+        if part == "(":
+            stack.append(here)
+        elif part == ")" and stack:
+            here = stack.pop()
+        stages = []
+        for s in part.split("|"):
+            outs, w = ([x.translate(UNMASK) for x in shlex.split(y)] for y in (" ".join(OUT.findall(s)), OUT.sub(" ", s).replace("<", " ")))
+            w = w[_unwrap(w)[0]:] or [""]
+            name = os.path.basename(w[0])
+            stages.append((name, w[1:], outs + [a for a in w[1:] if name == "tee" and a[:1] != "-"], "<" in s))
+        if len(stages) == 1 and stages[0][0] in ("cd", "pushd"):
+            here = paths(next((a for a in stages[0][1] if a[:1] != "-"), "~")) or unknown
+        for k, (name, args, _, fed) in enumerate(stages):
+            s = _searched(name, args)
+            if not s or (k or fed) and not s[0] or any(n == "head" for n, *_ in stages[k + 1:]):
+                continue  # not a search, reads the pipe, or is cut off
+            tops = [(r, p.rstrip("/") + "/") for r in s[0] or ["."] for p in paths(r)]
+            for j, (n, a, outs, _) in enumerate(stages[k:]):
+                if j and (n in ("sort", "wc", "tail") or n in ("grep", "rg") and any(map(BOUNDED.fullmatch, a))):
+                    break  # the whole result is read before anything is written
+                for o in outs if j or name != "rg" else ():
+                    for p in paths(o):
+                        found.update((o, r) for r, t in tops if p.startswith(t) and not p.startswith("/dev/") and s[1](p[len(t):].split("/")))
+            break  # the first search of a pipeline is the one that streams
+    return list(found.items())
+
+
 def _unset_write_vars(cmd):
     """Names of variables that start a write target but are neither assigned earlier in `cmd` nor set in this process's
     environment. Each tool call is a fresh shell, so such a variable is empty and the write lands at the filesystem root.
@@ -2237,6 +2334,7 @@ def main():
 
 def _run():
     raw = "" if sys.stdin.isatty() else sys.stdin.read()  # an interactive run must not hang
+    data = None
     try:
         data = json.loads(raw)
         cmd = (data.get("tool_input") or {}).get("command")
@@ -2262,6 +2360,12 @@ def _run():
                 for n in _unset_write_vars(cmd)]
     except Exception:
         msgs = []  # a warning must never block
+    try:
+        msgs += [f"Warning: this search writes to {o} inside {r}, which it searches. It can read its own output, in the worst case "
+                 "until the disk is full. Write the result outside that folder, or exclude the file from the search."
+                 for o, r in _search_into_itself(cmd, data.get("cwd") if isinstance(data, dict) else None)]
+    except Exception:
+        pass  # a warning must never block
     if msgs:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "\n".join(msgs)}}))
     return 0
