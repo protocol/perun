@@ -2111,3 +2111,42 @@ IDs, names and the mapped or referenced CWEs the coverage table cites as "via CW
 | Source | URL | Records |
 |---|---|---|
 | Claude Code — Settings reference | https://code.claude.com/docs/en/settings-reference | `permissions.blockReadsOutsideWorkingDirectories` refuses reads outside the working directories; 2.1.257 is the oldest version the template accepts. The CLI's own changelog, read from the copy Claude Code keeps on disk, first names the setting under 2.1.257: "Added a one-time prompt in auto mode before the first file read outside the working directories, with the option to block such reads". |
+
+## Verified by direct fetch (2026-12-23): CWE ids of the bundled Semgrep rules
+
+| Standard / source | URL | What was confirmed |
+|---|---|---|
+| CWE-22: Improper Limitation of a Pathname to a Restricted Directory | https://cwe.mitre.org/data/definitions/22.html | Title: "Improper Limitation of a Pathname to a Restricted Directory". Vulnerability Mapping: ALLOWED-WITH-REVIEW. |
+| CWE-78: Improper Neutralization of Special Elements used in an OS Command | https://cwe.mitre.org/data/definitions/78.html | Title: "Improper Neutralization of Special Elements used in an OS Command". Vulnerability Mapping: ALLOWED. |
+| CWE-79: Improper Neutralization of Input During Web Page Generation | https://cwe.mitre.org/data/definitions/79.html | Title: "Improper Neutralization of Input During Web Page Generation". Vulnerability Mapping: ALLOWED. |
+| CWE-88: Improper Neutralization of Argument Delimiters in a Command | https://cwe.mitre.org/data/definitions/88.html | Title: "Improper Neutralization of Argument Delimiters in a Command". Vulnerability Mapping: ALLOWED. |
+| CWE-89: Improper Neutralization of Special Elements used in an SQL Command | https://cwe.mitre.org/data/definitions/89.html | Title: "Improper Neutralization of Special Elements used in an SQL Command". Vulnerability Mapping: ALLOWED. |
+| CWE-201: Insertion of Sensitive Information Into Sent Data | https://cwe.mitre.org/data/definitions/201.html | Title: "Insertion of Sensitive Information Into Sent Data". Vulnerability Mapping: ALLOWED. |
+| CWE-209: Generation of Error Message Containing Sensitive Information | https://cwe.mitre.org/data/definitions/209.html | Title: "Generation of Error Message Containing Sensitive Information". Vulnerability Mapping: ALLOWED. |
+| CWE-259: Use of Hard-coded Password | https://cwe.mitre.org/data/definitions/259.html | Title: "Use of Hard-coded Password". Vulnerability Mapping: ALLOWED. |
+| CWE-306: Missing Authentication for Critical Functionality | https://cwe.mitre.org/data/definitions/306.html | Title: "Missing Authentication for Critical Functionality". Vulnerability Mapping: ALLOWED. |
+| CWE-347: Improper Verification of Cryptographic Signature | https://cwe.mitre.org/data/definitions/347.html | Title: "Improper Verification of Cryptographic Signature". Vulnerability Mapping: ALLOWED. |
+| CWE-348: Use of Less Trusted Source | https://cwe.mitre.org/data/definitions/348.html | Title: "Use of Less Trusted Source". Vulnerability Mapping: ALLOWED. |
+| CWE-354: Improper Validation of Integrity Check Value | https://cwe.mitre.org/data/definitions/354.html | Title: "Improper Validation of Integrity Check Value". Vulnerability Mapping: ALLOWED. |
+| CWE-489: Active Debug Code | https://cwe.mitre.org/data/definitions/489.html | Title: "Active Debug Code". Vulnerability Mapping: ALLOWED. |
+| CWE-540: Inclusion of Sensitive Information in Source Code | https://cwe.mitre.org/data/definitions/540.html | Title: "Inclusion of Sensitive Information in Source Code". Vulnerability Mapping: ALLOWED. |
+| CWE-601: URL Redirection to Untrusted Site | https://cwe.mitre.org/data/definitions/601.html | Title: "URL Redirection to Untrusted Site". Vulnerability Mapping: ALLOWED. |
+| CWE-611: Improper Restriction of XML External Entity Reference | https://cwe.mitre.org/data/definitions/611.html | Title: "Improper Restriction of XML External Entity Reference". Vulnerability Mapping: ALLOWED. |
+| CWE-636: Not Failing Securely | https://cwe.mitre.org/data/definitions/636.html | Title: "Not Failing Securely". Vulnerability Mapping: ALLOWED-WITH-REVIEW. |
+| CWE-639: Authorization Bypass Through User-Controlled Key | https://cwe.mitre.org/data/definitions/639.html | Title: "Authorization Bypass Through User-Controlled Key". Vulnerability Mapping: ALLOWED. |
+| CWE-798: Use of Hard-coded Credentials | https://cwe.mitre.org/data/definitions/798.html | Title: "Use of Hard-coded Credentials". Vulnerability Mapping: ALLOWED-WITH-REVIEW. |
+| CWE-915: Improperly Controlled Modification of Dynamically-Determined Object Attributes | https://cwe.mitre.org/data/definitions/915.html | Title: "Improperly Controlled Modification of Dynamically-Determined Object Attributes". Vulnerability Mapping: ALLOWED. |
+| CWE-918: Server-Side Request Forgery | https://cwe.mitre.org/data/definitions/918.html | Title: "Server-Side Request Forgery". Vulnerability Mapping: ALLOWED. |
+| CWE-942: Permissive Cross-domain Security Policy with Untrusted Domains | https://cwe.mitre.org/data/definitions/942.html | Title: "Permissive Cross-domain Security Policy with Untrusted Domains". Vulnerability Mapping: ALLOWED. |
+| CWE-943: Improper Neutralization of Special Elements in Data Query Logic | https://cwe.mitre.org/data/definitions/943.html | Title: "Improper Neutralization of Special Elements in Data Query Logic". Vulnerability Mapping: ALLOWED-WITH-REVIEW. |
+| CWE-1004: Sensitive Cookie Without 'HttpOnly' Flag | https://cwe.mitre.org/data/definitions/1004.html | Title: "Sensitive Cookie Without 'HttpOnly' Flag". Vulnerability Mapping: ALLOWED. |
+| CWE-1284: Improper Validation of Specified Quantity in Input | https://cwe.mitre.org/data/definitions/1284.html | Title: "Improper Validation of Specified Quantity in Input". Vulnerability Mapping: ALLOWED. |
+| CWE-1321: Improperly Controlled Modification of Object Prototype Attributes | https://cwe.mitre.org/data/definitions/1321.html | Title: "Improperly Controlled Modification of Object Prototype Attributes". Vulnerability Mapping: ALLOWED. |
+| CWE-1336: Improper Neutralization of Special Elements Used in a Template Engine | https://cwe.mitre.org/data/definitions/1336.html | Title: "Improper Neutralization of Special Elements Used in a Template Engine". Vulnerability Mapping: ALLOWED. |
+
+## Verified by direct fetch (2026-12-24): CWE ids of the bundled Semgrep rules
+
+| Standard / source | URL | What was confirmed |
+|---|---|---|
+| CWE-614: Sensitive Cookie in HTTPS Session Without 'Secure' Attribute | https://cwe.mitre.org/data/definitions/614.html | Title: "Sensitive Cookie in HTTPS Session Without 'Secure' Attribute". Vulnerability Mapping: ALLOWED. |
+| CWE-807: Reliance on Untrusted Inputs in a Security Decision | https://cwe.mitre.org/data/definitions/807.html | Title: "Reliance on Untrusted Inputs in a Security Decision". Vulnerability Mapping: ALLOWED. |

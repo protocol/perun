@@ -167,11 +167,13 @@ class Api7(Case):
         self.clean(semgrep_hits("py.yml", d), "py.ssrf")
         self.clean(semgrep_hits("js.yml", d), "js.ssrf")
 
-    @unittest.expectedFailure
-    def test_js_fixed_host_concat_is_flagged(self):
-        """Known false positive: tainted text appended to a fixed https host is not host-controlling; the rule still flags it."""
+    def test_js_fixed_host_concat_is_clean(self):
+        """Tainted text appended to a fixed https host is not host-controlling; a host without a closing slash still is."""
         js = "const express = require('express');\nconst app = express();\napp.get('/fetch', async (req, res) => {\n  const r = await fetch('https://api.example.com/items?q=' + encodeURIComponent(req.query.q));\n  res.send(await r.text());\n});\n"
         self.clean(semgrep_hits("js.yml", tree({"app.js": js})), "js.ssrf")
+        for url in ("`https://api.example.com${req.query.q}`", "'https://' + req.query.q + '/items'", "`https://${req.query.q}/items`", "'https://HOST/items'.replace('HOST', req.query.q)"):
+            src = "const app = require('express')();\napp.get('/fetch', async (req, res) => {\n  const r = await fetch(" + url + ");\n  res.send(await r.text());\n});\n"
+            self.has(semgrep_hits("js.yml", tree({"app.js": src})), "app.js", 3, "js.ssrf")
 
 
 NO_HEADERS = {"package.json": '{"dependencies": {"express": "4.19.2"}}\n', "server.js": "const express = require('express');\nconst app = express();\napp.listen(3000);\n"}

@@ -9,6 +9,8 @@ rules:
   languages: [python]
   severity: ERROR
   message: Untrusted data reaches a SQL string passed to execute(). Use bound parameters. Sources are route-decorated handler and Django/DRF view parameters, any parameter in a module that imports a web framework, and request accessors. A helper in a module with no framework import that a handler calls from another file is not tracked, so audit helper-called sinks by hand.
+  metadata:
+    cwe: "CWE-89"
   pattern-sources:
   - patterns:
     - pattern: $X
@@ -134,6 +136,8 @@ rules:
   languages: [python]
   severity: ERROR
   message: Untrusted data reaches a shell command. Use an argv list without shell=True. Sources are route-decorated handler and Django/DRF view parameters, any parameter in a module that imports a web framework, and request accessors. A helper in a module with no framework import that a handler calls from another file is not tracked, so audit helper-called sinks by hand.
+  metadata:
+    cwe: "CWE-78"
   pattern-sources:
   - patterns:
     - pattern: $X
@@ -193,6 +197,8 @@ rules:
   languages: [python]
   severity: WARNING
   message: A request value is passed to git as an argument with no -- before it, so a value that starts with a dash is read as an option. Put -- before it or reject values that start with a dash.
+  metadata:
+    cwe: "CWE-88"
   pattern-sources:
   - pattern-either:
     - pattern: request.$A.get(...)
@@ -255,6 +261,8 @@ rules:
   languages: [python]
   severity: WARNING
   message: Untrusted data reaches a filesystem path. Resolve and confine to a base directory, or use an allowlist. Sources are route-decorated handler and Django/DRF view parameters, any parameter in a module that imports a web framework, and request accessors. A helper in a module with no framework import that a handler calls from another file is not tracked, so audit helper-called sinks by hand.
+  metadata:
+    cwe: "CWE-22"
   pattern-sources:
   - patterns:
     - pattern: $X
@@ -396,6 +404,8 @@ rules:
   languages: [python]
   severity: ERROR
   message: Untrusted data selects an outbound request URL. Allowlist scheme and host. Sources are route-decorated handler and Django/DRF view parameters, any parameter in a module that imports a web framework, and request accessors. A helper in a module with no framework import that a handler calls from another file is not tracked, so audit helper-called sinks by hand.
+  metadata:
+    cwe: "CWE-918"
   pattern-sources:
   - patterns:
     - pattern: $X
@@ -468,6 +478,8 @@ rules:
   languages: [python]
   severity: ERROR
   message: Untrusted data reaches an unsafe deserializer. Use json or yaml.safe_load. Sources are route-decorated handler and Django/DRF view parameters, any parameter in a module that imports a web framework, and request accessors (request body and form accessors, including await request.post()/read()/body() and self.request.body/data). The bare name `request` is treated as a source even in a module with no web framework, so a non-web local named request can false-positive. A helper in a module with no framework import that a handler calls from another file is not tracked, so audit helper-called sinks by hand.
+  metadata:
+    cwe: "CWE-502"
   pattern-sources:
   - &py_req_sources
     patterns:
@@ -568,6 +580,8 @@ rules:
   languages: [python]
   severity: ERROR
   message: Untrusted data is compiled as a template (CWE-1336, SSTI). Render a literal template and pass the data as context. Sources are route-decorated handler and Django/DRF view parameters, any parameter in a module that imports a web framework, and request accessors. A helper in a module with no framework import that a handler calls from another file is not tracked, so audit helper-called sinks by hand.
+  metadata:
+    cwe: "CWE-1336"
   pattern-sources:
   - patterns:
     - pattern: $X
@@ -601,6 +615,8 @@ rules:
   languages: [python]
   severity: WARNING
   message: Untrusted data is returned as markup without escaping. Sources are route-decorated handler and Django/DRF view parameters, any parameter in a module that imports a web framework, and request accessors. A helper in a module with no framework import that a handler calls from another file is not tracked, so audit helper-called sinks by hand.
+  metadata:
+    cwe: "CWE-79"
   pattern-sources:
   - patterns:
     - pattern: $X
@@ -632,6 +648,8 @@ rules:
   languages: [python]
   severity: WARNING
   message: Untrusted data selects a redirect target. Allowlist relative paths or known hosts. Sources are route-decorated handler and Django/DRF view parameters, any parameter in a module that imports a web framework, and request accessors. A helper in a module with no framework import that a handler calls from another file is not tracked, so audit helper-called sinks by hand.
+  metadata:
+    cwe: "CWE-601"
   pattern-sources:
   - patterns:
     - pattern: $X
@@ -687,6 +705,8 @@ rules:
   languages: [python]
   severity: ERROR
   message: lxml XMLParser resolves external entities or allows network access (CWE-611, XXE). Use resolve_entities=False and no_network=True.
+  metadata:
+    cwe: "CWE-611"
   pattern-either:
   # ponytail: only explicit unsafe flags are flagged; a bare XMLParser() (lxml before 5 defaults to resolve_entities=True) is not.
   - pattern: $P.XMLParser(..., resolve_entities=True, ...)
@@ -701,6 +721,9 @@ rules:
   languages: [python]
   severity: WARNING
   message: A password, secret, token or API key is compared to a non-empty string literal. Compare against a secret read from the environment or a vault, with a constant-time check.
+  metadata:
+    # CWE-259 (passwords only) on purpose: it lets this row merge with bandit B105
+    cwe: "CWE-259"
   patterns:
   - pattern-either:
     - pattern: $X == "$L"
@@ -725,8 +748,10 @@ rules:
 - id: perun.py.hardcoded-basic-auth
   mode: taint
   languages: [python]
-  severity: ERROR
+  severity: WARNING
   message: A decoded Basic-auth credential is compared to a string literal, so the password is hardcoded. Check it against a hashed secret from the environment or a vault, with a constant-time compare.
+  metadata:
+    cwe: "CWE-798"
   pattern-sources:
   - pattern-either:
     - pattern: base64.b64decode(...)
@@ -754,6 +779,8 @@ rules:
   languages: [python]
   severity: WARNING
   message: A secret read from the environment falls back to a hardcoded string, so wherever the variable is unset (a new deploy, a preview, a staging box) the service silently runs with a known secret. Fail at startup when the variable is unset instead of falling back.
+  metadata:
+    cwe: "CWE-798"
   patterns:
   - pattern-either:
     - pattern: os.environ.get("$N", "$L")
@@ -780,6 +807,8 @@ rules:
   languages: [python]
   severity: WARNING
   message: Whole request body written to a model (mass assignment). Pick named fields or validate against a schema with fixed fields.
+  metadata:
+    cwe: "CWE-915"
   patterns:
   - pattern-either:
     - patterns:
@@ -1225,6 +1254,8 @@ rules:
   languages: [python]
   severity: WARNING
   message: TLS certificate verification is turned off, so any on-path attacker can impersonate the API. Trust a CA bundle (verify="/path/ca.pem") instead.
+  metadata:
+    cwe: "CWE-295"
   pattern-either:
   - patterns:
     - pattern-either:
@@ -1255,8 +1286,10 @@ rules:
     exclude: ["test", "tests", "fixtures", "mocks", "e2e", "test_*", "*_test.py", "conftest.py"]
 - id: perun.py.raw-sql-format
   languages: [python]
-  severity: ERROR
+  severity: WARNING
   message: A SQL string built with an f-string, % formatting, .format() or concatenation is passed to execute(), directly or through a variable assigned earlier in the same function (CWE-89). Pass the values as the second argument (cursor.execute("... WHERE id = %s", (x,))). ponytail, search mode - any interpolated value is reported, user-controlled or not, except UPPER_SNAKE constants in an f-string ({TABLE}; the skip is name-based, so a tainted value held in an UPPER_SNAKE name is left to perun.py.sqli); an f-string value that passed an unconditionally exiting `x not in ALLOWED` check (an `assert x in ALLOWED` still reports, since python -O strips asserts), that is wrapped by `if x in ALLOWED`, or that came from a same-file helper whose only statement is return MAP.get(x, "literal") / MAP[x], is skipped as allow-listed (the list or map must be an UPPER_SNAKE name, so a lowercase or request-derived list still reports; the check must be on the same variable; a reassignment of that variable after the check or helper call reports again); migration files (migrations/<digit>* and alembic/versions/) are skipped, other files under a migrations/ directory are still checked. Remaining limits - the variable form follows one assignment or += in the same function, not a value built in a helper or across files, and % / .format() / concatenation operands are not checked for constants.
+  metadata:
+    cwe: "CWE-89"
   patterns:
   - pattern-either:
     - patterns:
@@ -1428,6 +1461,8 @@ rules:
   languages: [python]
   severity: ERROR
   message: An auth guard returns True when no token or credential is present, so an unauthenticated request passes (CWE-306, CWE-636). Deny when the credential is missing.
+  metadata:
+    cwe: "CWE-306"
   patterns:
   - pattern-either:
     - pattern: |
