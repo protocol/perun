@@ -162,6 +162,26 @@ before=$(missing); rows=$(REVIEW_OFFLINE=1 run); after=$(missing)
 chk $? "a partial clone is not filled by the map; it is not-checked ($before missing before, $after after)"
 cd "$T/r"
 
+# a Fastify root hook is a lead, not proof: old routes under it stay quiet, a new writing route gives one auth-unproven row
+mkdir -p "$T/hook/src"; cd "$T/hook"; g init -q .
+cat >src/app.ts <<'TS'
+import Fastify from "fastify";
+import routes from "./routes";
+
+const app = Fastify();
+
+app.addHook("onRequest", async (req, reply) => reply.code(401).send());
+
+app.register(routes);
+TS
+printf 'export default async function routes(app) {\n  app.post("/a", async () => ({ ok: true }));\n  app.delete("/b", async () => ({ ok: true }));\n}\n' >src/routes.ts
+save base
+echo 'export const unrelated = 1;' >src/util.ts; save unrelated
+rows=$(run); [ -z "$rows" ]; chk $? "old routes under a root hook give no row"; ! grep -q Traceback "$T/err"; chk $? "the hook diff ran"
+sed -i.bak 's|^}$|  app.post("/c", async () => ({ ok: true }));\n}|' src/routes.ts; mv src/routes.ts.bak "$T/routes.bak"; save new-hooked-route
+rows=$(run); [ "$rows" = "$(row src/routes.ts '"/c"' auth-unproven)" ]; chk $? "a new writing route under a root hook gives one auth-unproven row"
+cd "$T/r"
+
 mkdir "$T/s"; cp -R "$SK/." "$T/s/"
 cat >"$T/s/route_auth_map.py" <<'PY'
 import sys
