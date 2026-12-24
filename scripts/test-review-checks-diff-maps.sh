@@ -180,6 +180,9 @@ echo 'export const unrelated = 1;' >src/util.ts; save unrelated
 rows=$(run); [ -z "$rows" ]; chk $? "old routes under a root hook give no row"; ! grep -q Traceback "$T/err"; chk $? "the hook diff ran"
 sed -i.bak 's|^}$|  app.post("/c", async () => ({ ok: true }));\n}|' src/routes.ts; mv src/routes.ts.bak "$T/routes.bak"; save new-hooked-route
 rows=$(run); [ "$rows" = "$(row src/routes.ts '"/c"' auth-unproven)" ]; chk $? "a new writing route under a root hook gives one auth-unproven row"
+sed -i.bak 's|"/a", async|"/a", { preHandler: verifyThing }, async|' src/routes.ts; mv src/routes.ts.bak "$T/routes2.bak"; save weak-check-under-the-hook
+sed -i.bak '/addHook/d' src/app.ts; mv src/app.ts.bak "$T/app.bak"; save hook-taken-off
+rows=$(run); grep -qF "$(row src/routes.ts '"/a"' auth-unproven)" <<<"$rows"; chk $? "a hook taken off a route leaves its unproven check as a new lead"
 cd "$T/r"
 
 mkdir "$T/s"; cp -R "$SK/." "$T/s/"

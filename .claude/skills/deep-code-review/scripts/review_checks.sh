@@ -1719,14 +1719,14 @@ os.makedirs(dest, exist_ok=True)
 PY
 }
 # mdelta MERGEBASE: print the map output in $td/headrows without the routes the merge-base already lists in $out; every other line passes through.
-# A route is its file (a git rename followed), severity, method, path and, where its line names one, the router object. Rows are counted per
+# A route is its file (a git rename followed), severity, method, path, whether it rests on a root hook and, where its line names one, the router object. Rows are counted per
 # route: all of them are dropped only when HEAD has no more than the base. Line numbers and line text are never paired. A row that names no
 # single route (UNJUDGED, several handlers in one row) is always kept.
 # ponytail: a route removed and another with the same file, method, path and router object added in the same diff counts as the old one.
 mdelta() { GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none python3 -I - "$td/headrows" "$out" "$td/head" "$td/base" "$1" <<'PY'
 import collections, os, re, subprocess, sys
 head_out, base_out, head, base, mb = sys.argv[1:]
-ROW = re.compile(r"^(.+):([0-9]+): (HIGH|MED): (\S+) (.*?) auth=\S+(?:; behind imported wrapper (\S+), .*|;.*)?$")
+ROW = re.compile(r"^(.+):([0-9]+): (HIGH|MED): (\S+) (.*?) auth=(?=(root-hook;)?)\S+(?:; behind imported wrapper (\S+), .*|;.*)?$")
 ROUTER = re.compile(r"(?<![\w$])([\w$]+)\s*\.\s*(?:get|post|put|patch|delete|all|route)\s*[<(]")
 st = subprocess.run(["git", "diff", "--name-status", "-z", "-M", mb, "HEAD"], check=True, capture_output=True).stdout.decode("utf-8", "replace").split("\0")
 renamed, i = {}, 0
@@ -1747,7 +1747,7 @@ def read(f):
 def routes(lines, root, names):
     for line in lines:
         m = ROW.match(line)
-        yield line, m and (names.get(m[1], m[1]), m[3], m[4], m[5], m[6], router(root, m[1], int(m[2])))
+        yield line, m and (names.get(m[1], m[1]), m[3], m[4], m[5], m[6], m[7], router(root, m[1], int(m[2])))
 old = collections.Counter(k for _, k in routes(read(base_out), base, renamed) if k)
 here = list(routes(read(head_out), head, {}))
 new = collections.Counter(k for _, k in here if k)
