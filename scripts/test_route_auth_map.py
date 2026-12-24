@@ -1318,10 +1318,14 @@ GOLD += [
 # Fastify root hooks: `app.addHook("onRequest", ...)` on a `Fastify()` receiver whose handler can refuse (or names an identity check) covers, as `auth=root-hook`, what the hook file
 # wires onto that receiver after the hook: the files it imports AND passes to `register(` or calls with the instance first, and its own non-GET routes, less the paths the hook
 # text exempts or scopes. Scenarios live under rh/<name>/.
+HOOKWHY = "; its only sign-in evidence is a Fastify root hook whose conditions this scan does not evaluate: read each addHook once"
+
+
 def rts(path, routes, fn="routes"):
     """One POST route per (route, expected auth) in the file path, and the GOLD rows for them."""
     FX[path] = "export default async function %s(app) {\n" % fn + "".join('  app.post("%s", async () => ({ ok: true }));\n' % r for r, _ in routes) + "}\n"
-    GOLD.extend((path, '"%s"' % r, "%s: POST %s auth=%s" % ("HIGH" if a == "none" else "INFO", r, a)) for r, a in routes)
+    GOLD.extend((path, '"%s"' % r, "%s: POST %s auth=%s" % ("HIGH" if a == "none" else "MED", r, a + HOOKWHY) if a == "root-hook" else
+                 "%s: POST %s auth=%s" % ("HIGH" if a == "none" else "INFO", r, a)) for r, a in routes)
 
 
 RH = 'import Fastify from "fastify";\nimport routes from "./routes";\n\nconst app = Fastify();\n\n'
@@ -1334,6 +1338,9 @@ def rh(name, hook, *routes, head=RH, tail="\napp.register(routes);\n"):
 
 
 HK = 'app.addHook("onRequest", async (req, reply) => reply.code(401).send());\n'
+rh("read", HK)  # a GET under a root hook stays INFO
+FX["rh/read/routes.ts"] = 'export default async function routes(app) {\n  app.get("/acme-api/read", async () => ({ ok: true }));\n}\n'
+GOLD.append(("rh/read/routes.ts", '"/acme-api/read"', "INFO: GET /acme-api/read auth=root-hook"))
 rh("scope", 'const quiet = !process.env.DEBUG;\n\napp.addHook("onRequest", async (req, reply) => {\n  if (req.url.startsWith("/acme-api/admin") && !req.user) return reply.code(403).send();\n});\n',
    ("/acme-api/admin/users", "root-hook"), ("/acme-api/admin", "root-hook"), ("/acme-api/administrator", "none"), ("/acme-api/widgets", "none"))  # a refusing `if` names a path: that is the hook's scope
 rh("identity", 'app.addHook("preValidation", async (req, reply) => {\n  if (req.url.startsWith("/acme-api/priv")) {\n    await app.authenticate(req, reply);\n  }\n});\n',
@@ -1420,13 +1427,13 @@ for n in ("orphan", "unused", "side"):  # never imported / imported, never regis
 GOLD += [
     ("rh/main/app.ts", '"/acme-api/ping"', "INFO: GET /acme-api/ping auth=none"),  # a GET of the hook's own file keeps its own evidence (INFO either way)
     ("rh/main/app.ts", '"/acme-api/early"', "INFO: GET /acme-api/early auth=none"),
-    ("rh/main/routes/widgets.ts", 'app.post("/acme-api/early"', "INFO: POST /acme-api/early auth=root-hook"),  # a route registration before the hook is no exemption either
-    ("rh/main/routes/widgets.ts", '>("/acme-api/widgets/:id"', "INFO: POST /acme-api/widgets/:id auth=root-hook"),
-    ("rh/main/routes/widgets.ts", 'app.delete("/acme-api/widgets/:id"', "INFO: DELETE /acme-api/widgets/:id auth=root-hook"),
+    ("rh/main/routes/widgets.ts", 'app.post("/acme-api/early"', "MED: POST /acme-api/early auth=root-hook" + HOOKWHY),  # a route registration before the hook is no exemption either
+    ("rh/main/routes/widgets.ts", '>("/acme-api/widgets/:id"', "MED: POST /acme-api/widgets/:id auth=root-hook" + HOOKWHY),
+    ("rh/main/routes/widgets.ts", 'app.delete("/acme-api/widgets/:id"', "MED: DELETE /acme-api/widgets/:id auth=root-hook" + HOOKWHY),
     ("rh/main/routes/widgets.ts", '"/acme-api/health"', "HIGH: POST /acme-api/health auth=none"),  # exempt by the hook's text
     ("rh/main/routes/widgets.ts", '"/acme-api/health/check"', "HIGH: POST /acme-api/health/check auth=none"),  # and what is under it
     ("rh/main/routes/widgets.ts", '"/acme-api/healthz"', "HIGH: POST /acme-api/healthz auth=none"),  # `startsWith` is a raw string prefix: the hook lets a longer name through too
-    ("rh/main/routes/widgets.ts", '"/acme-api/ping"', "INFO: POST /acme-api/ping auth=root-hook"),  # a route registration is no exemption
+    ("rh/main/routes/widgets.ts", '"/acme-api/ping"', "MED: POST /acme-api/ping auth=root-hook" + HOOKWHY),  # a route registration is no exemption
     ("rh/main/routes/widgets.ts", 'app.post("/"', "HIGH: POST / auth=none"),  # the exempt "/" is the root only
     ("rh/main/routes/widgets.ts", '"/acme-api/own"', "INFO: POST /acme-api/own auth=authenticate"),  # a route's own evidence comes first
 ]
@@ -1539,7 +1546,8 @@ def variant(d, files, rows, edits=(), flip=None):
     FX.update(("rh/%s/%s" % (d, f), text if f == first else t) for f, t in files.items())
     for f, marker, row, auth in rows:
         a = (flip or {}).get(row, auth)
-        GOLD.append(("rh/%s/%s" % (d, f), marker, "%s: %s auth=%s" % ("HIGH" if a == "none" else "INFO", row, a)))
+        GOLD.append(("rh/%s/%s" % (d, f), marker, "%s: %s auth=%s" % ("HIGH" if a == "none" else "MED", row, a + HOOKWHY) if a == "root-hook" else
+                     "%s: %s auth=%s" % ("HIGH" if a == "none" else "INFO", row, a)))
 
 
 HOT = dict.fromkeys(("POST /acme-api/widgets", "POST /acme-api/widgets/:id/archive", "PUT /acme-api/gadgets/:id"), "none")  # Fixture A's root-hook rows, all open
@@ -1599,11 +1607,11 @@ FX["api/named-ref.ts"] = 'import Fastify from "fastify";\n\nconst app = Fastify(
 FX["api/short-hook.ts"] = 'import Fastify from "fastify";\n\nconst app = Fastify();\napp.addHook("onRequest");\napp.post("/acme-api/shorthook", async () => ({ ok: true }));\n'
 GOLD += [
     ("api/short-hook.ts", '"/acme-api/shorthook"', "HIGH: POST /acme-api/shorthook auth=none"),  # a hook call with no handler in a file that holds a route is no evidence
-    ("rh/enc/app.ts", '"/acme-api/inside"', "INFO: POST /acme-api/inside auth=root-hook"),  # a hook in a plugin function covers what follows it in that function
+    ("rh/enc/app.ts", '"/acme-api/inside"', "MED: POST /acme-api/inside auth=root-hook" + HOOKWHY),  # a hook in a plugin function covers what follows it in that function
     ("rh/enc/app.ts", '"/acme-api/outside"', "HIGH: POST /acme-api/outside auth=none"),  # and nothing after it
-    ("rh/recv/app.ts", '"/acme-api/mine"', "INFO: POST /acme-api/mine auth=root-hook"),  # a hook covers the routes of its own receiver
+    ("rh/recv/app.ts", '"/acme-api/mine"', "MED: POST /acme-api/mine auth=root-hook" + HOOKWHY),  # a hook covers the routes of its own receiver
     ("rh/recv/app.ts", '"/acme-api/theirs"', "HIGH: POST /acme-api/theirs auth=none"),  # and of no other instance
-    ("rh/reqfy/app.ts", '"/acme-api/req"', "INFO: POST /acme-api/req auth=root-hook"),  # `require("fastify")()` binds a Fastify instance too
+    ("rh/reqfy/app.ts", '"/acme-api/req"', "MED: POST /acme-api/req auth=root-hook" + HOOKWHY),  # `require("fastify")()` binds a Fastify instance too
     ("api/legacy-hook.ts", '"/acme-api/plugged"', "INFO: POST /acme-api/plugged auth=authenticate"),  # a hook on a receiver no `Fastify()` call binds keeps the by-name rule
     ("api/named-ref.ts", '"/acme-api/named"', "INFO: POST /acme-api/named auth=requireAuth"),  # so does a named guard on a `Fastify()` receiver
 ]
@@ -1668,6 +1676,8 @@ GOLD += [("nest/body.controller.ts", "@Post('run')", "HIGH: POST /nb/run auth=no
 
 
 MUTANTS = [
+    # root hook: only a mutating route is a lead
+    ('r[4] == "root-hook" and mutates', 'r[4] == "root-hook"'), ('r[4] == "root-hook" and mutates', 'mutates'),
     # header: the sibling import must work under -I and leave no bytecode beside the script
     ("sys.dont_write_bytecode = True", "sys.dont_write_bytecode = False"),
     ("sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))", "pass"),
@@ -2076,10 +2086,10 @@ MUTANTS = [
     (' and (r[0], r[1]) not in FWDROWS)', ')'),
     ("    NESTSAFE.clear(); FWDROWS.clear(); HELPER.clear(); IDREAD.clear(); MWWEAK.clear()\n", ""),
     ('r[4] == "presence-check" and', 'r[4] != "x" and'),
-    ('(r[4] == "none" or r[4] == "presence-check" and (r[0], r[1]) not in FWDROWS) and any(x != "GET" and (x not in ("HEAD", "OPTIONS") or (r[0], r[1]) not in NESTSAFE) for x in r[2].split("|"))', 'r[4] != "public" and any(x != "GET" for x in r[2].split("|"))'),
-    ('(r[4] == "none" or r[4] == "presence-check" and (r[0], r[1]) not in FWDROWS) and any(x != "GET" and (x not in ("HEAD", "OPTIONS") or (r[0], r[1]) not in NESTSAFE) for x in r[2].split("|"))', 'r[4] == "none" and all(x != "GET" for x in r[2].split("|"))'),
-    ('(r[4] == "none" or r[4] == "presence-check" and (r[0], r[1]) not in FWDROWS) and any(x != "GET" and (x not in ("HEAD", "OPTIONS") or (r[0], r[1]) not in NESTSAFE) for x in r[2].split("|"))', 'r[4] == "none" and any(x == "POST" for x in r[2].split("|"))'),
-    ('(r[4] == "none" or r[4] == "presence-check" and (r[0], r[1]) not in FWDROWS) and any(x != "GET" and (x not in ("HEAD", "OPTIONS") or (r[0], r[1]) not in NESTSAFE) for x in r[2].split("|"))', 'any(x != "GET" for x in r[2].split("|"))'),
+    ('(r[4] == "none" or r[4] == "presence-check" and (r[0], r[1]) not in FWDROWS) and mutates', 'r[4] != "public" and any(x != "GET" for x in r[2].split("|"))'),
+    ('(r[4] == "none" or r[4] == "presence-check" and (r[0], r[1]) not in FWDROWS) and mutates', 'r[4] == "none" and all(x != "GET" for x in r[2].split("|"))'),
+    ('(r[4] == "none" or r[4] == "presence-check" and (r[0], r[1]) not in FWDROWS) and mutates', 'r[4] == "none" and any(x == "POST" for x in r[2].split("|"))'),
+    ('(r[4] == "none" or r[4] == "presence-check" and (r[0], r[1]) not in FWDROWS) and mutates', 'any(x != "GET" for x in r[2].split("|"))'),
     ('"%s: %s %s auth=%s" % (sev, r[2], r[3], r[4])', '("%s: %s %s auth=%s" % (sev, r[2], r[3], r[4]))[:-1]'),
 ]
 
@@ -2129,7 +2139,7 @@ class RouteAuthMap(unittest.TestCase):
         cls.fx = Path(cls.td.name) / "fx"
         write(cls.fx, FX)
         os.symlink("missing-target.js", cls.fx / "broken.js")  # a file that cannot be read must be skipped, not crash the scan
-        cls.res = run(SCRIPT, cls.fx)
+        cls.res = run(SCRIPT, cls.fx, "--each")  # one row per handler; the grouped form is pinned by test_root_hook_writes_are_a_lead
         cls.gold = golden()
 
     def test_rows_match_golden(self):
@@ -2138,6 +2148,19 @@ class RouteAuthMap(unittest.TestCase):
         self.assertEqual(sorted(rows), sorted(self.gold))
         keys = [(r.split(":")[0], int(r.split(":")[1])) for r in rows]
         self.assertEqual(keys, sorted(keys), "rows are ordered by (path, line)")
+
+    def test_root_hook_writes_are_a_lead(self):
+        with tempfile.TemporaryDirectory() as t:
+            write(t, {"app.ts": RH + HK + "\napp.register(routes);\n", "routes.ts": "export default async function routes(app) {\n" +
+                      "".join('  app.%s("/%s", async () => ({ ok: true }));\n' % x for x in (("post", "a"), ("delete", "b"), ("get", "c"))) + "}\n"})
+            get = "routes.ts:4: INFO: GET /c auth=root-hook"
+            rows, j = split(run(SCRIPT, t))
+            self.assertEqual(rows, ["routes.ts:2: MED: 2 handlers whose only sign-in evidence is a Fastify root hook, whose conditions this scan does not evaluate: "
+                                    "read each addHook once (first: routes.ts:2, routes.ts:3)", get])
+            self.assertEqual(j["high"], 0)
+            rows, j = split(run(SCRIPT, t, "--each"))
+            self.assertEqual(rows, ["routes.ts:2: MED: POST /a auth=root-hook" + HOOKWHY, "routes.ts:3: MED: DELETE /b auth=root-hook" + HOOKWHY, get])
+            self.assertEqual(j["high"], 0)
 
     def test_json_summary_and_stderr(self):
         _, j = split(self.res)
@@ -2202,7 +2225,7 @@ class RouteAuthMap(unittest.TestCase):
 
             r = subprocess.run(["bash", str(RC), "--full", "--repo", str(repo("g", FX))], capture_output=True, text=True, env=env)
             every = [x for x in json.loads(r.stdout) if x["tool"] == "route-auth"]
-            self.assertEqual([x["message"][:5] for x in every if x["rule"] == "auth-unproven"], ["lead:"])  # the one unknown-verify fixture
+            self.assertEqual([x["message"][:5] for x in every if x["rule"] == "auth-unproven"], ["lead:", "lead:"])  # the unknown-verify fixture and the one group of root-hook writes
             rows = [x for x in every if x["rule"] != "auth-unproven"]
             want = {g.split(": HIGH: ")[0] + "|" + g.split(": HIGH: ")[1] for g in self.gold if ": HIGH: " in g}
             # --full folds byte-identical copies into one row whose hint names the others ("also: a, b").

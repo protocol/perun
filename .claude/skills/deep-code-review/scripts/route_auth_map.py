@@ -32,7 +32,7 @@ OF AUTHENTICATION: the scan only sees the call shapes listed below.
    does); a path in the condition of a refusing `if` is a scope (`startsWith` scopes the routes under it by path segment, `===` and any other test only that path), and a `!` before it covers nothing. A quoted path anywhere else (a role table the hook reads, a path
    test in a refusing `if` after the first refusal) says nothing, and a route-registration literal never counts. A bare return before the first refusal under a condition that is no path test and no
    identity check (`if (req.headers["x-preview"]) return;`) is a bypass: the hook covers nothing. The `prefix` option of the register call is put before the route when such a path is judged); else `none`.
-3. SEV: HIGH when auth is none (or presence-check with no Authorization/Bearer credential forwarded in the handler) and the handler mutates (any method but GET; ANY and ACTION count as mutating), else INFO. MED (a lead, not proof): the only evidence is a verify* call or NestJS guard whose name says nothing about identity, or a GET with no sign-in evidence that reads a record by a request id (see Names below). A handler with no other evidence that reads the caller's cookie/header and forwards it as Authorization/Bearer reads `auth=forwarded` (INFO); a Bearer built from a server secret stays `none`.
+3. SEV: HIGH when auth is none (or presence-check with no Authorization/Bearer credential forwarded in the handler) and the handler mutates (any method but GET; ANY and ACTION count as mutating), else INFO. MED (a lead, not proof): the only evidence is a verify* call or NestJS guard whose name says nothing about identity, or a GET with no sign-in evidence that reads a record by a request id (see Names below), or a mutating handler reading `auth=root-hook` (the hook's conditions are not evaluated). A handler with no other evidence that reads the caller's cookie/header and forwards it as Authorization/Bearer reads `auth=forwarded` (INFO); a Bearer built from a server secret stays `none`.
 
 Known limits (NOT covered, so silence proves nothing): auth applied at a mount in another file (`app.use("/api", authedRouter)`) reads none;
 a middleware's path rules are read only as quoted `/path` literals: any such literal in the file (an allow-list array or Set, a Clerk-style `createRouteMatcher([...])`
@@ -54,7 +54,7 @@ pages/api handler can be over-flagged; not handled (the frameworks in FRAMEWORKS
 (`new Elysia().get(...)`) or split from their receiver by whitespace, `app.on(...)`, a call with a spread argument
 (`app.post("/x", ...guards, h)`), wrapped action consts (`export const a = wrap(async ...)`), template or computed route
 paths, `.all("/x/*", guard)` as a gate (it reads as an ANY route). A type-argument list is read only when its angle brackets balance within 2000 characters with no `;`, `&&` or `||` outside
-brackets and a `(` follows, so a list that breaks that reads as no route. A `root-hook` row is only as good as the text scan: conditions are not evaluated (a method
+brackets and a `(` follows, so a list that breaks that reads as no route. A `root-hook` row is only as good as the text scan, so a mutating one is a MED lead: conditions are not evaluated (a method
 test, a regex or computed path test, a scope held in a variable, an `endsWith`, `includes` or `slice(0, n) ===` test read as a prefix test when it exempts and as the path itself when it scopes, a per-route opt-out inside the hook, or a bypass OR-ed with a path test still reads `root-hook`,
 and a path rule that is no `if` condition (a ternary, an `&&` chain, a `switch` `case`) is not read at all, so a route it exempts reads `root-hook`), a `!` before a scope path in a refusing
 `if`, or before a path test that is OR-ed or AND-ed with anything else, makes the hook cover nothing (which side is open is unknown), a bare return after the first refusal is not checked as a
@@ -1714,7 +1714,9 @@ def main(argv):
     out, groups, text = [], {}, []
     for r in rows:
         h = HELPER.get(r[:3])
-        sev = "MED" if h and h[0] != "wrapper" else "HIGH" if (r[4] == "none" or r[4] == "presence-check" and (r[0], r[1]) not in FWDROWS) and any(x != "GET" and (x not in ("HEAD", "OPTIONS") or (r[0], r[1]) not in NESTSAFE) for x in r[2].split("|")) else "MED" if r[:3] in IDREAD else "INFO"
+        mutates = any(x != "GET" and (x not in ("HEAD", "OPTIONS") or (r[0], r[1]) not in NESTSAFE) for x in r[2].split("|"))
+        if r[4] == "root-hook" and mutates: h = ("hook", "root-hook")  # the hook's conditions are not evaluated: a lead, set here so GETs and wrappers are untouched
+        sev = "MED" if h and h[0] != "wrapper" else "HIGH" if (r[4] == "none" or r[4] == "presence-check" and (r[0], r[1]) not in FWDROWS) and mutates else "MED" if r[:3] in IDREAD else "INFO"
         out.append((r, sev))
         key = h or (("read", r[0]) if sev == "MED" else None)
         if key: groups.setdefault((*key, *r[:4]) if "--each" in argv else key, []).append((r, sev))
@@ -1723,9 +1725,11 @@ def main(argv):
         sev = next(s for s in ("HIGH", "MED", "INFO") if any(y == s for _, y in g))
         r, n, first = g[0][0], len(g), ", ".join("%s:%d" % x[:2] for x, _ in g[:3])
         why = ("behind imported wrapper %s, not followed: check it once" % name if kind == "wrapper" else
+               "its only sign-in evidence is a Fastify root hook whose conditions this scan does not evaluate: read each addHook once" if kind == "hook" else
                "a name that says nothing about who calls: check it once" if kind != "read" else
                "no sign-in evidence, reads a record by a request id: check who may read it")
         if n == 1: msg = "%s %s auth=%s; %s" % (r[2], r[3], r[4], why)
+        elif kind == "hook": msg = "%d handlers whose only sign-in evidence is a Fastify root hook, whose conditions this scan does not evaluate: read each addHook once (first: %s)" % (n, first)
         elif kind == "wrapper": msg = "%d handlers %s (first: %s)" % (n, why, first)
         elif kind == "read": msg = "%d GET handlers with no sign-in evidence read a record by a request id (first GET %s): check who may read it (first: %s)" % (n, r[3], first)
         else: msg = "%d handlers whose only %s is %s, %s (first: %s)" % (n, "guard" if kind == "guard" else "sign-in evidence", name if kind == "guard" or "(" in name else "a call to " + name, why, first)
