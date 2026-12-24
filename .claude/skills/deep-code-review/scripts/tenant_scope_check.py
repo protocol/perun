@@ -240,9 +240,13 @@ def scan(root):
 def main(argv):
     if len(argv) != 2 or not os.path.isdir(argv[1]):
         print("usage: tenant_scope_check.py DIR", file=sys.stderr); return 2
+    # Imported here: header_config imports this module at load. `python3 -I` drops this dir from sys.path, and no __pycache__ is left behind.
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from header_config import relpath  # noqa: E402
     found, tm, files, variable = scan(argv[1])
     print(f"heuristic; scanned {files} server files", file=sys.stderr)
-    for p, l, s, msg in found: print(f"{p}:{l}: {s}: {msg}")
+    for p, l, s, msg in found: print(f"{relpath(os.path.join(argv[1], p), argv[1])}:{l}: {s}: {msg}")  # one row per line, whatever the name holds
     if variable: print(f"{variable} list calls on tenant models have a where built elsewhere (variable or spread): not judged")
     print(json.dumps({"tool": "tenant_scope_check", "tenant_models": tm, "server_files": files,
                       "high": sum(f[2] == "HIGH" for f in found), "med": sum(f[2] == "MED" for f in found),

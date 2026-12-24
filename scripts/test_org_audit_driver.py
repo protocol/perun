@@ -93,6 +93,8 @@ def page_tests(t):
     open(os.path.join(empty, "summary-20260101.tsv"), "w").write("<html>\nnot found\n")
     r = sh(sys.executable, D, "--page", "--out", empty)
     check(r.returncode == 2 and "is not a summary" in r.stderr and not os.path.exists(os.path.join(empty, "PAGE.md")), f"damaged summary: {r.stderr}")
+    page = M.render(folder(t, "own", ok=[nc("own-files")]))
+    check("| `acme/ok` | checked fully |" in page and "Every check that applied ran." in page and "own-files" not in page, page)
     page = M.render(folder(t, "clean", ok=[]))
     check(page.startswith("**1 repository: 1 checked fully, 0 partly, 0 not at all. 0 findings rated critical or high, in 0 repositories.** 0 findings have no rating."), page)
     check("| `acme/ok` | checked fully | 0 | 0 | 0 | 0 | 0 | 0 |" in page and "Every check that applied ran." in page, page)
@@ -263,6 +265,9 @@ def main():
         open(nco, "w").write('#!/usr/bin/env bash\necho \'[{"rule":"not-checked","message":"m","tool":"t"}]\'\n')
         _, _, rows = drive(t, "acme/solo\n", dict(env, ORG_AUDIT_REVIEW_CHECKS=nco), "l")
         check(rows["acme/solo"][2:] == ["0", "t (m)"], f"not-checked row counted as a finding: {rows['acme/solo']}")
+        open(off, "w").write('#!/usr/bin/env bash\necho \'[{"file":"","line":0,"rule":"not-checked","message":"2 file(s) left out","tool":"own-files"}]\'\n')
+        r, _, rows = drive(t, "acme/solo\n", dict(env, ORG_AUDIT_REVIEW_CHECKS=off), "m")
+        check(rows["acme/solo"][1] == "OK" and "own-files" not in r.stdout, f"own-files listed as NOT CHECKED: {r.stdout}")
     print(f"Tests: {N[0]}/{N[0]}")
 
 

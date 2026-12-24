@@ -29,6 +29,10 @@ import os
 import re
 import sys
 
+sys.dont_write_bytecode = True  # `python3 -I` drops this dir from sys.path: add it for the sibling import and leave no __pycache__ behind
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from header_config import relpath  # noqa: E402
+
 SKIP_SEG = {"test", "tests", "__tests__", "fixtures", "fixture", "mocks", "mock", "__mocks__", "e2e", "node_modules", "dist", "build",
             ".git", "venv", ".venv", "__pycache__", "site-packages", "migrations", "vendor"}
 JS_EXT, PY_EXT = (".js", ".jsx", ".ts", ".mjs", ".cjs"), (".py",)
@@ -396,8 +400,8 @@ def main(argv):
         print("usage: ownership_sibling_check.py PATH...", file=sys.stderr); return 2
     seen, n, c = set(), 0, 0
     for f in files_of(argv[1:]):
-        rel = os.path.relpath(f)
-        if rel.startswith(".."): rel = os.path.abspath(f)
+        rel = relpath(f, ".")  # control characters become `?`: one row per line, whatever the name holds
+        if rel.startswith(".."): rel = "/" + relpath(f, "/")
         if f in seen: continue
         seen.add(f)
         try: out = list(scan_file(f, rel))

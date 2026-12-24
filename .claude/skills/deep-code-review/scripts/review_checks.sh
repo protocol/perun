@@ -20,7 +20,7 @@
 # Tool hub: zizmor, actionlint, bandit, ruff-security (ruff check --select S), gosec, govulncheck, grype, syft (SBOM inventory, counted not scored), checkov, hadolint, kube-linter, kube-score, kubescape (NSA and CIS frameworks, local artifacts only), tflint, tfsec (Terraform, SARIF, no module download), ansible-lint (Ansible, offline, SARIF), pmd (Java security ruleset, offline, SARIF) and solhint (Solidity, built-in recommended rules only, SARIF), slither (Solidity, SARIF, forced plain solc, needs solc on PATH, never a project build), scorecard (local, four offline checks, whole repo), staticcheck (Go, offline), cargo-deny and cargo-audit (Rust, offline, local advisory DB only), brakeman, mobsfscan (Android/iOS source), psalm (PHP taint, local psalm.xml only), detect-secrets (changed files, no baseline, no verification, values never printed), njsscan (Node.js), sobelow (Elixir Phoenix, local source, no update check), flawfinder, cppcheck (C/C++, no build) and devskim (multi-language), eslint-security (the project's own local eslint only), kics (IaC), retire (retire.js: vulnerable vendored JS libraries, local advisory repo only), licensee (license inventory, counted not scored), cosign (verify-blob offline against a repo cosign.pub) (skillspector: SKILL.md, static --no-llm, SARIF; mcp-scanner and snyk-agent-scan are unverified, skipped) run from one registry
 # (`hub=`); a matching changed file with the tool missing prints "NOT CHECKED: <tool> (install: <hint>)" on stderr, never a silent clean.
 # Built-in, always on, no install: invisible_chars.py flags NUL/C0 control characters and bidi/zero-width/tag characters in changed text files (tool `invisible-chars`, with line and col;
-# rows under fixture/test paths carry `[likely-fixture]`; third_party/, Pods/, bower_components/ and *.min.js are skipped; a `not-checked` row is unchecked surface).
+# rows under fixture/test paths carry `[likely-fixture]`; third_party/, Pods/, bower_components/ and *.min.js are skipped; a `not-checked` row is unchecked surface). Perun's own installed files are left out and counted in one `own-files` `not-checked` row.
 # Built-in too: committed_personal_data.py counts the distinct non-reserved email addresses in each changed file (third_party/, Pods/, bower_components/ and *.min.js are skipped, as for invisible-chars), binary data included,
 # and reports a file with 10 or more (tool `committed-data`, rule `email-addresses`; the row carries counts only, never an address or domain, and starts `likely fixture:` for a test path whose addresses are mostly placeholder-style or on reserved domains). Addresses spread thin are summed over the files that stay below 10: 50 or more
 # distinct give one `email-addresses` row with the path `.`. `not-checked` = unreadable, over the 32 MiB read cap, or, under the threshold, a file in a format whose pages can hide addresses (parquet, arrow, orc, zip, gzip,
@@ -106,6 +106,44 @@ XRE='(^|/)(node_modules|\.claude/worktrees|vendor|dist|build|\.git|\.venv|venv|t
 # unborn HEAD (empty repo): no files, the "0 files" line below says so
 if [ "$wr" = 1 ]; then all=; git rev-parse --verify -q HEAD >/dev/null && all=$(git -c core.quotePath=false diff --name-only --diff-filter=ACMR "$base" HEAD); else all=$(git -c core.quotePath=false diff --name-only --diff-filter=ACMR "$base"...HEAD); fi
 files=$(printf '%s\n' "$all" | grep -Ev "$XRE" || true)
+# Perun's own installed files are left out, decided by content alone: a file under <host>/skills/ that is byte-identical to the same file of the
+# Perun copy running this script. No project marker, ignore file or folder name switches a check off. An installed copy shares its skills/ folder
+# with files Perun never shipped, so only a file that the installer's record (.claude/.perun-install.json) lists with this very hash is Perun's own;
+# without a readable record, or with one that git does not list as an untracked file of this project, nothing is left out: the installer keeps its
+# record out of git, so a tracked one (in any spelling, or behind a link) came with a commit, maybe of the branch under review. A source checkout or plugin outside the scanned repo holds only Perun's files and needs no record.
+# Perun's own repository is read in full. $td/own feeds the closing step, which drops whole-tree analyzers' rows and counts the files.
+: >"$td/own"
+if ! { [ -f install.sh ] && [ -f .claude-plugin/plugin.json ] && grep -qs '"name": "perun"' .claude-plugin/plugin.json; } && command -v python3 >/dev/null; then
+  git ls-files -z -co -- ':(glob)**/.*/skills/**' | python3 -I -c '
+import filecmp, hashlib, json, os, re, subprocess, sys
+top = os.getcwd(); os.chdir(sys.argv[1]); root = os.getcwd(); os.chdir(top)  # as the system spells them: a shell keeps the letter case that somebody typed
+inside = root.startswith(os.path.join(top, ""))
+home, rec = os.path.dirname(os.path.dirname(root)), {}  # home: the folder that holds .claude/, for every host folder (.agents/skills, ...)
+record = os.path.realpath(os.path.join(home, ".claude", ".perun-install.json"))
+try:
+    if inside and not subprocess.run(["git", "-c", "core.ignorecase=true", "ls-files", "-o", "--", ":(literal)" + record], capture_output=True).stdout: raise OSError("not an untracked file")
+    d = json.load(open(record))
+    rec = {**d.get("files", {}), **{s + "/" + n: h for s, v in d["skills"].items() for n, h in v.items()}}
+except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+    try:
+        if not inside and "\"name\": \"perun\"" in open(os.path.join(home, ".claude-plugin", "plugin.json")).read(): rec = None
+    except (OSError, ValueError): pass
+names = sys.stdin.buffer.read().decode("utf-8", "surrogateescape").split("\0")
+cut = {n[:i] for n in names for i, c in enumerate(n) if not c.isprintable()}  # an analyzer row can cut such a name at that character: the file left over is read
+for p in names:
+    m = re.search(r"(?:^|/)\.(?:claude|cursor|agents|codex|gemini|opencode|github|windsurf|hermes|kiro|cline|roo|factory|qwen|grok)/skills/(.+)$", p)
+    if not m or not p.isprintable() or "\ufffd" in p or p in cut or os.path.islink(p) or not os.path.isfile(p): continue  # the closing step splits at line breaks and replaces bad bytes: such a name could stand for another file
+    rel = m[1]; refs = [os.path.join(root, rel)]
+    if rec is not None and ".claude/skills/" + rel not in rec: continue  # never opened: it can be of any size
+    if rel in ("deep-code-review/references/standards-index.md", "deep-code-review/references/example-review-report.md"):
+        refs.append(os.path.join(root, "..", "..", "docs", os.path.basename(rel)))  # a source checkout: install.sh copies these two from docs/
+    try:  # an unreadable file is not left out; the others still are
+        if not any(os.path.isfile(r) and filecmp.cmp(p, r, shallow=False) for r in refs): continue
+        if rec is not None and rec.get(".claude/skills/" + rel) != hashlib.sha256(open(p, "rb").read()).hexdigest(): continue
+    except OSError: continue
+    sys.stdout.buffer.write((p + "\n").encode("utf-8", "surrogateescape"))
+' "$here/../.." >"$td/own" || : >"$td/own"
+fi
 # Whole-file noise paths for the code scanners only (semgrep, bandit, ruff-security): test doubles and sample data hold deliberately unsafe code. Secret scanners still read them.
 # Whole-repo audits (--full) only: a file in a PR diff is never skipped (a change could hide a vuln there). REVIEW_NOISE_RE replaces the ERE; set it empty to scan these paths too.
 # noise F: true when F is excluded. Every skipped file becomes a not-checked row and a stderr count, never silent.
@@ -113,13 +151,15 @@ NRE=${REVIEW_NOISE_RE-'(^|/)(mocks|fixtures|e2e|__mocks__|testdata)/'}
 noise() { [ "$wr" = 1 ] && [ -n "$NRE" ] && [[ $1 =~ $NRE ]]; }
 # nskip TOOL FILES: report skipped noise files (one per line) as not-checked rows plus a stderr count.
 nskip() { echo "review_checks: $1 skipped $(printf '%s\n' "$2" | grep -c .) file(s) under mocks/, fixtures/, e2e/, __mocks__/ or testdata/ in the --full audit (REVIEW_NOISE_RE): NOT CHECKED" >&2; while IFS= read -r f; do add "$1" "$f" 0 not-checked "noise path excluded by REVIEW_NOISE_RE, not scanned"; done <<<"$2"; }
+# counted before Perun's installed files leave $files: nex is the excluded paths only
+nex=$(( $(printf '%s\n' "$all" | grep -c . || true) - $(printf '%s\n' "$files" | grep -c . || true) )) # grep -c exits 1 at a count of 0, which set -e would turn into a silent exit
+[ ! -s "$td/own" ] || files=$(printf '%s\n' "$files" | LC_ALL=C awk 'NR==FNR {o[$0]; next} !($0 in o)' "$td/own" -)
 # One-per-line copy of $files for exact-line membership tests: grep reads this file, never a pipe (a `printf | grep -q` that matches early
 # SIGPIPEs the writer, and pipefail then drops the match once the list outgrows the pipe buffer).
 printf '%s\n' "$files" >"$td/files"
 # bt=1: batch the per-file scanners (one gitleaks scan, one JSON-validating process) under --full or when the diff exceeds REVIEW_BATCH_MIN files (default 200): per-file gitleaks/jq took 3,875 s/528 s on a 95.7k-file diff.
 bt=$wr; [ "$(grep -c . "$td/files" || true)" -le "${REVIEW_BATCH_MIN:-200}" ] || bt=1
-nex=$(( $(printf '%s\n' "$all" | grep -c . || true) - $(printf '%s\n' "$files" | grep -c . || true) )) # grep -c exits 1 at a count of 0, which set -e would turn into a silent exit
-[ -n "$files" ] || echo "review_checks: 0 files in diff (empty, or only excluded paths); nothing to scan$([ "$full" = 1 ] || echo ' in the tree; the commits since BASE still go to the secret scan')" >&2
+[ -n "$files" ] || echo "review_checks: 0 files in diff (empty, or only excluded paths or Perun's installed files); nothing to scan$([ "$full" = 1 ] || echo ' in the tree; the commits since BASE still go to the secret scan')" >&2
 rc=0
 [ -z "$files" ] || wired+=" gitleaks trufflehog semgrep trivy" # scanners with work this run (any changed file); osv-scanner and the hub add theirs below
 # wiredx: scanners that count toward "wired" but that provision_tools.sh cannot install, so they are never "fixable": shellcheck, ruff/pyflakes, gitleaks-history
@@ -2010,10 +2050,16 @@ r=; for t in $ran; do case " $failed " in *" ${t%%(*} "*) ;; *) r+=" $t" ;; esac
 # Most rows read the working tree but the diff reads commits (sibling-sweep reads HEAD, so for it null is only cautious), so a row in a file whose working copy differs from HEAD (edited, staged or not, or untracked) is flagged null, not a guessed true/false: $td/dirty is `git status --porcelain -z` (an "XY path" entry per file; --no-renames lists both sides of a rename, -uall every untracked file). --no-optional-locks keeps it a pure read: `git diff HEAD` rewrote .git/index for a file that only changed its mtime even with that flag (git 2.50.1). If a git read here fails, "new" is omitted from every row and stderr says so.
 # ponytail: ignored untracked files and assume-unchanged/skip-worktree edits are not listed (add --ignored if a row ever needs the first); a file staged different from HEAD but reverted in the working tree is listed too, where null is only cautious.
 ud=; if [ "$wr" = 0 ]; then ud=$td/udiff; { git -c core.quotePath=false diff -U0 --inter-hunk-context=0 -M -a --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ "$base"...HEAD >"$ud" && git --no-optional-locks status --porcelain -z --no-renames -uall >"$td/dirty"; } || { ud=; echo 'review_checks: could not list files that differ from HEAD; "new" omitted' >&2; }; fi
-REVIEW_WR="$wr" REVIEW_HIST="$hist" REVIEW_STATE="${cut:+/dev/null/}$(git rev-parse --git-common-dir)/review-checks-last.json" HERE="$here" python3 -I - "$raw" "$ran" "$missing" "$nex" "$dg" "$w1" "$nice19" "$wired" "$gap" "$wiredx" "$ud" "$td/dirty" <<'PY'
+REVIEW_OWN="$td/own" REVIEW_WR="$wr" REVIEW_HIST="$hist" REVIEW_STATE="${cut:+/dev/null/}$(git rev-parse --git-common-dir)/review-checks-last.json" HERE="$here" python3 -I - "$raw" "$ran" "$missing" "$nex" "$dg" "$w1" "$nice19" "$wired" "$gap" "$wiredx" "$ud" "$td/dirty" <<'PY'
 import functools, json, os, re, shlex, sys, time
 from collections import Counter
 rows = [l.rstrip("\n").split("\t") for l in open(sys.argv[1], encoding="utf-8", errors="replace")]
+own = set(open(os.environ["REVIEW_OWN"], encoding="utf-8", errors="replace").read().split("\n")) - {""}
+if own:  # kept: a history row (about old content), and in a diff review, which also reads the commits, a row about a file whose committed version differs from its working copy
+    differs = {e[3:] for e in open(sys.argv[12], "rb").read().decode("utf-8", "replace").split("\0") if e[:2] != "??"} if sys.argv[11] else set() if os.environ.get("REVIEW_WR") == "1" else own  # no list in a diff review: every row stays
+    gone = own - differs
+    rows = [t for t in rows if t[0] in ("gitleaks-history", "secret-exposure") or len(t) < 2 or not t[1] or os.path.relpath(t[1]) not in gone]
+    rows.append(["own-files", "", "0", "not-checked", f"{len(own)} file(s) in the working tree, ignored ones included, left out: byte-identical to the same file of the running Perun copy; a changed or added file beside them is still checked"])
 if os.environ.get("REVIEW_WR") != "1" and os.environ.get("REVIEW_HIST") != "1":  # diff review: the commit pass adds only what the file scan did not report (same file, rule and secret hash)
     got = {(os.path.normpath(t[1]), t[3], t[5]) for t in rows if t[0] == "gitleaks" and len(t) == 6}
     rows = [t for t in rows if not (t[0] == "gitleaks-history" and len(t) == 6 and (os.path.normpath(t[1]), t[3], t[5]) in got)]
