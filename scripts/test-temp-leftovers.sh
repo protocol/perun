@@ -33,7 +33,7 @@ left=$(ls -A "$T/hub"); [ -z "$left" ] && ok "the hub left nothing in TMPDIR" ||
 printf 'if then\n' >broken.sh; printf '{}\n' >package-lock.json; printf 'module x\n\ngo 1.22\n' >go.mod
 printf 'package x\n\nimport "testing"\n\nfunc FuzzX(f *testing.F) { f.Fuzz(func(t *testing.T, b []byte) {}) }\n' >x_test.go
 git add . && git -c user.email=t@example.com -c user.name=t commit -qm broken
-REAL_GIT=$(command -v git) REAL_PY=$(command -v python3) REAL_DATE=$(command -v date) REAL_SED=$(command -v sed) REAL_MKTEMP=$(command -v mktemp) REAL_CHMOD=$(command -v chmod); export REAL_MKTEMP REAL_CHMOD REAL_GIT REAL_PY REAL_DATE REAL_SED FD_LOG="$T/fd.log" REVIEW_OFFLINE=1 REVIEW_TEST_CMD="python3 $T/ctrl_c.py"
+REAL_GIT=$(command -v git) REAL_PY=$(command -v python3) REAL_DATE=$(command -v date) REAL_SED=$(command -v sed) REAL_MKTEMP=$(command -v "mktemp") REAL_CHMOD=$(command -v chmod); export REAL_MKTEMP REAL_CHMOD REAL_GIT REAL_PY REAL_DATE REAL_SED FD_LOG="$T/fd.log" REVIEW_OFFLINE=1 REVIEW_TEST_CMD="python3 $T/ctrl_c.py"
 rm -f "$T/bin/git" "$T/bin/python3" "$T/bin/date" "$T/bin/sed" "$T/bin/kics"
 # the project's own test: a program that it starts ends on Ctrl-C (a background command of a script ignores it)
 cat >"$T/ctrl_c.py" <<'PY'
