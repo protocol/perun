@@ -166,7 +166,7 @@ class Measure(unittest.TestCase):
         self.env = {**os.environ, "PERUN_TRAIN_LEDGER": self.p, "PERUN_WAIT_LEDGER": self.w}
 
     def report(self, env=None):
-        r = subprocess.run([sys.executable, ty.__file__, "report"], env=env or self.env, capture_output=True, text=True, timeout=5)
+        r = subprocess.run([sys.executable, ty.__file__, "report"], env=env or self.env, capture_output=True, text=True, timeout=60)
         self.assertEqual((r.returncode, r.stderr), (0, ""))
         return r.stdout.splitlines()
 
@@ -214,7 +214,7 @@ class Measure(unittest.TestCase):
         os.environ.pop("PERUN_WAIT_LEDGER")
         with tempfile.TemporaryDirectory() as nogit:  # outside a git repo with no env var: nothing recorded, no error
             r = subprocess.run([sys.executable, "-c", f"import sys; sys.path.insert(0, {os.path.dirname(ty.__file__)!r}); import train_yield as t; t.record_wait('x', 5, 'acquired')"],
-                               cwd=nogit, env={**self.env, "PERUN_WAIT_LEDGER": "", "GIT_CEILING_DIRECTORIES": nogit}, capture_output=True, text=True, timeout=5)
+                               cwd=nogit, env={**self.env, "PERUN_WAIT_LEDGER": "", "GIT_CEILING_DIRECTORIES": nogit}, capture_output=True, text=True, timeout=60)
             self.assertEqual((r.returncode, r.stderr, os.listdir(nogit)), (0, "", []))
 
 

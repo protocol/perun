@@ -245,10 +245,10 @@ class Triggers(unittest.TestCase):
         self.assertEqual(runs(paths, A.Ctx(prs=4, pushes=1, files=hist)), {"pull_request": 2})
 
     def test_hostile_filter_patterns_cannot_hang_the_matcher(self):
-        start = time.time()
+        start = time.process_time()
         for pat in ("**a" * 12 + "b", "a+" * 40 + "b", "[a-z]+" * 40 + "!", "*a" * 30 + "b", "**/" * 30 + "b"):  # regex backtracking bait
             self.assertFalse(A._glob(pat, "a" * 400), pat)
-        self.assertLess(time.time() - start, 2)
+        self.assertLess(time.process_time() - start, 2)
         self.assertTrue(A._glob("[a-z]+" * 3, "abcdef"))
         self.assertFalse(A._glob("[z-a]x", "ax"))  # an invalid class is a literal, never an exception
 

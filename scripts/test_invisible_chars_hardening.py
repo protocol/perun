@@ -143,12 +143,14 @@ class Limits(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             Path(td, "a.txt").write_bytes(ESC.encode())
             Path(td, "stuck").write_text("x")  # a regular file whose open() hangs (a FIFO is now skipped before the open)
-            hang = ("import builtins, sys, time\nsys.path.insert(0, %r)\nimport invisible_chars as ic\no = builtins.open\n"
-                    "def f(p, *a, **k):\n    time.sleep(60) if p == 'stuck' else None\n    return o(p, *a, **k)\nbuiltins.open = f\nsys.exit(ic.main())" % str(SCRIPT))
-            with self.assertRaises(subprocess.TimeoutExpired) as cm:
-                subprocess.run([sys.executable, "-c", hang], cwd=td, input="a.txt\nstuck\n", capture_output=True, text=True, timeout=3)
-        out = cm.exception.stdout
-        self.assertEqual((out.decode() if isinstance(out, bytes) else out), "a.txt\t1\tcontrol-char\tcontrol character U+001B at col 1\n")
+            hang = ("import builtins, os, sys, time\nsys.path.insert(0, %r)\nimport invisible_chars as ic\no = builtins.open\n"
+                    "def f(p, *a, **k):\n    if p == 'stuck':\n        time.sleep(20); os._exit(1)\n    return o(p, *a, **k)\nbuiltins.open = f\nsys.exit(ic.main())" % str(SCRIPT))
+            with subprocess.Popen([sys.executable, "-c", hang], cwd=td, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as p:
+                p.stdin.write("a.txt\nstuck\n")
+                p.stdin.close()
+                out = p.stdout.readline()  # comes at once when the row is flushed; an unflushed row is lost with the child
+                p.kill()
+        self.assertEqual(out, "a.txt\t1\tcontrol-char\tcontrol character U+001B at col 1\n")
 
 
 class Names(unittest.TestCase):

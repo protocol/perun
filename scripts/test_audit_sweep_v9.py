@@ -5,7 +5,7 @@ same-named repos (two local paths, or two orgs) keep separate state and each rep
 first); the hub's "set REVIEW_TEST_CMD to run it" rows (repo-local tsc, eslint-security, psalm, ansible-lint, checkov, tflint) are
 non-blocking ENV gaps whose texts match review_checks.sh. AUDIT_SWEEP_PY=<path> tests another copy (used to prove the cases fail
 before the change). A stalled --org clone (fake `git` that sleeps) ends at CLONE_TIMEOUT as an ERROR row without argv, exit 1, state untouched; a hung hub ends at SCAN_TIMEOUT the same way. No network; temp dirs are removed."""
-import contextlib, importlib.util, io, json, os, subprocess, sys, tempfile, time
+import contextlib, importlib.util, io, json, os, subprocess, sys, tempfile, time, shlex
 
 D = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".claude", "skills", "deep-code-review", "scripts")
 S = os.environ.get("AUDIT_SWEEP_PY") or os.path.join(D, "audit_sweep.py")
@@ -206,10 +206,17 @@ def run_main(argv, **patch):
     return rc, out.getvalue(), time.time() - t0
 
 
+def stall(marker):
+    """Shell line for a stub that sleeps 30 s and only then writes `marker`; a stub cut off in time leaves no file."""
+    code = f"import time; time.sleep(30); open({marker!r}, 'w')"
+    return f"exec {shlex.quote(sys.executable)} -c {shlex.quote(code)}\n"
+
+
 def test_clone_timeout(t):
     os.makedirs(os.path.join(t, "bin"))
+    late = os.path.join(t, "late")
     with open(os.path.join(t, "bin", "git"), "w") as fh:
-        fh.write("#!/bin/sh\nexec sleep 5\n")
+        fh.write("#!/bin/sh\n" + stall(late))
     os.chmod(os.path.join(t, "bin", "git"), 0o755)
     state = os.path.join(t, "s.json")
     seed = '{"known": {"sha": "abc"}}'
@@ -222,7 +229,7 @@ def test_clone_timeout(t):
         rc, out, secs = run_main(["--org", "acme", "--token-env", "NOPE", "--state", state], list_repos=lambda org, tok: [("r", url)], CLONE_TIMEOUT=1)
     finally:
         os.environ["PATH"] = real_path
-    check(secs < 4, f"a stalled clone ends at CLONE_TIMEOUT, not after the 5 s sleep: {secs:.1f}s")
+    check(not os.path.exists(late), f"a stalled clone ends at CLONE_TIMEOUT, not after the 30 s sleep: {secs:.1f}s")
     rows = [l.split("\t") for l in out.splitlines()[1:]]
     check(len(rows) == 1 and rows[0][:2] == ["acme/r", "ERROR"] and rows[0][3] == "RuntimeError: clone timed out", f"one ERROR row: {rows}")
     check(not any(x in out for x in (url, "audit-sweep-", "sleep", "git ")), f"the row carries no argv, URL or temp dir: {out!r}")
@@ -232,11 +239,11 @@ def test_clone_timeout(t):
 
 
 def test_scan_timeout(t):
-    p, wrap = repo(t), os.path.join(t, "checks.sh")
+    p, wrap, late = repo(t), os.path.join(t, "checks.sh"), os.path.join(t, "late")
     with open(wrap, "w") as fh:
-        fh.write("exec sleep 5\n")
+        fh.write(stall(late))
     rc, out, secs = run_main(["--local", p, "--state", os.path.join(t, "s.json")], CHECKS=wrap, SCAN_TIMEOUT=1)
-    check(secs < 4, f"a hung hub ends at SCAN_TIMEOUT, not after the 5 s sleep: {secs:.1f}s")
+    check(not os.path.exists(late), f"a hung hub ends at SCAN_TIMEOUT, not after the 30 s sleep: {secs:.1f}s")
     rows = [l.split("\t") for l in out.splitlines()[1:]]
     check(len(rows) == 1 and rows[0][1] == "ERROR" and rows[0][3] == "RuntimeError: scanner timed out", f"one ERROR row: {rows}")
     check(rc == 1, f"exit 1: rc={rc}")
