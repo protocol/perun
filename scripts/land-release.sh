@@ -23,7 +23,7 @@
 # `publish` ends with one warning line when branches on the remote have no open pull request (never fails the run).
 # It also lists open issues without a milestone (never fails the run).
 # `land-release.sh publish` = `tag` plus a GitHub release (gh release create --verify-tag --latest) whose notes are the
-# CHANGELOG section for the version plus a link to the full CHANGELOG. No-op (exit 0) unless origin/main is at this
+# CHANGELOG section for the version (see release_notes) plus a link to the full CHANGELOG. No-op (exit 0) unless origin/main is at this
 # checkout's version, or when policy `release_every` (.perun/policy.json, default 1) = N and the minor is not a
 # multiple of N. Idempotent: an existing release only gets its notes updated. Never moves a tag: a local or remote
 # tag on another commit is refused. Env also: GH (gh), REPO_URL (changelog link base; default from the remote).
@@ -41,6 +41,43 @@ if [ "$mode" != regen ] && [ -z "${LAND_RELEASE_ANY_IDENTITY:-}" ]; then
   done
 fi
 
+# stdin: one CHANGELOG version section; stdout: the text of the GitHub release. Internal `size-budget-raise:` lines are
+# dropped and equal `### ` headings merged. Text before the first heading stays first and the hidden-cases
+# line last; fenced code is left alone.
+release_notes() {
+  python3 -c '
+import re
+order = {"### Read this first": 0, "### Security": 1, "### Added": 2, "### Changed": 3, "### Fixed": 4}
+groups, cur, fence, last = {"": [[]]}, "", "", []
+for line in open(0, encoding="utf-8").read().split("\n"):
+    m = re.match(r"\s*(`{3,}(?=[^`]*$)|~{3,})", line)
+    if fence:
+        if m and m[1].startswith(fence) and line.strip() == m[1]:
+            fence = ""
+    elif m:
+        fence = m[1]
+    elif re.match(r"size-budget-raise: \S+ \d", line):
+        continue
+    elif line.startswith("**Test on hidden cases:"):  # about the whole release, not the last fragment
+        last.append(line)
+        continue
+    elif line.startswith("### "):
+        cur = line.rstrip()
+        groups.setdefault(cur, []).append([])
+        continue
+    groups[cur][-1].append(line)
+blocks = []
+for head in sorted(groups, key=lambda h: order.get(h, 5) if h else -1):
+    body = ""
+    for chunk in groups[head]:
+        text = "\n".join(chunk).strip("\n")
+        if text:  # a bullet continues the list; anything else needs its own paragraph
+            body += (("\n" if re.match(r"[-*+] ", text) else "\n\n") if body else "") + text
+    blocks.append("\n".join(filter(None, [head, body])))
+with open(1, "w", encoding="utf-8") as out:  # closing reports a failed write (full disk)
+    out.write("\n\n".join(filter(None, blocks + last)) + "\n")
+'
+}
 if [ "$mode" = tag ] || [ "$mode" = publish ]; then
   git fetch -q "$REMOTE" "$BASE_BRANCH"
   ver=$(git show "$REMOTE/$BASE_BRANCH:.claude/skills/deep-code-review/VERSION" | tr -d '[:space:]')
@@ -92,7 +129,7 @@ if [ "$mode" = tag ] || [ "$mode" = publish ]; then
   [ "$mode" = publish ] || exit 0
   notes=$(mktemp "${TMPDIR:-/tmp}/land-notes.XXXXXX"); trap 'rm -f "$notes" "$sf"' EXIT
   # awk-v-ok: $ver is a validated single-line VERSION scalar
-  git show "$REMOTE/$BASE_BRANCH:CHANGELOG.md" | awk -v h="## [$ver]" 'index($0,h)==1{p=1;next} p&&/^## /{p=0} p' >"$notes"
+  git show "$REMOTE/$BASE_BRANCH:CHANGELOG.md" | awk -v h="## [$ver]" 'index($0,h)==1{p=1;next} p&&/^## /{p=0} p' | release_notes >"$notes"
   grep -q '[^[:space:]]' "$notes" || { echo "land-release publish: no CHANGELOG section for $ver" >&2; exit 2; }
   # repo URL from the remote (ssh or https form, REPO_URL overrides); no link when it is not a web remote
   url=${REPO_URL:-$(git remote get-url "$REMOTE" | sed -E 's#^git@([^:]+):#https://\1/#; s#^ssh://git@([^/]+)/#https://\1/#; s#\.git$##')}

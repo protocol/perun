@@ -19,11 +19,15 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+os.environ["TZ"] = "UTC"  # the expected rows are UTC days; the report follows the local calendar
+getattr(time, "tzset", lambda: None)()
 sys.path.insert(0, str(ROOT / ".claude/skills/agentic-ceo/scripts"))
 import token_report as tr  # noqa: E402
 

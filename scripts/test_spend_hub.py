@@ -14,12 +14,16 @@ import shutil
 import stat
 import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
+
+os.environ["TZ"] = "UTC"  # the expected rows are UTC days; the report follows the local calendar
+getattr(time, "tzset", lambda: None)()
 sys.path.insert(0, str(ROOT / ".claude/skills/agentic-ceo/scripts"))
 import spend_hub as hub  # noqa: E402
 import token_report as tr  # noqa: E402

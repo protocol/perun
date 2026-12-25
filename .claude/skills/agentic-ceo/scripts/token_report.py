@@ -131,25 +131,26 @@ a rate is named UNPRICED, an all-unpriced project reads UNPRICED, never $0. One 
 (`rollup_session`): only lines holding `"usage"` are parsed, and with `--since` a file not modified since an hour
 before it, or a line stamped before that, is skipped unread (so such files add nothing to the unreadable counts).
 `--group project|agent|model` ranks spend by project dir, lane type (`agentType`; main sessions are `main`) or model.
-`--by day|week|month` adds UTC buckets (week = Monday start, month = calendar month): per bucket the raw tokens, priced spend, each model's
+`--by day|week|month` adds buckets on the machine's local calendar (week = Monday start, month = calendar month;
+`TZ=UTC` in front of the command gives UTC buckets): per bucket the raw tokens, priced spend, each model's
 token share, and the change vs the previous bucket when it is the calendar-adjacent one (a gap shows no delta,
 so a skipped week is never read as a fall to zero; the spend delta also needs both buckets to name the same
 unpriced models). A bucket with an unpriced model keeps it named UNPRICED; a turn is dated by its last block, so
-one crossing midnight UTC lands in the later day. Turns with no timestamp land in an `undated` bucket (dropped
+one crossing local midnight lands in the later day. Turns with no timestamp land in an `undated` bucket (dropped
 under `--since`, like the totals), so the buckets sum to the rollup total.
 
 OUTCOME (--outcome DIR)
 -----------------------
 `--outcome <transcript dir>` measures whether spend nudges moved anything, from main-thread turns only
-(usage, timestamp and model fields; never message text). Per UTC Monday-start week it reports turns,
+(usage, timestamp and model fields; never message text). Per local Monday-start week it reports turns,
 input-equivalent tokens per turn, cache-hit % (`cache_read / prompt`), and the share of sessions that
 passed a lever trigger and later applied it. Triggers (fixed, not the full --advise rules): the main
 context reached AUTO_COMPACT_WINDOW -> `compact`, applied by a later observed context drop of over 50%;
 a turn ran on a TOP_TIER model -> `downshift`, applied by a later turn on a non-top-tier model. A session
 counts toward the week of its first turn. `--since DATE` adds `before` / `after` rows (turns split by
 their own timestamp, sessions by their first turn); without it there is no split. A `--since` with no UTC
-offset is read in the machine's local zone (like every other --since here); `Z` or `+HH:MM` is exact, and
-the weeks stay UTC. A resumed session's copied turns count once, in the transcript with the most turns;
+offset is read in the machine's local zone (like every other --since here); `Z` or `+HH:MM` is exact. The
+weeks follow the local calendar either way (`TZ=UTC` in front of the command gives UTC). A resumed session's copied turns count once, in the transcript with the most turns;
 nested advisor iterations are not turns; unreadable files are counted and named (file names only). Sessions
 that straddle --since stay whole on the side of their first turn and are counted in the output. The text header, JSON
 `proxy`/`note` and --help all say the triggers are proxies: correlation, not proof (weeks differ in work
@@ -2226,8 +2227,16 @@ def _priced(by_model: dict, rates, ndigits: int | None = 4):
     return price(by_model, rates, ndigits) if by_model else (None, [])
 
 
+def _local_date(ts):
+    """The local calendar date of the aware `ts`; its own date when the local one is out of range (a year 1 or 9999 stamp)."""
+    try:
+        return ts.astimezone().date()
+    except (OverflowError, ValueError, OSError):
+        return ts.date()
+
+
 def bucket_turns(turns: list, by: str, rates) -> list:
-    """UTC day (or Monday-start week, or calendar month) buckets of deduped turns, oldest first, `undated` (no timestamp) last.
+    """Local-calendar day (or Monday-start week, or month) buckets of deduped turns, oldest first, `undated` (no timestamp) last.
 
     Row: bucket, raw_tokens, cache_hit (see `cache_hit`), usd (None, never 0, when every model is unpriced), unpriced_models, per-model
     raw_tokens/usd/share (of the bucket's model tokens), and `delta` vs the previous bucket (None unless that
@@ -2235,11 +2244,11 @@ def bucket_turns(turns: list, by: str, rates) -> list:
     else it would compare different model sets). Buckets partition the turns, so tokens sum exactly to the
     rollup's; usd and deltas stay unrounded (the renderer and JSON emit round), so they sum to the total.
     A turn is dated by its last streamed block (extract_turns keeps the max-apiBlockIndex line), so a turn
-    that crosses midnight UTC lands in the later day.
+    that crosses local midnight lands in the later day.
     """
     groups: dict = {}
     for t in turns:
-        d = t["timestamp"].astimezone(timezone.utc).date() if t["timestamp"] else None
+        d = _local_date(t["timestamp"]) if t["timestamp"] else None
         groups.setdefault(d - timedelta(days=d.weekday()) if d and by == "week" else d.replace(day=1) if d and by == "month" else d, []).append(t)
     step, out, prev = timedelta(days=7 if by == "week" else 1), [], None
     adjacent = (lambda a, b: (a + timedelta(days=32)).replace(day=1) == b) if by == "month" else lambda a, b: b - a == step  # noqa: E731
@@ -2470,7 +2479,7 @@ def build_outcome(directory: str, since=None) -> dict:
             sessions.append((ts[0]["timestamp"], *session_levers(ts), max(t["timestamp"] for t in ts)))
 
     def week(ts):
-        d = ts.astimezone(timezone.utc).date()
+        d = _local_date(ts)
         return (d - timedelta(days=d.weekday())).isoformat()
 
     rows = {w: _outcome_row([t for t in turns if week(t["timestamp"]) == w], [s for s in sessions if week(s[0]) == w])
@@ -2514,7 +2523,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="project rollup: price every <session>.jsonl in DIR (a ~/.claude/projects/<project> dir, or the "
                         "~/.claude/projects parent for every project; `auto` = this directory's project) "
                         "and print one summary line plus the costliest sessions (--top, --since, --json apply)")
-    p.add_argument("--by", choices=("day", "week", "month"), help="with --rollup: add UTC day, week or month buckets (tokens, spend, cache hit, per-model share, delta vs previous)")
+    p.add_argument("--by", choices=("day", "week", "month"), help="with --rollup: add local-calendar day, week or month buckets (tokens, spend, cache hit, per-model share, delta vs previous); TZ=UTC in front of the command gives UTC buckets")
     p.add_argument("--group", choices=("project", "agent", "model"), help="with --rollup: rank spend by project, lane type (agentType; main = the main sessions) or model")
     p.add_argument("--outcome", metavar="DIR",
                    help="outcome metrics over a transcript dir (use alone): weekly ie/turn, cache-hit %%, share of lever-triggered sessions that applied it; "

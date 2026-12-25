@@ -169,9 +169,9 @@ class Damaged(TmpCase):
 
 
 class Days(unittest.TestCase):
-    def test_day_line_says_utc_only_for_our_own_days(self):
-        self.assertIn("by day (UTC): 2026-01-01", self.text("token_report.py"))
-        self.assertIn("by day: 2026-01-01", self.text("ccusage"))  # ccusage groups by its own time zone
+    def test_day_line_says_local_only_for_our_own_days(self):
+        self.assertIn("by day (local): 2026-01-01", self.text("token_report.py"))
+        self.assertIn("by day: 2026-01-01", self.text("ccusage"))  # ccusage's own day edges are not claimed
         self.assertIn("0 not measured (would need over 1 MB of memory, see --max-mb);", self.text("ccusage"))
 
     def text(self, source):
