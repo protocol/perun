@@ -135,7 +135,7 @@ def build(name, dst, kind):
     m.build(dst, kind)
 
 
-NOTE_C = "vuln and mutant fire on cppcheck 2.22.0; the run on CI's pinned version is not verifiable on this host"
+NOTE_C = "vuln and mutant fire on cppcheck 2.13.0 (CI's pin) and 2.23.0"
 
 
 def case(cls, seed, tool, rule, expect, why=""):

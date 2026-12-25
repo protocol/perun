@@ -44,7 +44,7 @@ A CWE entry MITRE rates Class (CWE-20, CWE-77, CWE-200, CWE-862, CWE-863) or Pil
 
 ## CWE Top 25 2025
 
-The C and C++ partial rows: their seeds fired on `cppcheck` 2.23.0 and `flawfinder` 2.0.20 (local runs, 2026-12-25; CI pins cppcheck 2.13.0). `flawfinder` names every `memcpy` at level 2, checked length or not: read a length from input by hand.
+The C and C++ partial rows: their `cppcheck` seeds fire on 2.13.0 (CI's pin) and 2.23.0, the `flawfinder` seed on 2.0.20 (2026-12-25). `cppcheck` 2.13.0 loses the size of a `malloc` block at a NULL check and misses an overflow through that pointer; 2.23.0 reports it. `flawfinder` names every `memcpy` at level 2, checked length or not: read a length from input by hand.
 
 | ID | Name | Status | Hub tool, rule | Seeded probe |
 |---|---|---|---|---|
@@ -54,8 +54,8 @@ The C and C++ partial rows: their seeds fired on `cppcheck` 2.23.0 and `flawfind
 | CWE-862 | Missing Authorization | partial | `route-auth` `missing-auth` (MITRE Class; one slice: a state-changing HTTP handler with no authentication evidence) | `scripts/test_route_auth_map.py` |
 | CWE-787 | Out-of-bounds Write | partial | `cppcheck` `arrayIndexOutOfBounds` | `bench/class-seeds/vuln/cwe121.c` |
 | CWE-22 | Improper Limitation of a Pathname to a Restricted Directory ('Path Traversal') | wired | `semgrep` `perun.js.path-traversal` `perun.py.path-traversal` | `bench/class-seeds/vuln/cwe22.js` `scripts/test_semgrep_py_pathtrav.py` |
-| CWE-416 | Use After Free | partial | `cppcheck` `deallocuse` (verified only on cppcheck 2.22.0: the seed fires it there with the hub's default flags in a local run on 2026-11-24; CI pins cppcheck 2.13.0, unverified there, and `scripts/test_class_seeds.py` runs `--enable=warning`) | `bench/class-seeds/vuln/cwe416.c` |
-| CWE-125 | Out-of-bounds Read | partial | `cppcheck` `arrayIndexOutOfBounds` (verified as CWE-416 above: cppcheck 2.22.0 only) | `bench/class-seeds/vuln/cwe125.c` |
+| CWE-416 | Use After Free | partial | `cppcheck` `deallocuse` | `bench/class-seeds/vuln/cwe416.c` |
+| CWE-125 | Out-of-bounds Read | partial | `cppcheck` `arrayIndexOutOfBounds` | `bench/class-seeds/vuln/cwe125.c` |
 | CWE-78 | Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection') | wired | `semgrep` `perun.py.command-injection` `perun.js.command-injection` | `bench/class-seeds/vuln/cwe78.py` `scripts/test_semgrep_injection.py` |
 | CWE-94 | Improper Control of Generation of Code ('Code Injection') | wired | `semgrep` `perun.js.code-injection` `perun.py.code-injection` (zizmor template-injection also covers GitHub Actions expressions) | `scripts/test_semgrep_wired_cwe.py` `scripts/test_semgrep_wired_cwe.py` |
 | CWE-120 | Buffer Copy without Checking Size of Input ('Classic Buffer Overflow') | partial | `flawfinder` `strcpy` (and its other CWE-120 rules) | `bench/class-seeds/vuln/cwe120.c` |

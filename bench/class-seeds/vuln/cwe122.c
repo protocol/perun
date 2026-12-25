@@ -1,13 +1,14 @@
 /* Fictional Acme seed: CWE-122 heap buffer overflow, memset() of 16 bytes into an 8-byte block. */
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-int acme_tag(void) {
-    char *tag = malloc(8);
+struct acme_tag { char text[8]; };
+
+int acme_first(void) {
+    struct acme_tag *tag = malloc(sizeof *tag);
     if (!tag) return -1;
-    memset(tag, 0, 16);
-    int first = tag[0];
+    memset(tag->text, 0, 16);
+    int first = tag->text[0];
     free(tag);
     return first;
 }

@@ -1,13 +1,14 @@
 /* Fictional Acme seed: CWE-122 variant, strcpy() of a constant that does not fit the block. */
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-int acme_tag(void) {
-    char *tag = malloc(8);
+struct acme_tag { char text[8]; };
+
+int acme_first(void) {
+    struct acme_tag *tag = malloc(sizeof *tag);
     if (!tag) return -1;
-    strcpy(tag, "acme-capital-ledger");
-    int first = tag[0];
+    strcpy(tag->text, "acme-capital-ledger");
+    int first = tag->text[0];
     free(tag);
     return first;
 }
