@@ -96,6 +96,25 @@ class Rows(unittest.TestCase):
             self.assertIn("govulncheck", nc)
             self.assertIn("REVIEW_EXPLOIT_RANK=1 ignored", r.stderr)
 
+    def test_hub_kics_and_scorecard_get_no_route_out(self):
+        """kics (latest-release lookup) and scorecard --local (image registry) have no switch, so the hub hands them a dead proxy."""
+        with tempfile.TemporaryDirectory() as t:
+            shims, g, seen = Path(t) / "shims", Path(t) / "repo", Path(t) / "seen"
+            shims.mkdir(), g.mkdir()
+            for n in ("kics", "scorecard"):
+                (shims / n).write_text(f'#!/bin/sh\necho "{n} $HTTPS_PROXY $https_proxy $HTTP_PROXY $http_proxy [$NO_PROXY$no_proxy]" >> "{seen}"\nexit 1\n')
+                (shims / n).chmod(0o755)
+            (g / "Dockerfile").write_text("FROM node:18\n")
+            (g / ".github/workflows").mkdir(parents=True)
+            (g / ".github/workflows/ci.yml").write_text("on: push\n")
+            env = dict(ENV, PATH=f"{shims}:/usr/bin:/bin", NO_PROXY="api.github.com", no_proxy="index.docker.io", **dict.fromkeys(("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"), "http://proxy.example:3128"), REVIEW_OFFLINE="1", DCR_CACHE_ROOT=str(Path(t) / "cache"))
+            for a in (["init", "-q"], ["add", "."], ["-c", "user.email=a@example.com", "-c", "user.name=Acme", "commit", "-qm", "fixture"]):
+                subprocess.run(["git", "-C", str(g), *a], check=True, capture_output=True, env=env)
+            r = subprocess.run(["bash", str(RC), "--repo", str(g), "--full"], capture_output=True, text=True, env=env)
+            self.assertEqual(r.returncode, 0, r.stderr[-300:])
+            dead = " ".join(["http://127.0.0.1:0"] * 4)
+            self.assertEqual(sorted(seen.read_text().splitlines()), [f"kics {dead} []", f"scorecard {dead} []"])
+
 
 if __name__ == "__main__":
     unittest.main()

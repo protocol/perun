@@ -1,0 +1,2 @@
+### Fixed
+- The scanner hub no longer lets `kics` ask api.github.com for its latest release, nor `scorecard` ask a container image registry about the images a Dockerfile names, also with `REVIEW_OFFLINE=1`; the local scorecard scan of `supply_chain_check.sh` stays offline too (its details no longer suggest an image digest). Neither tool has a switch, so both now get a proxy that leads nowhere; their findings are unchanged. The opt-in `REVIEW_SCORECARD=1` run still uses the network and is ignored offline.

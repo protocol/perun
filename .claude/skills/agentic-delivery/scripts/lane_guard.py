@@ -797,9 +797,18 @@ def main(argv=None):
 def _selftest():
     """Build throwaway repos and assert each planted case refuses (or passes)."""
     failures = []
+    skipped = []
     total = [0]
+    try:  # a zombie is only told apart through `ps`; under CI its case still runs
+        readable = bool(os.environ.get("CI") or subprocess.run(
+            ["ps", "-o", "stat=", "-p", str(os.getpid())], capture_output=True, text=True, timeout=10).stdout.strip())
+    except (OSError, subprocess.SubprocessError):
+        readable = False
 
     def expect(label, result, want_code, want_text):
+        if label == "wait-pid-exits-ok" and not readable:
+            skipped.append(label)
+            return
         total[0] += 1
         code, line = result
         if code != want_code or want_text not in line or "\n" in line:
@@ -1163,12 +1172,15 @@ def _selftest():
 
     _selftest_wait(expect)
     passed = total[0] - len(failures)
+    note = f", {len(skipped)} not checked" if skipped else ""
+    if skipped:
+        print(f"NOT CHECKED here: {', '.join(skipped)} (process data cannot be read)")
     if failures:
-        print(f"SELFTEST FAILED ({passed}/{total[0]}):")
+        print(f"SELFTEST FAILED ({passed}/{total[0]}{note}):")
         for failure in failures:
             print(f"  - {failure}")
         return 1
-    print(f"SELFTEST OK: {passed}/{total[0]}")
+    print(f"SELFTEST OK: {passed}/{total[0]}{note}")
     return 0
 
 
