@@ -141,10 +141,12 @@ class WaitLedger(unittest.TestCase):
 
     def test_acquired_after_a_wait_appends_one_acquired_line(self):
         p = subprocess.Popen([sys.executable, "-I", str(SC / "serial_gate.py"), "run", "--lock-dir", str(self.lock), "--timeout", "10", "--", sys.executable, "-c", "pass"],
-                             env={**ENV, "PERUN_WAIT_LEDGER": str(self.led)})
-        time.sleep(1.3)
+                             env={**ENV, "PERUN_WAIT_LEDGER": str(self.led), "PERUN_QUEUE_NOTE_SECS": "0.1"}, stderr=subprocess.PIPE, text=True)
+        self.assertIn("queued", p.stderr.readline())  # the gate is really waiting: count from here, however late it started
+        time.sleep(1.1)
         self.release.touch()
-        self.assertEqual(p.wait(timeout=15), 0)
+        p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0)
         rec = [json.loads(ln) for ln in self.led.read_text().splitlines()]
         self.assertEqual([(x["lock"], x["outcome"]) for x in rec], [("g.lock", "acquired")])
         self.assertGreaterEqual(rec[0]["waited_s"], 1)
@@ -158,16 +160,19 @@ class WaitLedger(unittest.TestCase):
         repo = self.d / "repo"
         repo.mkdir()
         subprocess.run(["git", "init", "-q"], cwd=repo, check=True, env=ENV)
-        hold = (f"import os,time; open({str(self.d / 'r2')!r},'w').close()\ntime.sleep(3)")
+        done = self.d / "done"
+        hold = (f"import os,time; open({str(self.d / 'r2')!r},'w').close()\n"  # holds until told, at most 60 s
+                f"for _ in range(1200):\n if os.path.exists({str(done)!r}): break\n time.sleep(0.05)")
         first = subprocess.Popen([sys.executable, str(SC / "job_lease.py"), "run", "--name", "wl", "--", sys.executable, "-c", hold], cwd=repo, env=ENV)
         try:
-            for _ in range(200):
+            for _ in range(1200):
                 if (self.d / "r2").exists():
                     break
                 time.sleep(0.05)
             r = lease(repo, "run", "--name", "wl", "--timeout", "1", "--", "true", env={"PERUN_WAIT_LEDGER": str(self.led)})
         finally:
-            first.wait(timeout=15)
+            done.touch()
+            first.wait(timeout=60)
         self.assertEqual(r.returncode, 124, r.stderr)
         self.assertEqual([json.loads(ln)["lock"] for ln in self.led.read_text().splitlines()], ["wl"])
 

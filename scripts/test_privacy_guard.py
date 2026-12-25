@@ -5,11 +5,11 @@ into the Perun repository from another repository's session that names that repo
 Fixtures are fictional (Acme Capital, nightjar-7, acme/acme-widgets) in throwaway git repos; no network, no real banlist."""
 import json
 import os
+import resource
 import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from unittest import mock
 
@@ -30,6 +30,12 @@ URL = "https://api.github.com/repos/o/r"
 
 def git(cwd, *args):
     subprocess.run(["git", "-c", "user.name=Jane Smith", "-c", "user.email=jane@example.com", *args], cwd=cwd, check=True, capture_output=True)
+
+
+def child_cpu():
+    """Processor seconds used by finished child processes."""
+    u = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return u.ru_utime + u.ru_stime
 
 
 class Base(unittest.TestCase):
@@ -426,9 +432,9 @@ class OtherWrites(Base):
 
     def test_a_very_long_line_does_not_outlast_the_hook(self):
         for cmd in ("git " * 30000, "printf '%s' '" + "  out << value;\n" * 6000 + "' > a.cpp; gh pr view 3", "printf '%s' '" + "  out << a\n      << b\n" * 6000 + "' > a.cpp; gh pr view 3"):
-            start = time.monotonic()
+            start = child_cpu()
             self.allowed(cmd)
-            self.assertLess(time.monotonic() - start, 8)  # the hook is cut off at 10 s
+            self.assertLess(child_cpu() - start, 8)  # the hook is cut off at 10 s; processor time, so a busy machine passes
 
     def test_each_write_of_a_command_is_read(self):
         body = self.write("body.md", f"intro\n{IDENT}\n")

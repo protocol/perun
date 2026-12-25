@@ -183,9 +183,9 @@ class HostRule(unittest.TestCase):
             self.assertEqual(share_learning.generalize(t, ["quillfeather"]), "<url>")
 
     def test_no_quadratic_backtracking(self):
-        t0 = time.monotonic()
+        t0 = time.process_time()
         self.g("a-" * 20000)
-        self.assertLess(time.monotonic() - t0, 0.5)
+        self.assertLess(time.process_time() - t0, 0.5)
 
 
 if __name__ == "__main__":

@@ -152,29 +152,26 @@ class Nudge(Base):
         self.assertEqual(json.loads(cache.read_text())["line"], "")
 
     def watchdog(self, src):
-        """Run `token_report.main(--nudge ...)` in a child whose nudge() is `fake` from `src`, with a 1 s watchdog; return (rc, seconds, cache, session)."""
+        """Run `token_report.main(--nudge ...)` in a child whose nudge() is `fake` from `src`, with a 1 s watchdog; return (rc, cache, session). The child's timeout=30 is the hang guard."""
         s = self.transcript(firing())
         cache, lock = self.dir / "w.json", self.dir / "w.json.lock"
         lock.write_text("1 1")
         code = ("import sys, time; sys.path.insert(0, sys.argv[1]); import token_report as tr\n"
                 f"tr.NUDGE_TIMEOUT_S = 1\n{src}\ntr.nudge = fake\n"
                 "sys.exit(tr.main(['--nudge', '--session', sys.argv[2], '--project', sys.argv[3], '--nudge-cache', sys.argv[4]]))")
-        started = time.monotonic()
         r = subprocess.run([sys.executable, "-c", code, str(SCRIPTS), s, str(self.proj), str(cache)], capture_output=True, text=True,
                            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, timeout=30)
         self.assertFalse(lock.exists())
-        return r.returncode, time.monotonic() - started, json.loads(cache.read_text()), s
+        return r.returncode, json.loads(cache.read_text()), s
 
     def test_a_hung_refresh_is_cut_off_and_caches_an_empty_line_for_the_same_key(self):
-        rc, took, got, s = self.watchdog("def fake(*a, **k):\n    time.sleep(20)")
+        rc, got, s = self.watchdog("def fake(*a, **k):\n    time.sleep(60)")
         self.assertEqual((rc, got["line"], got["key"]["s"][0]), (0, "", s))
-        self.assertLess(took, 10)
 
     def test_the_watchdog_cannot_be_swallowed_by_an_except_oserror(self):
         loop = "def fake(*a, **k):\n    while True:\n        try:\n            time.sleep(0.1)\n        except OSError:\n            pass"  # TimeoutError is an OSError
-        rc, took, got, _ = self.watchdog(loop)
+        rc, got, _ = self.watchdog(loop)
         self.assertEqual((rc, got["line"]), (0, ""))
-        self.assertLess(took, 10)
 
     def test_cli_prints_one_line_or_nothing_and_exits_zero(self):
         env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}

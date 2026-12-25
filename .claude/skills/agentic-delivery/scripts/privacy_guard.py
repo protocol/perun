@@ -29,7 +29,7 @@ quotes (`bash -c "git tag ..."`; `"$(gh ...)"` is read), a `git` option other th
 `curl --data-urlencode` and `--json`; an API path whose repository is a command substitution or that follows more than 600 characters of
 its call; a heredoc whose end word holds a space; a body fed to stdin by a pipe or `<` (`-F -`, `--body-file -`; a heredoc is read); text
 that a shell variable or a command substitution other than `cat FILE` produces at run time; a single-quoted value with an escaped quote
-inside, a `$'...'` string, an unquoted value attached to its option (`-btext`), a text option bundled with others (`-sb "text"`); a relative body file after `cd DIR &&` or with `git -C DIR` (read from
+inside, a `$'...'` string, an unquoted value attached to its option (`-btext`), a field or data option bundled with others in a `curl` or `gh api` call (`curl -sd '{...}'`); a relative body file after `cd DIR &&` or with `git -C DIR` (read from
 the payload `cwd`, not DIR).
 
 Patterns: the actionable lines (non-blank, first non-space character not `#`) of `.banlist.txt`, then `.banlist.local.txt`, at the git
@@ -76,6 +76,9 @@ END = re.compile(r"&&|\|\||[;|]|(?<![<>&\\])&(?!>)|(?<!\\)\n|(?<=\s)(?<!\\[ \t])
 # `gh` writes that comms_guard.GH does not match: `pr review|merge`, and `-R`/`--repo` before the verb.
 REPO = r"(?:(?:-R|--repo)(?:[ \t]+|=|(?![\s=]))[^\s;&|]+\s+)*"
 MORE_GH = re.compile(rf"\bgh\s+{REPO}(pr|issue|release)\s+{REPO}(create|edit|comment|review|merge)\b")  # searched like EXTRA
+# A bundle of short options up to its last letter, which takes the text. The first class is every letter that takes no value in some
+# `gh` write read here (`gh <command> --help`); ponytail: one set for all commands, one set per command if a wrong read ever denies.
+BUNDLE = re.compile(r"(?<!\S)-[acdefmprsw]+(?=[bcdntF](?:[ \t=\x00]|$))")
 # Writes comms_guard does not read (it lints prose; these only need the banlist). Group "kind" picks the reader in `_extra`.
 # It searches the command as `outgoing` blanks it: a quoted option value is one word, and `;`, `|`, `&` or a newline ends the command.
 EXTRA = re.compile(rf"\bgh\s+{REPO}(?:issue|pr)\s+{REPO}(?P<close>close|reopen)\b|\bgh\s+{REPO}label\s+{REPO}(?:(?P<label>create)|(?P<relabel>edit))\b"
@@ -179,6 +182,15 @@ def _targets(G, tail, after, end, texts):
     return [re.sub(r"\.git$", "", f"{a or c}/{b or d}".lower()) for a, b, c, d in TARGETS.findall(plain)]  # a clone URL ends in .git
 
 
+def _unbundle(G, own):
+    """`own`, the command text of one `gh` write, with a text option bundled after options that take no value (`-sb`, `-dt`) written
+    apart (` -b`, ` -t`) at the same length, so offsets line up. A quoted string, a comment and a heredoc body stay as they are."""
+    out = list(own)
+    for m in BUNDLE.finditer(G._plain(own)):
+        out[m.start():m.end()] = " " * (len(m.group()) - 1) + "-"
+    return "".join(out)
+
+
 def _extra(G, kind, tail, cwd):
     """(title, body) of one EXTRA write, `tail` being its own command line; "" for a part that is absent or unreadable."""
     def flags(names):
@@ -243,12 +255,14 @@ def outgoing(cmd, cwd):
             start = max((m.start() + x.start() for x in re.finditer(r"\bcurl\b|\bgh\s+api\b", plain[m.start():m.end()])), default=m.start())  # G.REST can begin at an earlier call
             h = next(G._heredocs(cmd, start), None)
             own = cmd[start:stop] + (cmd[h.start(3) - 1:h.end()] if h and h.start() < stop < h.end() else "")  # its command line and the heredoc opened on it
+            # Read as typed and split: `-mweb` is a value (milestone "web"), and split it would hide the text after it. `git tag` has its own reader.
+            owns = (own,) if m.lastgroup == "tag" or m.re is G.REST else tuple(dict.fromkeys((own, _unbundle(G, own))))
             if m.re is EXTRA:
-                texts = [_extra(G, m.lastgroup, own, cwd)]
+                texts = [_extra(G, m.lastgroup, t, cwd) for t in owns]
             elif m.re is G.GH or m.re is MORE_GH:  # `own` first: in `tail` the `--body` of a later command hides this one's `--body-file`
                 titles = r"--title|-t" if m.re is G.GH else r"--title|--subject|-t"  # only a merge has a --subject: in `tail` it belongs to a later command
                 texts = [(_try(lambda: next((G._value(r, cwd) for r in G._flags(t, titles)), None)), _try(G._gh_body, t, m.group(1), cwd))
-                         for t in ((own, tail) if m.re is G.GH else (own,))]  # a later `git checkout -b X` is not a merge body
+                         for t in ((*owns, tail) if m.re is G.GH else owns)]  # a later `git checkout -b X` is not a merge body
             else:
                 texts = [(_try(G._rest_field, t, cwd, "title", True), _try(G._rest_field, t, cwd, "body", True)) for t in (own, tail)]
             title, body = ("\n".join(dict.fromkeys(filter(None, part))) for part in zip(*texts))

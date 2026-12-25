@@ -62,11 +62,19 @@ with tempfile.TemporaryDirectory() as t:
     rc, out = gate(t)
     assert rc != 0 and "secret-leaks.txt" in out, out
 
-# a 40k-char line must not make the gitleaks regexes quadratic
-import time
-t0 = time.time()
+# a 400k-char line must not make the gitleaks regexes quadratic
+import resource
+
+
+def child_cpu():
+    """Processor seconds used by finished child processes."""
+    u = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return u.ru_utime + u.ru_stime
+
+
+t0 = child_cpu()
 with tempfile.TemporaryDirectory() as t:
-    f = pathlib.Path(t) / "long.txt"; f.write_text("cohere_api_key = " + "a" * 40000 + "\n")
+    f = pathlib.Path(t) / "long.txt"; f.write_text("cohere_api_key = " + "a" * 400000 + "\n")
     assert scan(f) in (0, 1)
-assert time.time() - t0 < 5, time.time() - t0
+assert child_cpu() - t0 < 5, child_cpu() - t0
 print("secret scan union: ok")

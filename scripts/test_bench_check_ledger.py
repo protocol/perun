@@ -18,9 +18,9 @@ def test_ledger_scales_linearly_and_keeps_verdicts(tmp):
     covered = [{"event": "amendment", "sha": l.split()[0].decode()[:16], "ts": 3} for l in lines[1:]]
     ev = [{"event": "preregistered", "sha256": sha(lines[0])[:16], "ts": 1}, {"model": "m", "ts": 2}] + covered
     (d / "ledger.jsonl").write_text("\n".join(map(json.dumps, ev)) + "\n")
-    t = time.time()
+    t = time.process_time()  # processor time: a busy machine must not fail this
     assert bc.ledger_errs(d) == []
-    assert time.time() - t < 2, "ledger_errs is no longer single-pass"
+    assert time.process_time() - t < 2, "ledger_errs is no longer single-pass"
     (d / "ledger.jsonl").write_text("\n".join(map(json.dumps, ev[:-1])) + "\n")  # last line uncovered
     errs = bc.ledger_errs(d)
     assert len(errs) == 1 and lines[-1].decode().strip() in errs[0], errs

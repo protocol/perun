@@ -352,22 +352,23 @@ class Cov(unittest.TestCase):
         import threading
         gate, ok = threading.Event(), base.fake(base.routes())
 
+        released = []  # filled when the stuck lookup returns: run() must be back before that
+
         def slow(url, data=None, headers=None):
             if "fict-npm" in url:
-                gate.wait(30)
+                released.append(gate.wait(30))
             return ok(url, data, headers)
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "package-lock.json"), "w") as fh:
                 fh.write(base.lock(**{"fict-npm": "1.0.0", "fict-dep": "2.0.0"}))
             dc.net = dc.Net()
             dc.net.get = slow
-            t0 = time.time()
             try:
                 rows = dc.run(d, ["package-lock.json"], base.TODAY, budget=1)
+                self.assertEqual(released, [], "run() waited for the stuck lookup")
             finally:
                 gate.set()
                 dc.DEADLINE = None  # a stuck run keeps its deadline on purpose
-        self.assertLess(time.time() - t0, 4)
         st = {r["name"]: r for r in rows}
         self.assertEqual(st["fict-npm"]["status"], "not-checked")
         self.assertIn("time budget exhausted", st["fict-npm"]["note"])
@@ -380,15 +381,16 @@ class Cov(unittest.TestCase):
             with open(os.path.join(d, "package-lock.json"), "w") as fh:
                 fh.write(base.lock(**{f"fict-n{i}": "1.0.0" for i in range(300)}))
             dc.net = dc.Net()
-            dc.net.get = lambda *a, **k: time.sleep(0.2) or (_ for _ in ()).throw(dc.NotFound("x"))
-            out, t0 = io.StringIO(), time.time()
+            asked = set()
+            dc.net.get = lambda url, *a, **k: asked.add(url) or time.sleep(0.2) or (_ for _ in ()).throw(dc.NotFound("x"))
+            out = io.StringIO()
             with contextlib.redirect_stdout(out), mock.patch.object(sys, "stdin", io.StringIO("package-lock.json\n")), mock.patch.object(dc.os, "_exit", side_effect=SystemExit(0)):
                 try:
                     self.assertEqual(dc.main(["--root", d, "--stdin", "--budget", "0.5", "--today", base.TODAY]), 0)
                 except SystemExit as e:
                     self.assertEqual(e.code, 0)
         dc.DEADLINE = None
-        self.assertLess(time.time() - t0, 3)
+        self.assertLess(len(asked), 300, "main() waited for the queued lookups instead of cancelling them")
         m = re.search(r"(\d+) \S+ packages not checked in this file .*time budget exhausted", out.getvalue())
         self.assertIsNotNone(m, out.getvalue()[:300])
         self.assertGreaterEqual(int(m[1]), 100)

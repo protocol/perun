@@ -70,9 +70,11 @@ def norm(t):
     """Row text without the parts that change between scans of the same finding: "<N> commits since", the count and first-3 line numbers
     of per-file and fixture summary rows (any path characters, up to "; names: ", " [likely-fixture]" or the end), a "; added: ..."
     extension, the "[corroborated by: ...]" suffix and the " [test-path]" hint, and the
-    POST note of the two rate-limit leads (so rows recorded without it stay the same finding). Other digits stay, so rows differing only by digits stay distinct."""
+    POST note of the two rate-limit leads (so rows recorded without it stay the same finding), and the first handler's line number in the
+    csrf-samesite-only row (its counts stay). Other digits stay, so rows differing only by digits stay distinct."""
     t = re.sub(r" \[corroborated by: [^\]]*\]| \[test-path\]| \(add --data JSON for a POST endpoint\)", "", t)
     t = re.sub(r"; added: \d+(?:, \d+)*", "", t)
+    t = re.sub(r"^((?:\S+: )?\d+ state-changing handler\(s\) with no CSRF check of their own are not listed only because of SameSite(?:=\w+| \([^()]*\)) on this cookie \(first: .+?):\d+(?= [A-Z])", r"\1:#", t)
     t = re.sub(r"\d+ commits since", "# commits since", t)
     t = re.sub(r"^((?:\S+: )?)\d+ (?=\S+ hits )", r"\1# ", t)
     return re.sub(r"\(showing 3 of \d+; REVIEW_FIXTURE_ROWS=all for every row\)(?:: .*?(?=; names: | \[likely-fixture\]|\Z))?", "(showing 3 of #; ...)", t)

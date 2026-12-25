@@ -295,9 +295,9 @@ def selftest():
         assert len(b) == 1 and "bad marker" in b[0] and "wildcards" in b[0], b
         assert "200 characters" in run(f"<!-- derived: files {'a' * 201} -->1\n")[0][0]
         paths = ["a" * 100 + str(i) for i in range(1000)]
-        t0 = time.monotonic()
+        t0 = time.process_time()
         assert sum(glob_match(glob_tokens("**a**a**a**Z"), p) for p in paths) == 0  # at the cap: linear, not exponential
-        assert time.monotonic() - t0 < 1, "glob matching must not backtrack"
+        assert time.process_time() - t0 < 1, "glob matching must not backtrack"
         (root / "deep.json").write_text("[" * 200000)
         assert "bad marker" in run("<!-- derived: json-len deep.json 0 -->1\n")[0][0], "RecursionError is a finding"
     print("derived_numbers selftest ok")

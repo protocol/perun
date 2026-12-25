@@ -80,10 +80,11 @@ class Approve(unittest.TestCase):
         self.assertEqual(rules({".claude/settings.json": {"enabledMcpjsonServers": [1, None]}}), [])
 
     def test_linear(self):
-        import time
-        t = time.time()
-        rules(hook("curl " * 10000 + "env " * 5000 + "x" * 5000))
-        self.assertLess(time.time() - t, 3)
+        import resource
+        cpu = lambda: sum(resource.getrusage(resource.RUSAGE_CHILDREN)[:2])  # the checker runs as a child
+        t = cpu()
+        rules(hook("curl " * 30000 + "env " * 5000 + "x" * 5000))
+        self.assertLess(cpu() - t, 3)
 
     def test_combined(self):
         got = rules({".claude/settings.json": {"enableAllProjectMcpServers": True},

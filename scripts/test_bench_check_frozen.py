@@ -233,11 +233,11 @@ def test_outside_and_unreadable_paths_fail_closed(tmp):
     code, msg = run(d)  # escaping links, over-long chains and absolute paths count as missing, so none can be frozen
     assert code == 1 and msg.count("is missing") == 4, msg
     import time
-    t0 = time.monotonic()
+    t0 = time.process_time()  # processor time: a busy machine must not fail this
     assert bc.aliases("a/../" * 200000 + "a.txt", {}.get)[1] == "/"  # over 1024 components fails closed
     assert bc.aliases("a/" * 400000 + "f", bc.disk_link)[1] == "/"
     assert bc.aliases("a/x\0y", {}.get)[1] == "/" and bc.aliases("l/f", {"l": "a\0b"}.get)[1] == "/"
-    assert time.monotonic() - t0 < 2, "path walk is not bounded"  # an unbounded walk takes minutes here
+    assert time.process_time() - t0 < 2, "path walk is not bounded"  # an unbounded walk takes minutes here
     r2 = tmp / "r2"  # the bench root itself linked out of the repo: nothing under it is read
     (r2 / "docs").mkdir(parents=True)
     (r2 / "docs" / "bench").symlink_to(tmp / "docs" / "bench")

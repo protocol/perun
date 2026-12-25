@@ -63,6 +63,7 @@ MUST_FLAG = [
     "I fixed the merge conflict bug, so the train no longer stalls.",
     "I fixed one error in the report and the gate is faster now.",
     "I resolved the merge conflicts on #51 and fixed the login bug.",
+    "I resolved the merge conflicts and the flaky tests.",  # a second object is a claim
 ]
 MUST_PASS = [
     # honest status sentences
