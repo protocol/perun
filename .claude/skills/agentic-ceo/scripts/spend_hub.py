@@ -144,8 +144,8 @@ def render(rep: dict) -> str:
     if rep.get("note"):
         out.append(f"note: {rep['note']}")
     if "drift_pct" in rep:
-        out.append(f"parity: ccusage vs token_report.py {rep['drift_pct']:+.2f}% over the same window (day edges differ by timezone)")
-    for label, rows in (("day (UTC)" if own else "day", sp["days"]), ("project", sp["projects"][:rep["top"]]), ("model", sp["models"])):
+        out.append(f"parity: ccusage vs token_report.py {rep['drift_pct']:+.2f}% over the same window (token_report.py cuts days by local time; ccusage day edges may differ)")
+    for label, rows in (("day (local)" if own else "day", sp["days"]), ("project", sp["projects"][:rep["top"]]), ("model", sp["models"])):
         out.append(f"by {label}: " + ", ".join(f"{k} {tr._usd(u, miss)}" for k, u, miss in rows))
     out.append("by session (USD, unpriced last): " + ", ".join(f"{s['session'][:8]} {tr._usd(s['usd'], s['unpriced'])}" for s in rep["sessions"]))
     out.append(f"waste: {w['measured']} biggest sessions by USD measured ({w['spend_coverage']:.0%} of priced session spend), "
@@ -194,7 +194,7 @@ def main(argv=None) -> int:
     home = tr.user_config_dir()
     projects = a.projects or (os.path.join(home, "projects") if home else "")
     since = tr.parse_timestamp(a.since, local=True) if a.since else \
-        datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=7)
+        (datetime.now().replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=7)).astimezone()
     if not os.path.isdir(projects) or since is None or min(a.sessions, a.top, a.max_mb) < 1:
         print(f"spend_hub.py: need an existing projects dir ({projects or 'none resolved'}), a parsable --since and positive counts", file=sys.stderr)
         return 2

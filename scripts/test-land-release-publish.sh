@@ -107,4 +107,61 @@ first=$(land newrow); rc=$?
 printf 'raise SystemExit(1)\n' >"$R/scripts/real_misses.py"
 first=$(land broken); rc=$?
 [ $rc -eq 0 ] && [ "$first" = '**Real misses fixed: not checked for this version.**' ] && ! grep -q 'hidden cases: not run' "$STUB_LOG.notes"; ok $? "broken script: the release still goes out and says not checked"
+# one list per heading: fragments repeat headings and carry internal marker lines; only the release text merges them
+row=$(awk -F'\t' '/^[.a-z]/{print $1; exit}' "$R/scripts/size-budgets.tsv")  # the fragment gate wants a real row
+frag() { printf "${2//ROW/$row}" >"$R/changelog.d/$1.md"; }
+mkdir -p "$R/changelog.d"
+frag m1 '### Changed\n- c1.\n  more of c1.\n  - sub of c1.\n\nsize-budget-raise: ROW 1→2 (why)\n'
+frag m2 '### Tests\n- t1.\n\n### Added\n- a1:\n\n  ```\n  x\n  ```\n\n```\n### Fixed\nsize-budget-raise: kept in code\n```\n'
+frag m3 '### Fixed\n- f1.\n\n### Security\n- s1.\n\n### Read this first\n- r1.\n'
+frag m4 'size-budget-raise: ROW 3→4 (why)\nPlain paragraph of a fragment without a heading.\n'
+frag m5 '### Added\n- a2.\n\n### Changed\n- c2.\nsize-budget-raise: ROW 5→6 (why)\n\n### Fixed\n- f2.\n'
+echo y >"$R/.claude/skills/deep-code-review/changed.txt"  # a skill change: the "not run" line is about the whole release and stays last
+land merged >/dev/null; rc=$?
+cat >"$WORK/want" <<'W'
+**Real misses fixed: not checked for this version.**
+
+### Read this first
+- r1.
+
+Plain paragraph of a fragment without a heading.
+
+### Security
+- s1.
+
+### Added
+- a1:
+
+  ```
+  x
+  ```
+
+```
+### Fixed
+size-budget-raise: kept in code
+```
+- a2.
+- merged.
+
+### Changed
+- c1.
+  more of c1.
+  - sub of c1.
+- c2.
+
+### Fixed
+- f1.
+- f2.
+
+### Tests
+- t1.
+
+**Test on hidden cases: not run for this version.** Results so far: [Does it work?](https://github.com/protocol/perun/blob/vVER/README.md#does-it-work)
+
+Full changelog: https://github.com/acme/example/blob/main/CHANGELOG.md
+W
+sed -i.bak "s/vVER/v$(cat "$R/.claude/skills/deep-code-review/VERSION")/" "$WORK/want"
+[ $rc -eq 0 ] && diff "$WORK/want" "$STUB_LOG.notes"; ok $? "release text: one list per heading in fixed order, marker lines gone, nothing else lost"
+grep -qF "size-budget-raise: $row 1→2" "$R/CHANGELOG.md" && [ "$(grep -c '^### Added' "$R/CHANGELOG.md")" -gt 1 ]; ok $? "CHANGELOG.md keeps its fragments and marker lines"
+pub >/dev/null && cmp -s "$WORK/want" "$STUB_LOG.notes"; ok $? "a second publish gives the same text"
 exit $fail

@@ -1,0 +1,2 @@
+### Fixed
+- `token_report.py --rollup --by day|week|month`, `--outcome` and `spend_hub.py` now group spend by your computer's local calendar, so late-evening or after-midnight turns land on the day you had them and the first row is no longer the day before a plain `--since` date. `TZ=UTC` in front of the command gives UTC days. `spend_hub.py`'s default start is also right across a clock change. Refs #2740.
