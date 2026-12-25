@@ -1,6 +1,7 @@
 # Severity (security_verify.py maps WARNING to medium, INFO to low): API-docs and schema exposure (Swagger, flasgger, GraphQL introspection) is INFO; live debug or management surfaces (status monitor, debug toolbar, actuator) are WARNING.
 # Exposed debug and management surfaces (OWASP API9:2023 improper inventory management). Each rule skips test paths and reports only when the surface is not behind an environment or production check.
 # Already covered elsewhere, so not repeated here: Django/Flask DEBUG = True and app.run(debug=True) (defaults.yml perun.py.debug-enabled; scripts/insecure_defaults.py debug-on-default). Nothing in header_config.py or the other rule files covers Swagger, actuator, introspection, status-monitor or debug_toolbar.
+# Not reported on purpose: FastAPI serves /docs, /redoc and /openapi.json unless openapi_url is empty. It is the framework's default, so a row would fire on every app, and FastAPI's documentation says hiding them does not protect an API (docs/standards-index.md).
 # ponytail: the gate is a lexical one - an enclosing `if` that reads process.env (JS) or DEBUG / settings (Python). A gate in another file (a conditional module import) is not seen; config files are gated only by a profile-named file (*-dev, *-local, *-test). A short-circuit (`isDev && ...`) or early return is not seen and is reported.
 rules:
 - id: perun.js.swagger-ui-ungated

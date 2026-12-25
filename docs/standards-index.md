@@ -255,6 +255,12 @@ design-quality checklist in `references/migration-parity.md` (#124).
 |---|---|---|
 | Nielsen Norman Group — 10 Usability Heuristics for User Interface Design | https://www.nngroup.com/articles/ten-usability-heuristics/ | By Jakob Nielsen; published 1994-04-24, last reviewed 2024-01-30. The 10 heuristic names (wording and order verbatim; the source renders them in Title Case): 1 Visibility of system status; 2 Match between the system and the real world; 3 User control and freedom; 4 Consistency and standards; 5 Error prevention; 6 Recognition rather than recall; 7 Flexibility and efficiency of use; 8 Aesthetic and minimalist design; 9 Help users recognize, diagnose, and recover from errors; 10 Help and documentation. Page states the 10 have "remained relevant and unchanged since 1994." |
 
+## Verified by direct fetch (2026-12-25) — FastAPI documentation pages
+
+| Source | URL | Note |
+|---|---|---|
+| FastAPI, conditional OpenAPI (0.168.4) | https://github.com/fastapi/fastapi/blob/master/docs/en/docs/how-to/conditional-openapi.md | An empty `openapi_url` turns off the schema and the documentation pages; hiding them does not protect an API. Basis for reporting no inventory row for them. |
+
 ## Referenced by name (not fetched this session — verify before citing a URL)
 
 - **Peer security-audit skill (Cloudflare `security-audit-skill`)** — a rival skill whose verdict-evidence rules, coverage-ledger completeness rule and separate verifier idea informed `finding_verdict.py`, `coverage_ledger.py` and the fresh-verifier rule in `appsec-verify.md`. Re-implemented from scratch, no text copied; its repository was not fetched this session, so no URL is recorded and no claim about its contents is made here beyond the name.

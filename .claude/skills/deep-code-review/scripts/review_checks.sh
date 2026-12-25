@@ -1873,12 +1873,12 @@ if [ "$full" = 1 ]; then
       while IFS=$'\t' read -r p l m; do add sql-policy "$p" "$l" not-checked "$m"; done < <(sed -nE 's/^(.+):([0-9]+): NOT-CHECKED: (.*)$/\1\t\2\t\3/p' "$out")
     fi
   fi
-  # csrf_cookie_map.py: missing-csrf-protection rows (a cookie-session POST/PUT/PATCH/DELETE handler with no anti-forgery token, Origin check or CSRF layer) and missing-cookie-flags rows (a session cookie set without Secure, HttpOnly or SameSite). SKIPPED when it finds no handler or cookie.
+  # csrf_cookie_map.py: missing-csrf-protection rows (a cookie-session POST/PUT/PATCH/DELETE handler with no anti-forgery token, Origin check or CSRF layer) missing-cookie-flags rows (a session cookie set without Secure, HttpOnly or SameSite) and one csrf-samesite-only row (LOW: handlers cleared only by a SameSite cookie). SKIPPED when it finds no handler or cookie.
   if have python3 && run_one csrf-cookie python3 -I "$here/csrf_cookie_map.py" "$PWD" && scan_ok csrf-cookie; then
     if grep -qx 'csrf-cookie: no HTTP handler or cookie found' "$out"; then skip csrf-cookie "SKIPPED: no HTTP handler or cookie"
     else
       grep -E '^csrf-cookie: ' "$out" >&2 || true
-      while IFS=$'\t' read -r f l r m; do case "$r" in missing-csrf-protection|missing-cookie-flags) add csrf-cookie "$f" "$l" "$r" "$m" ;; esac; done <"$out"
+      while IFS=$'\t' read -r f l r m; do case "$r" in missing-csrf-protection|missing-cookie-flags|csrf-samesite-only) add csrf-cookie "$f" "$l" "$r" "$m" ;; esac; done <"$out"
     fi
   fi
   # pii_data_map.py: plaintext-national-id (SSN-shaped literal or national-id key with a quoted digit string), unencrypted-national-id-column (Python model attribute) and raw-pii-to-third-party (raw email or phone sent to an analytics host) rows; values are never printed. SKIPPED when it finds no source file.
@@ -2178,6 +2178,7 @@ def row(t):
     if "hint" not in d and t[0] in TPT and TPP.search(t[1]) and not TPS.search(t[3]) and t[3] not in TPI:
         d["hint"] = "test-path"; d["message"] += " [test-path]"; d["text"] += " [test-path]"
     if t[0] in ("gitleaks", "gitleaks-history", "trufflehog", "detect-secrets"): d["severity"] = ssev(t, d)  # a structured field only: a message suffix would break the parsers that read trailing tags
+    if t[0] == "csrf-cookie" and t[3] == "csrf-samesite-only": d["severity"] = "low"
     return d
 # Low-confidence buckets: generic-api-key (the low-signal rule) hits from gitleaks or gitleaks-history collapse when they are more than 3 in one group:
 # under a fixture DIRECTORY per (tool, top fixture dir), tagged likely-fixture; elsewhere per (tool, file), rule generic-api-key-summary, untagged unless the file is name-only fixture-like.

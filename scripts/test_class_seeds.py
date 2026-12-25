@@ -10,7 +10,7 @@ twin must never fire. A missing tool, or a pin_only seed on a tool version CI do
 counted and never a pass; a run where no seed ran fails, and
 under REQUIRE_SEMGREP=1 (CI's real-hub job, every tool installed) any SKIP fails. If a detector starts catching
 an expected miss, this test fails so the entry gets flipped on purpose. Fictional data only. No rule is edited here."""
-import concurrent.futures, glob, importlib.util, json, os, re, shutil, subprocess, sys, tempfile, threading
+import concurrent.futures, csv, glob, importlib.util, io, json, os, re, shutil, subprocess, sys, tempfile, threading
 
 sys.dont_write_bytecode = True  # builders import from the repo: leave no __pycache__
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -103,6 +103,16 @@ def cppcheck(path, c):
     return hit
 
 
+def flawfinder(path, c):
+    """True when flawfinder names the function c["rule"] in the seed (CSV column Name; default minimum level). SKIPPED when
+    not installed. flawfinder goes by the call's name, so this says nothing about whether a length was checked."""
+    if not shutil.which("flawfinder"):
+        return SKIPPED
+    r = subprocess.run(["flawfinder", "--csv", path], capture_output=True, text=True)
+    assert r.returncode == 0 and r.stdout.startswith("File,") and os.path.isfile(path), (path, r.returncode, r.stderr[-300:])
+    return any(x["Name"] == c["rule"] for x in csv.DictReader(io.StringIO(r.stdout)))
+
+
 GUARD = os.path.join(SKILL, "agentic-delivery", "scripts", "destructive_guard.py")
 
 
@@ -114,7 +124,7 @@ def guard(path, c):
     return rc == 2
 
 
-RUNNERS = {"semgrep": semgrep, "output_safety_check": osc, "cppcheck": cppcheck, "hook:destructive_guard": guard}
+RUNNERS = {"semgrep": semgrep, "output_safety_check": osc, "cppcheck": cppcheck, "flawfinder": flawfinder, "hook:destructive_guard": guard}
 
 
 def build(name, dst, kind):
@@ -125,7 +135,7 @@ def build(name, dst, kind):
     m.build(dst, kind)
 
 
-NOTE_C = "vuln and mutant fire on cppcheck 2.22.0; the run on CI's pinned version is not verifiable on this host"
+NOTE_C = "vuln and mutant fire on cppcheck 2.13.0 (CI's pin) and 2.23.0"
 
 
 def case(cls, seed, tool, rule, expect, why=""):

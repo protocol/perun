@@ -12,22 +12,24 @@ rule below closes that.
 
 Covers what comms_guard.py covers, through its extraction (imported, not copied): Bash `gh pr|issue|release create|edit|comment`,
 and `curl` or `gh api` calls to repos/<owner>/<repo>/pulls or /issues. Title: `--title`/`-t`, `-f title=...`, JSON `title`. Body:
-`--body`/`-b`/`--notes`, a heredoc, `$(cat FILE)`, `--body-file`/`-F FILE`, `-d`/`--input` JSON, `-f body=...`, `-F body=@FILE`. `-f`
+`--body`/`-b`/`--notes` (also with the quoted value attached, `-b"text"`), a heredoc, `$(cat FILE)`, `--body-file`/`-F FILE`, `-d`/`--input` JSON, `-f body=...`, `-F body=@FILE`. `-f`
 text is scanned as typed (`@jane` is a mention); `-F` reads `@FILE`, and a file it cannot read is scanned as typed. Every write in a
 command is read.
 
-Also read here, not by comms_guard.py: `gh issue|pr close|reopen --comment`/`-c`; `gh label create|edit` (the new name, `--description`);
+Also read here, not by comms_guard.py: `gh pr review --body`/`--body-file`; `gh pr merge --subject`/`-t` and `--body`/`--body-file` (the
+squash text GitHub builds when neither is given is not read); each `gh` verb named here with `-R`/`--repo` ahead of it
+(`gh issue -R o/r close`); `gh issue|pr close|reopen --comment`/`-c`; `gh label create|edit` (the new name, `--description`);
 `curl` or `gh api` writes to repos/<owner>/<repo>/milestones or /labels (`title`, `name`, `new_name`, `description`); and
 `git tag -m`/`--message`/`-F`/`--file` messages (no target repository, so always scanned). A body file the same command writes (`> F`,
 `>> F`, `tee F`) is read from the heredoc that feeds it, not from the disk, which holds an old copy or none; what it writes any other way
-(`echo`, `printf`, `cp`) is not read. Not covered: `gh pr merge|review`, `gh repo edit`, `--fill`, PATCH of `issues/comments/ID`, POST of
+(`echo`, `printf`, `cp`) is not read. Not covered: `gh repo edit`, `--fill`, PATCH of `issues/comments/ID`, POST of
 `pulls/N/comments/M/replies`, `repos/<o>/<r>/releases`, labels attached through `issues/N/labels`, a tag name, a tag or close written inside
-quotes (`bash -c "git tag ..."`; `"$(gh ...)"` is read), `-R` before the verb (`gh issue -R o/r close`), a `git` option other than
-`-c`/`-C` whose value is a separate word (`git --git-dir DIR tag`), `gh api graphql`,
+quotes (`bash -c "git tag ..."`; `"$(gh ...)"` is read), a `git` option other than
+`-c`/`-C`/`--git-dir`/`--work-tree` whose value is a separate word (`git --namespace N tag`), `gh api graphql`,
 `curl --data-urlencode` and `--json`; an API path whose repository is a command substitution or that follows more than 600 characters of
 its call; a heredoc whose end word holds a space; a body fed to stdin by a pipe or `<` (`-F -`, `--body-file -`; a heredoc is read); text
 that a shell variable or a command substitution other than `cat FILE` produces at run time; a single-quoted value with an escaped quote
-inside, a `$'...'` string, `-b"text"` or `-m"text"` with no space; a relative body file after `cd DIR &&` or with `git -C DIR` (read from
+inside, a `$'...'` string, an unquoted value attached to its option (`-btext`), a text option bundled with others (`-sb "text"`); a relative body file after `cd DIR &&` or with `git -C DIR` (read from
 the payload `cwd`, not DIR).
 
 Patterns: the actionable lines (non-blank, first non-space character not `#`) of `.banlist.txt`, then `.banlist.local.txt`, at the git
@@ -71,10 +73,13 @@ SELF_REPO = "protocol/perun"  # lower case; same constant as contribution/script
 TARGETS = re.compile(r"(?:(?<![\w-])(?-i:--repo[ =]+|-R[ =]*)[\"']?(?:github\.com/)?|https?://github\.com/|git@github\.com:)([\w.-]+)/([\w.-]+)"
                      r"|\brepos/([\w.-]+)/([\w.-]+)/(?:pulls|issues|milestones|labels)\b", re.I)
 END = re.compile(r"&&|\|\||[;|]|(?<![<>&\\])&(?!>)|(?<!\\)\n|(?<=\s)(?<!\\[ \t])#")  # the end of a command line: a separator, a newline that is not escaped, a comment
+# `gh` writes that comms_guard.GH does not match: `pr review|merge`, and `-R`/`--repo` before the verb.
+REPO = r"(?:(?:-R|--repo)(?:[ \t]+|=|(?![\s=]))[^\s;&|]+\s+)*"
+MORE_GH = re.compile(rf"\bgh\s+{REPO}(pr|issue|release)\s+{REPO}(create|edit|comment|review|merge)\b")  # searched like EXTRA
 # Writes comms_guard does not read (it lints prose; these only need the banlist). Group "kind" picks the reader in `_extra`.
 # It searches the command as `outgoing` blanks it: a quoted option value is one word, and `;`, `|`, `&` or a newline ends the command.
-EXTRA = re.compile(r"\bgh\s+(?:issue|pr)\s+(?P<close>close|reopen)\b|\bgh\s+label\s+(?:(?P<label>create)|(?P<relabel>edit))\b"
-                   r"|\bgit\s+(?:-[Cc]\s+\S+\s+|-(?![Cc]\s)\S+\s+)*(?P<tag>tag)(?![\w-])"
+EXTRA = re.compile(rf"\bgh\s+{REPO}(?:issue|pr)\s+{REPO}(?P<close>close|reopen)\b|\bgh\s+{REPO}label\s+{REPO}(?:(?P<label>create)|(?P<relabel>edit))\b"
+                   r"|\bgit\s+(?:(?:-[Cc]|--git-dir|--work-tree)\s+\S+\s+|-(?![Cc]\s|-(?:git-dir|work-tree)\s)\S+\s+)*(?P<tag>tag)(?![\w-])"
                    r"|(?:\bcurl\b|\bgh\s+api\b)[^\n;|&]{0,600}?\brepos/(?:[^/\s'\"]+/[^/\s'\"]+|\$\{?\w+\}?)/(?P<rest>milestones|labels)(?![\w.-])")
 
 
@@ -195,7 +200,8 @@ def _extra(G, kind, tail, cwd):
         title = flags(r"--name|-n")
         try:
             import shlex  # only a label write needs it; every other command skips the import
-            words = iter(shlex.split(tail, comments=True)[3:] if kind == "label" else ())
+            words = shlex.split(tail, comments=True)
+            words = iter(words[words.index("create") + 1:] if kind == "label" else ())
         except ValueError:  # an unbalanced quote: no name to read
             words = iter(())
         for w in words:
@@ -227,7 +233,8 @@ def outgoing(cmd, cwd):
         # An EXTRA write only mentioned in a quoted string, a comment or a heredoc body is not one, so these are blanked too, except a quoted
         # path and `"$(gh ...)"`.
         words = G._plain(cmd, lambda s: "repos/" in s and not re.search(r"\s", s) or re.match(r"\"\$\(\s*(?:gh|curl|git)\b", s))
-        writes = sorted([*G.GH.finditer(line), *G.REST.finditer(line), *EXTRA.finditer(words)], key=lambda m: m.start())
+        writes = sorted([*G.GH.finditer(line), *G.REST.finditer(line), *EXTRA.finditer(words),
+                         *(m for m in MORE_GH.finditer(words) if not G.GH.match(line, m.start()))], key=lambda m: m.start())
         for i, m in enumerate(writes):
             tail = cmd[m.start():]
             end = writes[i + 1].start() - m.start() if i + 1 < len(writes) else len(tail)
@@ -238,8 +245,10 @@ def outgoing(cmd, cwd):
             own = cmd[start:stop] + (cmd[h.start(3) - 1:h.end()] if h and h.start() < stop < h.end() else "")  # its command line and the heredoc opened on it
             if m.re is EXTRA:
                 texts = [_extra(G, m.lastgroup, own, cwd)]
-            elif m.re is G.GH:  # `own` first: in `tail` the `--body` of a later command hides this one's `--body-file`
-                texts = [(_try(lambda: next((G._value(r, cwd) for r in G._flags(t, r"--title|-t")), None)), _try(G._gh_body, t, m.group(1), cwd)) for t in (own, tail)]
+            elif m.re is G.GH or m.re is MORE_GH:  # `own` first: in `tail` the `--body` of a later command hides this one's `--body-file`
+                titles = r"--title|-t" if m.re is G.GH else r"--title|--subject|-t"  # only a merge has a --subject: in `tail` it belongs to a later command
+                texts = [(_try(lambda: next((G._value(r, cwd) for r in G._flags(t, titles)), None)), _try(G._gh_body, t, m.group(1), cwd))
+                         for t in ((own, tail) if m.re is G.GH else (own,))]  # a later `git checkout -b X` is not a merge body
             else:
                 texts = [(_try(G._rest_field, t, cwd, "title", True), _try(G._rest_field, t, cwd, "body", True)) for t in (own, tail)]
             title, body = ("\n".join(dict.fromkeys(filter(None, part))) for part in zip(*texts))

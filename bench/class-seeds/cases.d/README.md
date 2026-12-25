@@ -8,7 +8,7 @@ in-file cases. No Python edit needed.
 ```
 
 - `seed`: a file or a directory under `bench/class-seeds/{vuln,clean,mutant}/` (same name in each).
-- `tool`: `semgrep` (the whole `templates/semgrep-taint/` dir), `output_safety_check`, `cppcheck`, or
+- `tool`: `semgrep` (the whole `templates/semgrep-taint/` dir), `output_safety_check`, `cppcheck`, `flawfinder` (`rule` is the function name it reports), or
   `hub:<name>`. A hub seed is copied to the root of a fresh temp git repo and `review_checks.sh --base HEAD~1` (a seed with its own `.git`, i.e. a builder repo, runs `--full`)
   runs there (`REVIEW_SEMGREP_REGISTRY=0 CI=true`, temp HOME); a hit is a row from tool `<name>`.
 - `rule`: substring the hit's rule or check id must contain (`""` = any rule of that tool).

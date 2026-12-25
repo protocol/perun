@@ -65,9 +65,9 @@ def _plain(tail, keep=None):
 
 
 def _flags(tail, names):
-    """Yield the raw text after each occurrence of a flag in `names` (regex alternation), `--flag value` or `--flag=value`.
+    """Yield the raw text after each occurrence of a flag in `names` (regex alternation), `--flag value`, `--flag=value` or `-f"value"`.
     A flag-like word inside a quoted string (the title "Add -b flag") or a heredoc body is not a flag."""
-    for m in re.finditer(rf"(?:^|\s)(?:{names})(?:=|[ \t]+)", _plain(tail)):
+    for m in re.finditer(rf"(?:^|\s)(?:{names})(?:=|[ \t]+|(?=\x00))", _plain(tail)):  # NUL: the quote of an attached value
         yield tail[m.end():]
 
 
