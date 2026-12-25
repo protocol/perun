@@ -796,6 +796,11 @@ def _adopt(lock_dir: str, build_id: str | None) -> int:
     if rec is None:
         if _lock_is_free(lock_dir):
             return _LOCK_FREED
+        if _proc_start(os.getpid()) is None:  # our own start time is unreadable: no holder can be verified
+            return _refuse(ORPHAN_MARKER, f"orphan holds lock: {lock_dir} is locked, but process start times cannot "
+                           "be read here (for example inside a sandbox), so its holder cannot be verified; not adopted "
+                           "and nothing started. Adopting needs both the holder and this command to be started "
+                           "outside the sandbox; stop the holder only if it is yours")
         return _refuse(ORPHAN_MARKER, f"orphan holds lock: {lock_dir} is locked, but its record names no live "
                        "process with the recorded start time (dead pid, reused pid, or no record); not adopted "
                        "and nothing started. Find the holder with `lsof` on the lock file and stop it only if it "
@@ -1067,9 +1072,23 @@ def _selftest() -> int:
     import shutil
 
     failures: list[str] = []
+    skipped: list[str] = []
     total = {"n": 0}
+    # these cases need the holder's start time; under CI they still run, so a pipeline cannot lose them
+    unreadable = not os.environ.get("CI") and _proc_start(os.getpid()) is None
+    if unreadable:  # a fault in _proc_start itself must fail these cases: skip them only if `ps` does not run either
+        try:
+            unreadable = subprocess.run(["ps", "-p", str(os.getpid())], capture_output=True, timeout=10).returncode != 0
+        except (OSError, subprocess.SubprocessError):
+            pass
+    needs_start_time = {"singleton-second-start-adopts", "singleton-adopts-without-build-id",
+                        "singleton-stale-build-not-adopted", "singleton-survives-wrapper-sigkill",
+                        "singleton-stale-exit-75-with-marker"}
 
     def check(label: str, cond: bool, detail: str = "") -> None:
+        if unreadable and label in needs_start_time:
+            skipped.append(label)
+            return
         total["n"] += 1
         if not cond:
             failures.append(f"{label}: {detail}" if detail else label)
@@ -1082,12 +1101,15 @@ def _selftest() -> int:
         shutil.rmtree(tmp, ignore_errors=True)
 
     passed = total["n"] - len(failures)
+    note = f", {len(skipped)} not checked" if skipped else ""
+    if skipped:
+        print(f"NOT CHECKED here: {', '.join(skipped)} (process data cannot be read)")
     if failures:
-        print(f"SELFTEST FAILED ({passed}/{total['n']}):")
+        print(f"SELFTEST FAILED ({passed}/{total['n']}{note}):")
         for f in failures:
             print(f"  - {f}")
         return 1
-    print(f"SELFTEST OK: {passed}/{total['n']}")
+    print(f"SELFTEST OK: {passed}/{total['n']}{note}")
     return 0
 
 

@@ -228,7 +228,9 @@ sc_local() {
   sc_ex=$(mktemp -d "${TMPDIR:-/tmp}/supply-chain-sc.XXXXXX") || { skip scorecard "mktemp failed"; return; }
   trap 'rm -rf "$sc_ex"' EXIT # also on SIGTERM/SIGHUP/SIGINT: the export is a full copy of the tracked files
   if ! (set -o pipefail; GIT_NO_LAZY_FETCH=1 git -C "$top" archive HEAD | tar -x -C "$sc_ex"); then skip scorecard "git archive HEAD failed (no commits, or objects missing in a partial clone: lazy fetch is off to stay offline)"
-  elif scorecard --local="$sc_ex" --show-details \
+  # scorecard asks the registry of every unpinned image for its digest and has no switch for it: a dead proxy keeps this scan offline
+  elif env HTTPS_PROXY=http://127.0.0.1:0 https_proxy=http://127.0.0.1:0 HTTP_PROXY=http://127.0.0.1:0 http_proxy=http://127.0.0.1:0 NO_PROXY= no_proxy= \
+    scorecard --local="$sc_ex" --show-details \
     --checks=Binary-Artifacts,Dangerous-Workflow,Dependency-Update-Tool,License,Packaging,Pinned-Dependencies,SAST,Security-Policy,Token-Permissions
   then echo "ok scorecard (local export of HEAD in $top$sub; partial view, not comparable with a public Scorecard score; no pass/fail threshold)"
   else echo "FAIL scorecard"; rc=1; fi

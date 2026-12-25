@@ -88,6 +88,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 if [ "${REVIEW_OFFLINE:-}" = 1 ]; then REVIEW_OSV=; export GOPROXY=off GOSUMDB=off GOPRIVATE='*' GONOSUMDB='*' GOTOOLCHAIN=local
   for v in REVIEW_EXPLOIT_RANK REVIEW_SCORECARD; do [ "${!v:-0}" != 1 ] || { echo "review_checks: NOT CHECKED: $v=1 ignored (offline: REVIEW_OFFLINE=1)" >&2; }; unset "$v"; done
 fi
+# A dead proxy for hub scanners that call out although nothing they report depends on it, and have no switch: kics asks api.github.com for the
+# latest release, scorecard --local asks the image registry for digests of unpinned images (remediation text the rows never carry). Port 0: nothing can listen there, so the call always fails at once.
+nonet=(HTTPS_PROXY=http://127.0.0.1:0 https_proxy=http://127.0.0.1:0 HTTP_PROXY=http://127.0.0.1:0 http_proxy=http://127.0.0.1:0 NO_PROXY= no_proxy=)
 cd "$repo"
 if [ "$wr" = 1 ]; then base=$(git hash-object -t tree /dev/null); ref=HEAD # whole repo: every tracked file against the empty tree
 else ref=$base; git rev-parse --verify -q "$base^{commit}" >/dev/null || { echo "review_checks: unresolvable base '$base'" >&2; exit 2; }; fi
@@ -1302,7 +1305,7 @@ hubcmd() {
     # CKV_SKIP_PACKAGE_UPDATE_CHECK=true: --skip-download leaves checkov's own-version lookup (pypi.org) on; env var, not a flag, so an older checkov ignores it
     checkov) cmd=(env CKV_SKIP_PACKAGE_UPDATE_CHECK=true checkov -f "$1" -o json --quiet --skip-download --soft-fail) ;;
     hadolint) cmd=(hadolint -f json --no-fail "$1") ;;
-    scorecard) cmd=(env -u GITHUB_AUTH_TOKEN -u GITHUB_TOKEN -u GH_TOKEN scorecard --local=. --checks=Binary-Artifacts,Dangerous-Workflow,Token-Permissions,Pinned-Dependencies --format=json) ;; # whole repo (cwd), no token
+    scorecard) cmd=(env -u GITHUB_AUTH_TOKEN -u GITHUB_TOKEN -u GH_TOKEN "${nonet[@]}" scorecard --local=. --checks=Binary-Artifacts,Dangerous-Workflow,Token-Permissions,Pinned-Dependencies --format=json) ;; # whole repo (cwd), no token
     ruff-security) cmd=(ruff check --isolated --ignore-noqa --select S --ignore S404 --output-format json --no-cache --exit-zero "$@") ;; # same rule id as bandit's B404 above
     syft) sb=$(mktemp "$td/sbom.XXXXXX"); cmd=(env SYFT_CHECK_FOR_APP_UPDATE=false syft "$1" -o "syft-json=$sb") ;; # the update check phones home; the SBOM outlives the run
     staticcheck) cmd=(env GOPROXY=off GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOWORK=off staticcheck -f json ./...); okrc="1" ;; # exit 1 = a problem found, but also a setup failure (lintcmd/cmd.go): empty output with exit 1 is not run, and a missing module cache fails offline; one JSON object per line
@@ -1319,7 +1322,7 @@ hubcmd() {
     kube-linter) cmd=(kube-linter lint --format json "$@"); okrc="1" ;; # exit 1 = lint reports (command.go returns "found N lint errors")
     # the report goes to a fresh dir under $td; --disable-secrets (gitleaks owns secrets); DISABLE_CRASH_REPORT=false stops the only documented phone-home; exit 20-60 = results by severity (docs.kics.io/latest/results)
     kics) mkdir -p "$td/kics"; jf=$td/kics/results.json; okrc="20 30 40 50 60"; kq=(); kr=$(realpath "$(command -v kics)" 2>/dev/null) && [ -n "$kr" ] && kd=$(dirname "$kr")/../share/kics/assets/queries && [ -d "$kd" ] && kq=(-q "$kd") # no realpath: no -q (never a "." path relative to the scanned repo); brew kics exits 126 "unable to find queries" outside its install dir; -q only when the brew share dir exists
-      cmd=(env DISABLE_CRASH_REPORT=false kics scan ${kq[@]+"${kq[@]}"} -p "$(IFS=,; echo "$*")" --no-progress --disable-secrets --report-formats json -o "$td/kics") ;;
+      cmd=(env "${nonet[@]}" DISABLE_CRASH_REPORT=false kics scan ${kq[@]+"${kq[@]}"} -p "$(IFS=,; echo "$*")" --no-progress --disable-secrets --report-formats json -o "$td/kics") ;;
     # exit 1 = lint errors; the project's own binary only (never npx, no network); -f json is the built-in formatter
     eslint-security) cmd=(./node_modules/.bin/eslint -f json "$@"); okrc="1" ;;
     licensee) cmd=(licensee detect --json "$1") ;;
