@@ -370,5 +370,42 @@ class SandboxProbeTests(unittest.TestCase):
         self.assertIn('Fix: add "~/.cache" to sandbox.filesystem.allowWrite', r["sandbox cache-write"][1])
 
 
+class InstalledSkillsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.repo, self.home = self.tmp / "r", self.tmp / "h"
+        self.repo.mkdir(); self.home.mkdir()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def skill(self, root, host, name, version):
+        d = root / host / "skills" / name
+        d.mkdir(parents=True)
+        (d / "SKILL.md").write_text(f"---\nname: {name}\nversion: {version}\n---\n")
+
+    def row(self):
+        return rows(self.repo, self.home)["installed skills"]
+
+    def test_lists_each_tool_folder_links_and_stale_home_copy(self):
+        for name, v in (("deep-code-review", "1.700.0"), ("idea-critic", "1.2.1"), ("own-skill", "9.0")):  # own-skill is not Perun's
+            self.skill(self.repo, ".claude", name, v)  # the release is deep-code-review's version
+        (self.repo / ".cursor/skills").mkdir(parents=True)
+        for name in ("deep-code-review", "idea-critic"):
+            (self.repo / ".cursor/skills" / name).symlink_to(f"../../.claude/skills/{name}")
+        self.skill(self.repo, ".codex", "own-skill", "1.0.0")  # no Perun skill: no text for .codex
+        self.skill(self.home, ".claude", "deep-code-review", "1.690.0")
+        self.assertEqual(self.row(), ("INFO", ".claude: 2 skills, 1.700.0; .cursor: 2, links to .claude; ~/.claude: 1, 1.690.0"))
+
+    def test_partly_linked_and_a_folder_without_deep_code_review(self):
+        self.skill(self.repo, ".claude", "deep-code-review", "1.700.0")
+        self.skill(self.repo, ".agents", "idea-critic", "1.9.0")
+        (self.repo / ".agents/skills/deep-code-review").symlink_to("../../.claude/skills/deep-code-review")
+        self.skill(self.repo, ".codex", "idea-critic", "1.9.0")
+        self.skill(self.repo, ".codex", "positioning", "not-a-version")
+        self.assertEqual(self.row()[1], ".claude: 1 skill, 1.700.0; .agents: 2, 1.700.0, 1 of them link to .claude; .codex: 2, 1.9.0/no version")
+
+    def test_none_is_one_sentence_and_never_changes_the_exit_code(self):
+        self.assertEqual(self.row(), ("INFO", "no Perun skill in a tool folder of the repo or of the home folder"))
+
+
 if __name__ == "__main__":
     unittest.main()

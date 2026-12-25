@@ -498,6 +498,62 @@ class FeedingHeredoc(Base):
         self.assertIn("body line 2 (pattern 3)", err)
 
 
+class MoreForms(Base):
+    """`gh pr review|merge`, `-R` before the verb, an attached quoted value and `git --git-dir|--work-tree DIR tag`."""
+
+    def setUp(self):
+        super().setUp()
+        git(self.repo, "remote", "add", "origin", "https://github.com/acme/acme-widgets.git")
+
+    def check(self, form, where, target="-R o/r"):
+        self.assertIn(where, self.denied(form.format(x=IDENT, r=target)))
+        self.allowed(form.format(x="all good", r=target))
+        self.allowed(f"git commit -m 'example: {form.format(x=IDENT, r=target).replace(chr(39), chr(34))}'")
+
+    def test_pr_review_and_merge(self):
+        body = self.write("body.md", f"intro\n{IDENT}\n")
+        for form in ("gh pr review 5 {r} --body '{x}'", "gh pr review 5 -a {r} -b '{x}'", "gh pr merge 5 {r} --squash --body '{x}'",
+                     "gh pr merge 5 {r} -s -b '{x}'"):
+            self.check(form, "body line 1 (pattern 3)")
+            self.allowed(form.format(x=IDENT, r="-R acme/acme-gadgets"))
+        for form in ("gh pr merge 5 {r} --squash --subject '{x}'", "gh pr merge 5 {r} -s -t '{x}'"):
+            self.check(form, "title (pattern 3)")
+            self.allowed(form.format(x=IDENT, r="-R acme/acme-gadgets"))
+        for cmd in ("gh pr review 5 --body-file ", "gh pr review 5 -F ", "gh pr merge 5 --body-file ", "gh pr merge 5 -F "):
+            self.assertIn("body line 2 (pattern 3)", self.denied(cmd + body))
+
+    def test_a_later_command_is_not_the_review_or_merge_text(self):
+        self.allowed(f"gh pr merge 5 --squash && git checkout -b '{IDENT}'")
+        self.allowed(f"gh pr review 5 --approve; git commit -m ok; sort -t '{IDENT}' f")
+
+    def test_repository_before_the_verb(self):
+        for form, where in (("gh issue {r} close 5 -c '{x}'", "body line 1"), ("gh pr {r} reopen 5 --comment '{x}'", "body line 1"),
+                            ("gh pr {r} comment 5 --body '{x}'", "body line 1"), ("gh issue {r} create -t '{x}' -b ok", "title"),
+                            ("gh release {r} create v1 --notes '{x}'", "body line 1"), ("gh {r} issue edit 5 -b '{x}'", "body line 1"),
+                            ("gh label {r} create '{x}'", "title"), ("gh label {r} edit bug --description '{x}'", "body line 1")):
+            for spelled in ("-R o/r", "--repo=o/r", '--repo "o/r"'):
+                self.assertIn(where, self.denied(form.format(x=IDENT, r=spelled)))
+            self.check(form, where)
+            self.allowed(form.format(x=IDENT, r="-R acme/acme-gadgets"))
+            self.allowed(form.format(x=IDENT, r="--repo=acme/acme-gadgets"))
+
+    def test_attached_value(self):
+        for flag, form, where in (("-b", "gh issue comment 1 {r} {f}", "body line 1"), ("-t", "gh issue create {r} -b ok {f}", "title"),
+                                  ("-c", "gh issue close 1 {r} {f}", "body line 1"), ("-m", "git tag -a v1 {f}", "body line 1")):
+            for value in (flag + '"{x}"', flag + "'{x}'", flag + "={x}w"):
+                cmd = form.replace("{f}", value if "=" not in value else value.replace("{x}w", '"{x}"'))
+                self.assertIn(where, self.denied(cmd.format(x=IDENT, r="")))
+                self.allowed(cmd.format(x="all good", r=""))
+                if flag != "-m":
+                    self.allowed(cmd.format(x=IDENT, r="-R acme/acme-gadgets"))
+            self.allowed(f"git commit -m 'write {flag}\"{IDENT}\" with no space'")
+
+    def test_git_dir_and_work_tree(self):
+        for form in ("git --git-dir /srv/x tag -a v1 -m '{x}'", "git --work-tree /srv/x tag v1 -m '{x}'",
+                     "git --git-dir /srv/x --work-tree /srv/y tag v1 -m '{x}'"):
+            self.check(form, "body line 1 (pattern 3)")
+
+
 class Wiring(unittest.TestCase):
     def test_registered_once_on_bash_without_or_true_and_known_to_the_doctor(self):
         with open(TEMPLATE) as fh:

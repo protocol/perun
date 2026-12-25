@@ -95,6 +95,33 @@ def shadowed_skills(repo, home):
     return ("OK", f"{compared} repo-local skill(s) match the global copy") if compared else na
 
 
+def installed_skills(repo, home):
+    """One line naming, per tool folder (SKILL_HOSTS) of the repo and of the home folder (marked `~`), the Perun skills it holds:
+    how many, their version and how many are links to that tree's .claude copy. Only names this checkout ships count; a
+    skill without a readable SKILL.md (a dangling link, say) does not. Each skill numbers itself, so the version is that of
+    deep-code-review (the release); a folder without it lists the versions it has. Folders without Perun skills are left out, and so
+    is one that cannot be read (os.path, not Path: before Python 3.14 is_file() raises on such a folder, before 3.13 resolve() on a link loop). Reads only."""
+    shipped = [p.parent.name for p in (SRC / ".claude/skills").glob("*/SKILL.md")]
+    out = []
+    for mark, root in (("", repo), ("~/", home)):
+        if mark and home.resolve() == repo.resolve():
+            break
+        for host in SKILL_HOSTS:
+            found = [d for d in (root / host / "skills" / n for n in shipped) if os.path.isfile(d / "SKILL.md")]
+            if not found:
+                continue
+            links = 0 if host == ".claude" else sum(os.path.realpath(d) == os.path.realpath(root / ".claude/skills" / d.name) for d in found)
+            text = f"{mark}{host}: {len(found)}" + ("" if out else " skill" if len(found) == 1 else " skills")
+            if links == len(found):
+                text += ", links to .claude"
+            else:
+                vers = {skill_ver(d / "SKILL.md") for d in [d for d in found if d.name == "deep-code-review"] or found}
+                text += ", " + "/".join(sorted(vers - {None}, key=_vkey) + ["no version"] * (None in vers))
+                text += f", {links} of them link to .claude" if links else ""
+            out.append(text)
+    return "; ".join(out) or "no Perun skill in a tool folder of the repo or of the home folder"
+
+
 def auto_update():
     """perun_auto_update imported from this checkout (tag parsing, canonical remote and the log path live there, not here)."""
     d = str(SRC / ".claude/skills/agentic-delivery/scripts")
@@ -324,6 +351,7 @@ def check(repo, home):
         add("OK", "global copy", g or "none")
     st, detail = shadowed_skills(repo, home)
     add(st, "stale local skills", detail)
+    add("INFO", "installed skills", installed_skills(repo, home))
     if os.environ.get("DCR_NO_PROBE"):
         add("INFO", "newest release", "not checked (DCR_NO_PROBE set; it needs the network)")
     else:

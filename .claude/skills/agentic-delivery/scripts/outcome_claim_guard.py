@@ -69,6 +69,10 @@ SUBJECT = re.compile(r"\b(pipelines?|ci|gates?|trains?|queues?|merg\w+|land\w*|l
 COUNT = re.compile(r"\b\d+\s+(?:\w+\s+)?(?:PRs?|pull requests?|lanes?|tests?|files?|commits?|agents?|subagents?)\b"
                    r"(?:\s+\w+)?\s+(?:merged|landed|opened|spawned|added|touched|shipped|launched|running|in flight)",
                    re.I)
+CONFLICT = re.compile(r"\s+(?:(?:the|a|an|all|both|its|\d+)\s+)*(?:merge\s+)?conflicts?\b(?!\s*(?:,|and)\s+(?:the|a|an|all|its)\b)", re.I)
+CONFLICT_IT = re.compile(r"\s+(?:it|them)\b", re.I)
+HIT_CONFLICT = re.compile(r"\bconflicts?\b[^,;:]*,", re.I)
+FIRST_PERSON = re.compile(r"\b(?:I|we)\s+$", re.I)  # a bare "Resolved the merge conflicts on #5." stays a claim
 TALLY = re.compile(r"(?<![#\w])(?<!\bthe\s)(?<!\bthose\s)(?<!\bthese\s)\d+\s+(?:\w+\s+)?(?:have\s+)?(?:merged|landed)\s+(?:today|so far|this (?:week|session|run)|since)\b",
                    re.I)
 STATE = re.compile(r"\b\d+\s+(?:\w+\s+)?(?:still\s+)?(?:open|queued|waiting|pending|remaining)\b", re.I)  # a tally beside a backlog is a status
@@ -166,6 +170,8 @@ def claims(text):
             word, rest = m.group(0).lower(), s[m.end():]
             if word == "done" and _document_done(s, before):
                 continue
+            if word == "resolved" and FIRST_PERSON.search(before) and (CONFLICT.match(rest) or CONFLICT_IT.match(rest) and HIT_CONFLICT.search(before)):
+                continue  # "I resolved the merge conflicts" is a step, not a result; other claims in the sentence still count
             edit = EDIT.match(rest)
             if word in ("fixed", "resolved", "solved") and (
                     edit and not SUBJECT.search(re.split(r"[,:;.]", rest[edit.end():])[0]) or

@@ -37,22 +37,22 @@ Parallel lanes must not bump the version: each one claims "main + 1" and all but
 
 - **Lane:** add `changelog.d/<slug>.md` (the body for the release heading: `### Added` plus bullets;
   put any `size-budget-raise:` marker here). Do not touch `VERSION`, `metadata.version`,
-  `plugin.json` or the top of `CHANGELOG.md`. Do not commit the derived files `SHA256SUMS`, `INDEX.md`
-  or `size-budgets.tsv` rows: committing them makes any two PRs conflict once one merges. CI rebuilds them
+  `plugin.json` or the top of `CHANGELOG.md`. Do not commit derived files `SHA256SUMS`, `INDEX.md`
+  or `size-budgets.tsv` rows: they make PRs conflict. CI rebuilds them
   for an unlanded PR (`scripts/regen-unlanded.sh`; the size ratchet still compares the rebuilt rows to
   main), and the land commit carries them and is checked byte-for-byte. Register a new test by adding
-  `scripts/ci-tests.d/<slug>.sh` (one command line), not a line in `ci.yml`. CI splits the registrations over the
+  `scripts/ci-tests.d/<slug>.sh` (one command line), not a line in `ci.yml`. It runs as `bash -e scripts/ci-tests.d/<slug>.sh`, as in CI; the `scripts/test-*.sh` it calls run with plain `bash` (some expect a failing command and stop early under `-e`). CI splits the registrations over the
   parallel `perpr` legs by recorded seconds (`scripts/ci-durations.tsv`: the longest test goes first, to the least-loaded leg; a
   test with no row counts as the median, so adding one needs no table edit; `*.bg.sh` ones go round-robin;
   `SHARD=i/N bash scripts/ci-tests-shard.sh` lists leg i's of the N legs), so a test must not rely on another registration having run first.
   `bash scripts/run-ci-tests.sh --affected` runs the registered tests a changed file can reach plus those that read the whole tree (the pre-push default),
-  so run it before pushing instead of just your own new test.
+  so run it before pushing.
   Raw benchmark runs are not in the tree: `bash scripts/fetch-bench.sh` restores them from tag `v1.697.0`
   (without them, the checks that recompute recorded results print `SKIP`, or fail under `REQUIRE_BENCH=1` as in CI).
-  Inputs frozen by landed benches (`SHA256-frozen.txt`) stay in the tree, as does all of `docs/bench/comms-r5-1017` (its frozen list has an unreadable line). The evil-twin recorded runs stay too: their driver is hash-frozen, so it cannot check for missing data itself. Never move or delete tag `v1.697.0`: it holds the only tree-level copy of those runs. Never move or delete tag `v1.698.0` either: the folder READMEs restore removed raw output from it.
+  Inputs frozen by landed benches (`SHA256-frozen.txt`) stay in the tree, as do all of `docs/bench/comms-r5-1017` (its frozen list has an unreadable line) and the evil-twin runs (their hash-frozen driver cannot check for missing data). Never move or delete tag `v1.697.0` (the only tree-level copy of those runs) or `v1.698.0` (the folder READMEs restore removed raw output from it).
   `bash scripts/ci-gates.sh fragments --config scripts/size-budgets.tsv changelog.d` checks the fragment's marker
-  lines and headings (the pre-commit and pre-push hooks, land and CI run it), so a malformed fragment fails your
-  commit instead of the release.
+  lines and headings (hooks, land and CI run it), so a malformed fragment fails your
+  commit, not the release.
 - **Test-time table:** refresh `scripts/ci-durations.tsv` when the slowest `perpr` leg's `Per-PR tests` step is more than 20%
   over the fastest on a PR run (until then a new test counts as the median, so only the balance drifts). Save the job log of
   every `perpr` leg as `leg1.log` ... `legN.log` (`gh api repos/<owner>/<repo>/actions/jobs/<job id>/logs`; the job id is in

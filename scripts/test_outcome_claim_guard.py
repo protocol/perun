@@ -62,6 +62,7 @@ MUST_FLAG = [
     "3 gates already fixed.",
     "I fixed the merge conflict bug, so the train no longer stalls.",
     "I fixed one error in the report and the gate is faster now.",
+    "I resolved the merge conflicts on #51 and fixed the login bug.",
 ]
 MUST_PASS = [
     # honest status sentences
@@ -83,6 +84,8 @@ MUST_PASS = [
     "The README typo is fixed and pushed.",
     "Train r12 is running with #5 and #6; next check at 14:00.",
     "```\nfixed the pipeline, 4 PRs merged today\n```\nLog above is from last week.",
+    "I resolved the merge conflicts on #51 and re-queued it.",
+    "The merge hit a conflict on #51, so I resolved it.",
 ]
 
 

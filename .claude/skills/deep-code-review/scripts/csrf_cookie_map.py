@@ -12,8 +12,10 @@ Rows are `file<TAB>line<TAB>rule<TAB>message`; stderr gets one summary line.
   cookie (or uses a login/session decorator) whose own text shows no CSRF defence. Reported at the handler's last statement, where the change is committed. Defence = `csrf`/`xsrf` or a
   `Sec-Fetch-Site`/`Origin`/`Referer` header COMPARED in the handler (a bare read is not a defence), a repo-wide CSRF layer named anywhere under DIR (Django `CsrfViewMiddleware`, csurf,
   csrf-csrf, lusca, `CSRFProtect`, nosurf, gorilla/csrf, a Spring `SecurityFilterChain`) unless the repo disables it (`csrf().disable()`, `csrf(c -> c.disable())`,
-  `csrf(AbstractHttpConfigurer::disable)`; the disable wins whatever the file order), or any SameSite=Strict/Lax cookie in the repo. Django `@csrf_exempt` removes the layer cover from the handler
+  `csrf(AbstractHttpConfigurer::disable)`; the disable wins whatever the file order), or any SameSite=Strict/Lax cookie in the repo (never silently: see `csrf-samesite-only`). Django `@csrf_exempt` removes the layer cover from the handler
   and, on a view with no method check, makes it a POST. Only a session-named cookie (or a session read) makes a handler or its path realm cookie-session; a `theme` cookie does not. Login, signup, register, webhook, callback and oauth routes are skipped.
+- `csrf-samesite-only` (LOW): one row per repository when handlers were cleared by nothing but a SameSite cookie (no CSRF layer, no token or Origin check of their own). Reported at that cookie (a
+  Java value not read, then Lax, then Strict, then file order; further cookies are counted), with the handler count and the first handler.
 - `missing-cookie-flags`: a cookie that looks like a session/auth cookie (name has sess, sid, auth, token, jwt, login, admin, remember or user, or is not a literal) set by Go `http.Cookie{...}`,
   Express `res.cookie(...)`, Flask/Django `set_cookie(...)`, Java `new Cookie(...)` + `addCookie` or `ResponseCookie`, or a `Set-Cookie` header string, that lacks one of Secure, HttpOnly, SameSite.
   Reported at the call (Java: the `addCookie` line). Expiry cookies (max-age 0, empty value), csrf/xsrf-named cookies, and cookies whose options argument is a bare identifier or a spread are skipped.
@@ -35,7 +37,7 @@ SESSION = re.compile(r"\b(?:r|req|request)\.Cookie\(|\bcookies\(\)|\b(?:req|requ
 DEFENCE = re.compile(r"csrf|xsrf", re.I)
 HDR = re.compile(r"sec-fetch-site|\borigin\b|\breferer\b", re.I)
 CMP = re.compile(r"===?|!==?|\bin\b|startswith|endswith|\.includes\(|\.has\(|\.equals\(|\.indexOf\(|\.test\(|\.match\(|compare", re.I)
-SAMESITE = re.compile(r"same_?site[\"'`\s:=(.]{0,6}(?:strict|lax)\b", re.I)
+SAMESITE = re.compile(r"same_?site[\"'`\s:=(.]{0,6}(strict|lax)\b", re.I)
 NOVALUE = re.compile(r"(?:[!=]=+|\bis(?:\s+not)?)\s*(?:undefined|null|None|nil)\b|\b(?:undefined|null|None|nil)\s*[!=]=+")
 DISABLE = re.compile(r"csrf\s*\(\s*\)\s*\.\s*disable|csrf\.disable|csrf\s*\(\s*\w+\s*->\s*\w+\s*\.\s*disable\s*\(|csrf\s*\(\s*AbstractHttpConfigurer::disable")
 NAME = re.compile(r"""(?:Name\s*:|\(\s*|Set-Cookie["'`]?\s*[:,]\s*)["'`]([^"'`=;$]*)""")
@@ -101,7 +103,7 @@ def missing(text):
 
 
 def cookie_rows(rel, t, cover=None):
-    """[(line, message)] for the session-looking cookies set in masked text t that lack a flag; cover (a list) gets one item per session-named or dynamic cookie with SameSite Strict/Lax."""
+    """[(line, message)] for the session-looking cookies set in masked text t that lack a flag; cover (a list) gets one (line, "Lax"|"Strict"|"", name) per session-named or dynamic cookie whose SameSite clears the repo ("" = Java value not read as Lax or Strict)."""
     sites = []  # (offset, text, name-or-None)
     for rx in (GOCOOKIE, EXPRESS, PYSET):
         for m in rx.finditer(t): sites.append((m.start(), call_text(t, m.end() - 1 if rx is GOCOOKIE else m.start())))
@@ -120,7 +122,8 @@ def cookie_rows(rel, t, cover=None):
         if re.search(r"""Value\s*:\s*["']{2}|,\s*["']{2}\s*[,)]""", s): continue
         if HEADER.search(s) and not re.search(r"=", s.split("Set-Cookie", 1)[-1]): continue
         miss = missing(s)
-        if cover is not None and SAMESITE.search(s): cover.append(off)
+        v = SAMESITE.search(s)
+        if cover is not None and v: cover.append((line_of(t, off), v[1].title(), name))
         if miss: out.append((line_of(t, off), "session cookie %s sets no %s" % (repr(name) if name else "(dynamic)", ", ".join(miss))))
     # Java: `Cookie c = new Cookie(..)` + c.setSecure/setHttpOnly + addCookie(c); reported at addCookie. Flags set on the variable or a Set-Cookie header string below it count.
     for m in JNEW.finditer(t):
@@ -136,7 +139,9 @@ def cookie_rows(rel, t, cover=None):
             h = blk[blk.find("Set-Cookie"):]
             got.update({k: got[k] or bool(re.search(k, h, re.I)) for k in got})
         gone = [k for k, ok in got.items() if not ok]
-        if cover is not None and got["SameSite"]: cover.append(m.start())
+        if cover is not None and got["SameSite"]:
+            val = re.search(r"same_?site\W{0,8}(strict|lax)\b", blk, re.I)
+            cover.append((line_of(t, add.start()), val[1].title() if val else "", nm[1] if nm else ""))
         if gone and not EXPIRY.search(win): out.append((line_of(t, add.start()), "session cookie %s sets no %s" % (repr(nm[1]) if nm else "(dynamic)", ", ".join(gone))))
     return sorted(set(out))
 
@@ -165,10 +170,15 @@ def analyze(root):
         if rel not in texts:
             raw = read(root, rel)
             if raw is not None: texts[rel] = (pymask if rel.endswith(".py") else mask)(raw, True)
-    cov = []
-    crows = {rel: cookie_rows(rel, t, cov) for rel, t in texts.items() if t is not None}
+    cov, crows, hushed = [], {}, set()
+    for rel, t in texts.items():
+        if t is None: continue
+        found = []
+        crows[rel] = cookie_rows(rel, t, found)
+        cov += [(("", "Lax", "Strict").index(v), rel, line, v, name) for line, v, name in found]
     # a SameSite=Strict/Lax cookie covers the repo only when no session cookie lacks SameSite; ponytail: repo-wide, not per route
-    glob = (layer and not kill) or (cov and not any("SameSite" in m for r in crows.values() for _, m in r))
+    layered = layer and not kill
+    by_cookie = not layered and bool(cov) and not any("SameSite" in m for r in crows.values() for _, m in r)
     rows, n = [], sum(map(len, us.values()))
     seg = lambda r: (r or "").strip("/").split("/")[0]
     # a cookie realm is the first path segment of a route whose handler sets a session cookie: its other state-changing handlers are cookie-session too
@@ -188,9 +198,20 @@ def analyze(root):
             if not STATE & set(ms) or PUBLIC.search(route or ""): continue
             if not (sessionish(body) or seg(route) in realms): continue
             exempt = EXEMPT.search(body)
-            if not exempt and (glob or DEFENCE.search(body) or any(HDR.search(l) and CMP.search(NOVALUE.sub("", l)) for l in body.split("\n"))): continue
+            own = not exempt and (DEFENCE.search(body) or any(HDR.search(l) and CMP.search(NOVALUE.sub("", l)) for l in body.split("\n")))
+            if not exempt and (layered or own or by_cookie):
+                if not (layered or own): hushed.add((shown(root, rel), last_stmt(lines, a, b), "/".join(sorted(STATE & set(ms))), route or "handler"))
+                continue
             what = "csrf_exempt" if exempt else "no anti-forgery token or Origin check"
             rows.append((shown(root, rel), last_stmt(lines, a, b), "missing-csrf-protection", "%s %s in a cookie-session file: %s (cross-site form post can act as the logged-in user)" % ("/".join(sorted(STATE & set(ms))), route or "handler", what)))
+    if hushed:
+        cookies = sorted(set(cov))
+        _, rel, line, value, name = cookies[0]
+        msg = "%d state-changing handler(s) with no CSRF check of their own are not listed only because of SameSite%s on this cookie (first: %s:%d %s %s), which a page on another subdomain of the same site%s still gets past" % (
+            len(hushed), "=" + value if value else " (value not read as Lax or Strict)", *min(hushed), {"Lax": " (for Lax also a GET route that changes state)", "": " (for None every other site too)"}.get(value, ""))
+        if not name: msg += "; its name is dynamic, so it may not be the session cookie"
+        if len(cookies) > 1: msg += "; %d more such cookie(s) not listed" % (len(cookies) - 1)
+        rows.append((shown(root, rel), line, "csrf-samesite-only", msg))
     return sorted(set(rows)), n
 
 
