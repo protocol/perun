@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Offline tests for derived_numbers.py: CLI exit codes, --fix, injection safety, encodings, the real repo's docs, and the dcr-gates.sh wiring."""
 import os
+import resource
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
@@ -14,8 +14,14 @@ GATES = os.path.join(ROOT, ".claude/skills/deep-code-review/templates/dcr-gates.
 
 
 def run(*args):
-    p = subprocess.run([sys.executable, "-B", TOOL, *args], capture_output=True, text=True)
+    p = subprocess.run([sys.executable, "-B", TOOL, *args], capture_output=True, text=True, timeout=60)  # hang guard
     return p.returncode, p.stdout + p.stderr
+
+
+def child_cpu():
+    """Processor seconds used by finished child processes; unlike the wall clock, other load does not add to it."""
+    u = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return u.ru_utime + u.ru_stime
 
 
 class DerivedNumbers(unittest.TestCase):
@@ -109,15 +115,15 @@ class DerivedNumbers(unittest.TestCase):
         for i in range(1000):
             (self.d / f"{'a' * 60}{i}.txt").write_text("x")
         self.put(f"<!-- derived: files {'**a' * 8}**Z -->1\n")
-        t0 = time.monotonic()
+        t0 = child_cpu()
         rc, out = run(str(self.d))
-        self.assertLess(time.monotonic() - t0, 5)
+        self.assertLess(child_cpu() - t0, 5)
         self.assertEqual(rc, 1)
         self.assertIn("wildcards", out)
         self.put("<!-- derived: files **a**a**a**Z -->0\n")  # at the cap: runs, linear
-        t0 = time.monotonic()
+        t0 = child_cpu()
         self.assertEqual(run(str(self.d))[0], 0)
-        self.assertLess(time.monotonic() - t0, 5)
+        self.assertLess(child_cpu() - t0, 5)
 
     def test_deeply_nested_json_is_a_finding(self):
         (self.d / "deep.json").write_text("[" * 200000)

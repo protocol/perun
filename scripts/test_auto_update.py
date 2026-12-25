@@ -174,20 +174,22 @@ class AutoUpdateTests(unittest.TestCase):
         (self.proj / ".perun/policy.json").write_text('{"auto_update": "sometimes"}')
         self.assertFalse(au.hook(self.proj))
 
-    def test_hook_returns_fast_and_the_detached_worker_still_updates(self):
+    def test_hook_returns_before_its_worker_and_the_worker_still_updates(self):
         slow = self.tmp / "bin"
         slow.mkdir()
         real = shutil.which("git")
-        (slow / "git").write_text(f"#!/bin/sh\nsleep 2\nexec {real} \"$@\"\n")
+        go = self.tmp / "go"  # git, and so the worker, cannot finish before the test creates this (gives up after 60 s)
+        self.addCleanup(go.touch)
+        (slow / "git").write_text(f"#!/bin/sh\ni=0\nwhile [ ! -e '{go}' ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done\nexec {real} \"$@\"\n")
         (slow / "git").chmod(0o755)
         pol = self.tmp / "nodelay.json"
         pol.write_text('{"auto_update_delay_h": 0}')  # the detached worker is a subprocess: the delay_h patch does not reach it
         env = {**os.environ, "PATH": f"{slow}:{os.environ['PATH']}", "CLAUDE_PROJECT_DIR": str(self.proj), "PERUN_POLICY": str(pol)}
-        t0 = time.monotonic()
-        p = subprocess.run([sys.executable, str(AD / "perun_auto_update.py")], env=env, capture_output=True, text=True)
-        elapsed = time.monotonic() - t0
+        # timeout: a hang guard only; a hook that waits for its worker (or leaves it the output pipes) runs into it
+        p = subprocess.run([sys.executable, str(AD / "perun_auto_update.py")], env=env, capture_output=True, text=True, timeout=30)
         self.assertEqual((p.returncode, p.stdout), (0, ""))
-        self.assertLess(elapsed, 0.3, f"hook took {elapsed:.3f}s")
+        self.assertNotIn("updated", self.log(), "the hook waited for its worker")
+        go.touch()
         deadline = time.monotonic() + 60  # the worker waits on the slow git several times
         while time.monotonic() < deadline and "updated" not in self.log():
             time.sleep(0.2)
