@@ -17,7 +17,7 @@ TOOL = "dynamic_probe"
 SECURITY_HEADERS = ("content-security-policy", "x-content-type-options", "referrer-policy")  # always expected; header_config.py reads this list too
 rows = []
 # statuses that, when every answer has one, show the burst never got to the step a limiter guards (401 to a POST does reach it)
-UNREACHED = {"GET": {401, 403, 404, 405}, "POST": {400, 403, 404, 405, 415, 422}}
+UNREACHED = {"GET": {301, 302, 303, 307, 308, 401, 403, 404, 405}, "POST": {400, 403, 404, 405, 415, 422}}
 
 
 def row(path, rule, msg):
@@ -70,9 +70,10 @@ def probe_rate(b, ep, n, data=None):
     elif dropped:
         row(ep, "not-checked", f"rate limit: {dropped} of {n} {m} requests dropped, reset or timed out, no 429")
     elif set(codes) <= UNREACHED[m]:
-        why = ("a 404 can be the app's own answer; for a POST endpoint add --data JSON" if data is None
+        to = sorted({r[1].get("location", "").split("#")[0].split("?")[0][:80] for r in res if r[0] < 400} - {""})[:3]  # path only: the rest can hold a token
+        why = ("a redirect is often the sign-in page, but a redirect or a 404 can be the app's own answer: then no limit stopped this burst; for a POST endpoint add --data JSON" if data is None
                else "the request may have been refused before the limited step; check the path and the --data body")
-        row(ep, "not-checked", f"rate limit: all {n} {m} requests got {seen}, so no limit was tested; {why}")
+        row(ep, "not-checked", f"rate limit: all {n} {m} requests got {seen}{' (redirect to ' + ', '.join(to) + ')' if to else ''}, so probably no limit was tested; {why}")
     else:
         row(ep, "no-rate-limit", f"{n} rapid {m} requests, no 429 (statuses seen: {seen}); {m} only")
 
