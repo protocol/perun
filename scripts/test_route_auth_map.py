@@ -2084,7 +2084,7 @@ MUTANTS = [
     ('m in ("GET", "ANY")', 'm in ("GET",)'), ('m in ("GET", "ANY")', 'm in ("ANY",)'), ('m in ("GET", "ANY")', 'm in ("GET", "ANY", "POST")'),
     ("        return 0\n    rows, files =", "        return 1\n    rows, files ="),
     (' and (r[0], r[1]) not in FWDROWS)', ')'),
-    ("    NESTSAFE.clear(); FWDROWS.clear(); HELPER.clear(); IDREAD.clear(); MWWEAK.clear()\n", ""),
+    ("    NESTSAFE.clear(); FWDROWS.clear(); HELPER.clear(); IDREAD.clear(); MWWEAK.clear(); MWFILE.clear()\n", ""),
     ('r[4] == "presence-check" and', 'r[4] != "x" and'),
     ('(r[4] == "none" or r[4] == "presence-check" and (r[0], r[1]) not in FWDROWS) and mutates', 'r[4] != "public" and any(x != "GET" for x in r[2].split("|"))'),
     ('(r[4] == "none" or r[4] == "presence-check" and (r[0], r[1]) not in FWDROWS) and mutates', 'r[4] == "none" and all(x != "GET" for x in r[2].split("|"))'),
@@ -2225,7 +2225,11 @@ class RouteAuthMap(unittest.TestCase):
 
             r = subprocess.run(["bash", str(RC), "--full", "--repo", str(repo("g", FX))], capture_output=True, text=True, env=env)
             every = [x for x in json.loads(r.stdout) if x["tool"] == "route-auth"]
-            self.assertEqual([x["message"][:5] for x in every if x["rule"] == "auth-unproven"], ["lead:", "lead:"])  # the unknown-verify fixture and the one group of root-hook writes
+            leads = [x["message"] for x in every if x["rule"] == "auth-unproven"]
+            self.assertEqual([m[:5] for m in leads if "middleware." not in m and "proxy." not in m], ["lead:", "lead:"])  # the unknown-verify fixture and the one group of root-hook writes
+            behind = [re.search(r"[\w./-]+/(?:middleware|proxy)\.[jt]s\b|\b(?:middleware|proxy)\.[jt]s\b", m).group() for m in leads if "middleware." in m or "proxy." in m]
+            self.assertEqual(len(behind), len(set(behind)))  # one lead for each middleware file
+            self.assertIn("apps/m/middleware.ts", behind)
             rows = [x for x in every if x["rule"] != "auth-unproven"]
             want = {g.split(": HIGH: ")[0] + "|" + g.split(": HIGH: ")[1] for g in self.gold if ": HIGH: " in g}
             # --full folds byte-identical copies into one row whose hint names the others ("also: a, b").

@@ -182,6 +182,17 @@ class ReadmeFrontDoor(unittest.TestCase):
         self.assertIn(".claude/skills/", table)
         self.assertIn("`.claude/skills/` needs the script install", " ".join(intro.split()))
 
+    def test_commands_by_task_paths_exist_in_the_skill_their_row_names(self):
+        page = (ROOT / "docs/getting-started.md").read_text(encoding="utf-8")
+        table = page.split("### Commands by task")[1].split("\n## ")[0]
+        found = [(ln, p) for ln in table.splitlines() if ln.startswith("|") for p in re.findall(r"[^\s`|()]*scripts/[^\s`|()]+", ln)]
+        self.assertTrue(found)
+        for row, path in found:
+            self.assertTrue((ROOT / path).is_file(), path)
+            if "from the Perun clone" not in row:
+                skill = "agentic-delivery" if "(delivery)" in row else "deep-code-review"
+                self.assertTrue(path.startswith(f".claude/skills/{skill}/scripts/"), path)
+
     def test_update_decision_names_the_install_that_updates_itself(self):
         page = (ROOT / "docs/decisions.md").read_text(encoding="utf-8")
         row = next(ln for ln in page.splitlines() if "update themselves" in ln)

@@ -3,7 +3,7 @@
 
 Read this when you review an API surface for missing authentication or run the anonymous GET sweep in security-appsec.md: a handler that
 mutates state and never touches an identity check is reachable by anyone, and generic linters do not see it. Run
-`python3 -I route_auth_map.py DIR` (add `--each` for one row per handler instead of one per wrapper, guard or read group; add `--privileged` to list privileged routes guarded by authentication alone, with no role, permission or admin check in the handler: admin path segments, role or permission changes, PUT/PATCH/DELETE on `/users/:id` and kin; the same run prints `OWN:` rows, authenticated NestJS writes by client-sent id or of a client-sent owner id whose member and called service method never compare the requester to the owner, and `OWN-CHECKED:` rows naming the check read where they do, see ownership(), and a `NOT-CHECKED:` row per file whose route-like decorator gave no route (the handlers under such decorators were not judged; other routes in the file were), then `MASS:` / `MASS-CHECKED:` rows (client body reaches an ORM write with a privileged field and no strip or pick, CWE-915), `IDMIX:` rows (access check on the path id, write `where` on a body id) and `CHILD:` rows (child row parent key from the body, no tie to the path parent), see authz_leads(); add `--paths` to list the GET and ANY routes, one per line, or `--all` to list every route and method as `METHOD /path file:line`). A row is a lead to verify, and SILENCE IS NOT PROOF
+`python3 -I route_auth_map.py DIR` (add `--each` for one row per handler instead of one per middleware, wrapper, guard or read group; add `--privileged` to list privileged routes guarded by authentication alone, with no role, permission or admin check in the handler: admin path segments, role or permission changes, PUT/PATCH/DELETE on `/users/:id` and kin; the same run prints `OWN:` rows, authenticated NestJS writes by client-sent id or of a client-sent owner id whose member and called service method never compare the requester to the owner, and `OWN-CHECKED:` rows naming the check read where they do, see ownership(), and a `NOT-CHECKED:` row per file whose route-like decorator gave no route (the handlers under such decorators were not judged; other routes in the file were), then `MASS:` / `MASS-CHECKED:` rows (client body reaches an ORM write with a privileged field and no strip or pick, CWE-915), `IDMIX:` rows (access check on the path id, write `where` on a body id) and `CHILD:` rows (child row parent key from the body, no tie to the path parent), see authz_leads(); add `--paths` to list the GET and ANY routes, one per line, or `--all` to list every route and method as `METHOD /path file:line`). A row is a lead to verify, and SILENCE IS NOT PROOF
 OF AUTHENTICATION: the scan only sees the call shapes listed below.
 
 1. Inventory every handler: Next.js app/**/route.(ts|tsx|js|jsx|mjs) exported GET/POST/PUT/PATCH/DELETE (function, const, destructured or re-exported),
@@ -32,7 +32,7 @@ OF AUTHENTICATION: the scan only sees the call shapes listed below.
    does); a path in the condition of a refusing `if` is a scope (`startsWith` scopes the routes under it by path segment, `===` and any other test only that path), and a `!` before it covers nothing. A quoted path anywhere else (a role table the hook reads, a path
    test in a refusing `if` after the first refusal) says nothing, and a route-registration literal never counts. A bare return before the first refusal under a condition that is no path test and no
    identity check (`if (req.headers["x-preview"]) return;`) is a bypass: the hook covers nothing. The `prefix` option of the register call is put before the route when such a path is judged); else `none`.
-3. SEV: HIGH when auth is none (or presence-check with no Authorization/Bearer credential forwarded in the handler) and the handler mutates (any method but GET; ANY and ACTION count as mutating), else INFO. MED (a lead, not proof): the only evidence is a verify* call or NestJS guard whose name says nothing about identity, or a GET with no sign-in evidence that reads a record by a request id (see Names below), or a mutating handler reading `auth=root-hook` (the hook's conditions are not evaluated). A handler with no other evidence that reads the caller's cookie/header and forwards it as Authorization/Bearer reads `auth=forwarded` (INFO); a Bearer built from a server secret stays `none`.
+3. SEV: HIGH when auth is none (or presence-check with no Authorization/Bearer credential forwarded in the handler) and the handler mutates (any method but GET; ANY and ACTION count as mutating), else INFO. MED (a lead, not proof): the only evidence is a verify* call or NestJS guard whose name says nothing about identity, or a GET with no sign-in evidence that reads a record by a request id (see Names below), or a mutating handler reading `auth=root-hook` (the hook's conditions are not evaluated), or, without `--each`, a mutating handler reading `auth=middleware` (one lead for each middleware file: its conditions are not evaluated either; a handler that reads INFO without the middleware too, because it passes an Authorization/Bearer credential on to its upstream, stays INFO). A handler with no other evidence that reads the caller's cookie/header and forwards it as Authorization/Bearer reads `auth=forwarded` (INFO); a Bearer built from a server secret stays `none`.
 
 Known limits (NOT covered, so silence proves nothing): auth applied at a mount in another file (`app.use("/api", authedRouter)`) reads none;
 a middleware's path rules are read only as quoted `/path` literals: any such literal in the file (an allow-list array or Set, a Clerk-style `createRouteMatcher([...])`
@@ -925,7 +925,7 @@ DROPPED = set()  # pages/api files of the last scan() that serve nothing, so hav
 SKIPPED = []  # (file, first line) of each JS/TS file with a route-like decorator on a line no row came from, filled by scan()
 
 
-HELPER, IDREAD, MWWEAK = {}, set(), {}  # (file, line, METHOD) -> (kind, name) of the one helper a row rests on; GETs with no sign-in that read by a request id; middleware dir -> its unproven label
+HELPER, IDREAD, MWWEAK, MWFILE = {}, set(), {}, {}  # (file, line, METHOD) -> (kind, name) of the one helper a row rests on; GETs with no sign-in that read by a request id; middleware dir -> its unproven label; middleware dir -> its file
 IDREQ = re.compile(r"""\bparams\??\.\w*(?:[Ii]d|[Ss]lug)\b|\bsearchParams\.get\(\s*["']\w*[Ii]d["']|\bquery\??\.\w*[Ii]d\b""")  # a request id read
 DBREAD = re.compile(r"\.(?:find\w*|select|query|execute|filter_by|first|one|scalar\w*|get_or_404)\(|\b(?:get|find|fetch|load|read)\w*(?:By|_by_)\w*\(|\bget_object_or_404\(|\b(?:session|db)\.get\(|\bSELECT\b[^;]{0,200}\bFROM\b")  # a record read
 
@@ -992,6 +992,7 @@ def analyze(rel, raw, mws, sites=None, hooks=None, glob=False):
             HELPER[key] = ("wrapper", wrap)
             if isinstance(lab, Weak): lab = "none"  # a changing handler behind an unknown wrapper stays HIGH
         elif isinstance(lab, Weak): HELPER[key] = ("guard" if lab.startswith("UseGuards(") else "check", lab[len("UseGuards("):-1] if lab.startswith("UseGuards(") else lab)
+        elif lab == "middleware" and not (forwarded(BODY[(rel, ln)]) or (rel, ln) in FWDROWS and any(EARLY401.search(mk[a:b]) for a, b in spans)): HELPER[key] = ("middleware", MWFILE[mwb])  # a handler that passes a credential on to its upstream reads INFO without the middleware too
         if "GET" in meth.split("|") and lab in ("none", "presence-check") and (re.search(r"/:\w", route) or IDREQ.search(BODY[(rel, ln)])) and DBREAD.search(BODY[(rel, ln)]): IDREAD.add(key)
         out.append((rel, ln, meth, route, lab))
     return out
@@ -1016,13 +1017,13 @@ def scan(root):
             rel = os.path.relpath(os.path.join(dp, f), root).replace(os.sep, "/")
             if f.endswith(EXT) and not TEST.search(rel): files.append(rel)
     known = set(files)
-    NESTSAFE.clear(); FWDROWS.clear(); HELPER.clear(); IDREAD.clear(); MWWEAK.clear()
+    NESTSAFE.clear(); FWDROWS.clear(); HELPER.clear(); IDREAD.clear(); MWWEAK.clear(); MWFILE.clear()
     NESTCTX.clear(); CLS.clear()
     TSRC.clear()
     glob, mws, rows, todo, cov, own, deco = set(), {}, [], [], {}, {}, {}  # todo: files with handlers; cov: file -> wiring() sites that wire it; own: file -> its own wiring() hooks; deco: file -> route-like decorator lines
     for rel in files:
         raw = read(root, rel) if MWF.fullmatch(os.path.basename(rel)) else None
-        if raw is not None: mws[os.path.dirname(rel)] = mw_pats(mask(raw), mask(raw, True))
+        if raw is not None: MWFILE[os.path.dirname(rel)], mws[os.path.dirname(rel)] = rel, mw_pats(mask(raw), mask(raw, True))
         if raw is not None and isinstance(w := ident(mask(raw), True), Weak) and "next-auth/middleware" not in raw and not REFUSE.search(mask(raw, True)): MWWEAK[os.path.dirname(rel)] = w
     for rel in files:
         raw = read(root, rel)
@@ -1715,6 +1716,7 @@ def main(argv):
     for r in rows:
         h = HELPER.get(r[:3])
         mutates = any(x != "GET" and (x not in ("HEAD", "OPTIONS") or (r[0], r[1]) not in NESTSAFE) for x in r[2].split("|"))
+        if h and h[0] == "middleware" and (r[4] != "middleware" or not mutates or "--each" in argv): h = None  # another row on the same line keeps its own severity; a diff review keeps the INFO row: one lead per new route behind the same file is noise
         if r[4] == "root-hook" and mutates: h = ("hook", "root-hook")  # the hook's conditions are not evaluated: a lead, set here so GETs and wrappers are untouched
         sev = "MED" if h and h[0] != "wrapper" else "HIGH" if (r[4] == "none" or r[4] == "presence-check" and (r[0], r[1]) not in FWDROWS) and mutates else "MED" if r[:3] in IDREAD else "INFO"
         out.append((r, sev))
@@ -1726,10 +1728,12 @@ def main(argv):
         r, n, first = g[0][0], len(g), ", ".join("%s:%d" % x[:2] for x, _ in g[:3])
         why = ("behind imported wrapper %s, not followed: check it once" % name if kind == "wrapper" else
                "its only sign-in evidence is a Fastify root hook whose conditions this scan does not evaluate: read each addHook once" if kind == "hook" else
+               "it counts as protected only because of %s, whose conditions this scan does not evaluate: read it once" % name if kind == "middleware" else
                "a name that says nothing about who calls: check it once" if kind != "read" else
                "no sign-in evidence, reads a record by a request id: check who may read it")
         if n == 1: msg = "%s %s auth=%s; %s" % (r[2], r[3], r[4], why)
         elif kind == "hook": msg = "%d handlers whose only sign-in evidence is a Fastify root hook, whose conditions this scan does not evaluate: read each addHook once (first: %s)" % (n, first)
+        elif kind == "middleware": msg = "%d handlers that accept a state-changing method count as protected only because of %s, whose conditions this scan does not evaluate: read it once (first: %s)" % (n, name, first)
         elif kind == "wrapper": msg = "%d handlers %s (first: %s)" % (n, why, first)
         elif kind == "read": msg = "%d GET handlers with no sign-in evidence read a record by a request id (first GET %s): check who may read it (first: %s)" % (n, r[3], first)
         else: msg = "%d handlers whose only %s is %s, %s (first: %s)" % (n, "guard" if kind == "guard" else "sign-in evidence", name if kind == "guard" or "(" in name else "a call to " + name, why, first)
