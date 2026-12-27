@@ -37,7 +37,7 @@ def rows(files):
     """The (file, line, rule, kind) rows from analyze() for a fresh temp repo; kind is the message's first word."""
     with tempfile.TemporaryDirectory() as t:
         write(t, files)
-        return [(f, ln, r, m.split(" ")[0]) for f, ln, r, m in C.analyze(t)[0]]
+        return [(f, ln, r, m.split(" ")[0]) for f, ln, r, m in C.analyze(t)[0] if "with no limit code of their own" not in m]  # the added package row is pinned in LimitElsewhere below
 
 
 EXPRESS_LLM = src('const express = require("express");', 'const OpenAI = require("openai");', "const app = express();",
@@ -110,6 +110,20 @@ class CostLimit(unittest.TestCase):
             r = subprocess.run(["bash", str(RC), "--full", "--repo", str(repo("g2", {"a.ts": "export const a = 1;\n"}))], capture_output=True, text=True, env=env)
             self.assertIn("cost-limit (SKIPPED: no HTTP handler)", r.stderr)
             self.assertEqual([x["rule"] for x in json.loads(r.stdout) if x["tool"] == "cost-limit"], ["not-checked"])
+
+
+class LimitElsewhere(unittest.TestCase):
+    def test_far_routes_keep_their_evidence_rows_and_get_one_row_per_language(self):
+        files = {"package.json": "{}", "server.js": EXPRESS_LLM, "mw.js": src("const limiter = 1;"), "app.py": FAST_LLM, "mw.py": src("limiter = 1")}
+        with tempfile.TemporaryDirectory() as t:
+            write(t, files)
+            got = sorted((f, ln, r, m.split(" ")[0]) for f, ln, r, m in C.analyze(t)[0])
+            self.assertEqual(got, [("app.py", 4, EVID, "llm"), ("app.py", 4, MISS, "1"), ("server.js", 4, EVID, "llm"), ("server.js", 4, MISS, "1")])
+            msg = [m for f, _, r, m in C.analyze(t)[0] if r == MISS and f == "server.js"]
+            r = subprocess.run([sys.executable, "-I", str(SCRIPT), t], capture_output=True, text=True, check=True)
+        self.assertEqual(msg, ["1 costly route with no limit code of their own found: POST /chat (server.js:4); limit code elsewhere in this package: mw.js:1 (limiter); check that it runs for them"])
+        self.assertIn("2 costly, 0 without limit evidence", r.stderr)
+        self.assertTrue(r.stderr.strip().endswith(", 2 more rest only on limit code in another file"), r.stderr)
 
 
 if __name__ == "__main__":

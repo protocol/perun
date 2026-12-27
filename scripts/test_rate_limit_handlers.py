@@ -1,5 +1,6 @@
 """cost_limit_map.py / attempt_limit_map.py per-handler pass on Go, Spring, Django and Next re-exports: costly or sign-in handlers with no limiter of their own flagged, limited and
 clamped ones silent, a limiter on another route no cover, a module-level one a cover, plus a held-out probe in fresh idioms (Go gin, Kotlin Spring). Fixtures are fictional (acme, example.com)."""
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -176,6 +177,89 @@ class RateLimitHandlers(unittest.TestCase):
     def test_held_out_probe_gin_and_kotlin(self):
         self.assertEqual({ln for _, ln in lines({"api.go": GIN}, C)}, {at(GIN, "func (h *Handler) Chat"), at(GIN, "func (h *Handler) Find")})
         self.assertEqual({ln for _, ln in lines({"src/Stats.kt": KOTLIN}, C)}, {at(KOTLIN, '"/stats/export"'), at(KOTLIN, '"/stats/list"')})
+
+
+def far(files, tool=A):
+    """The (file, line, message) package rows of `tool` for a fresh temp repo of files {path: text}: routes that rest only on limit code in another file."""
+    with tempfile.TemporaryDirectory() as t:
+        for rel, text in files.items():
+            p = Path(t) / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text, encoding="utf-8")
+        return [(f, ln, m) for f, ln, _, m in tool.analyze(t)[0] if "with no limit code of their own found: " in m]
+
+
+def login(*paths, limit=""):
+    """An Express file registering one POST route per path, each with the optional limiter argument `limit`."""
+    return "".join('app.post("%s", %sasync (req, res) => res.json(req.body));\n' % (p, limit) for p in paths)
+
+
+LIM = "const limiter = rateLimit({ max: 5 });\n"
+TAIL = "; limit code elsewhere in this package: %s; check that it runs for them"
+
+
+class LimitElsewhere(unittest.TestCase):
+    def test_one_row_per_package_with_place_and_routes(self):
+        got = far({"package.json": "{}", "src/a.js": login("/login", "/otp"), "src/mw.js": LIM})
+        self.assertEqual(got, [("src/a.js", 1, "2 sign-in checks with no limit code of their own found: POST /login (src/a.js:1), POST /otp (src/a.js:2)" + TAIL % "src/mw.js:1 (limiter)")])
+
+    def test_own_limiter_is_not_listed(self):
+        self.assertEqual(far({"src/a.js": LIM + login("/login"), "src/b.js": LIM + login("/otp")}), [])
+        got = far({"src/a.js": login("/login", limit="rateLimit(), ") + login("/otp"), "src/mw.js": LIM})
+        self.assertEqual([m.split(" with ")[0] for _, _, m in got], ["1 sign-in check"])
+        self.assertNotIn("/login", got[0][2])
+
+    def test_two_packages_two_rows(self):
+        got = far({"a/package.json": "{}", "a/a.js": login("/login"), "a/mw.js": LIM, "b/package.json": "{}", "b/a.js": login("/login"), "b/mw.js": LIM})
+        self.assertEqual([f for f, _, _ in got], ["a/a.js", "b/a.js"])
+
+    def test_registration_file_wins_over_an_earlier_stray_word(self):
+        files = {"go.mod": "module acme\n", "internal/db/lock.go": "package db\n\nvar limiter = 1\n",
+                 "internal/web/router.go": 'package web\n\nfunc Routes(r *Mux) {\n\tr.Use(limiter)\n\tr.Post("/login", signIn)\n\tr.Post("/search", search)\n}\n',
+                 "internal/web/h.go": "package web\n\nfunc signIn(w W, r R) {\n}\n\nfunc search(w W, r R) {\n}\n"}
+        self.assertEqual(far(files), [])
+        self.assertEqual(far(files, C), [])
+
+    def test_app_wide_line_first_429_after_a_word_import_last(self):
+        got = far({"a.js": login("/login"), "b.ts": 'import { ThrottlerGuard } from "@nestjs/throttler";\n', "c.js": "const limiter = 1;\n",
+                   "z.ts": "export const p = [{ provide: APP_GUARD, useClass: ThrottlerGuard }];\n"})
+        self.assertTrue(got[0][2].endswith(TAIL % "z.ts:1 (ThrottlerGuard), c.js:1 (limiter), b.ts:1 (@nestjs/throttler)"), got)
+        got = far({"a.js": 'app.post("/chat", async (req) => client.chat.completions.create(req.body));\n', "b.js": "const code = 429;\n", "c.js": "const limiter = 1;\n"}, C)
+        self.assertTrue(got[0][2].endswith(TAIL % "c.js:1 (limiter), b.js:1 (429)"), got)
+
+    def test_another_routes_limiter_is_no_place(self):
+        files = {"a.js": login("/login"), "b.js": login("/signup", limit="rateLimit(), ")}
+        self.assertEqual(far(files), [])
+        self.assertEqual(lines(files, A), {("a.js", 1)})
+
+    def test_long_lists_are_counted(self):
+        files = {"a.js": login(*["/v%d/login" % i for i in range(23)]), **{"m%d.js" % i: LIM for i in range(7)}}
+        msg = far(files)[0][2]
+        self.assertIn("23 sign-in checks", msg)
+        self.assertIn(", +3 more; limit code", msg)
+        self.assertEqual(msg.count("(limiter)"), 5)
+        self.assertIn(", +2 more files; check", msg)
+
+    def test_credential_check_cleared_by_another_file(self):
+        files = {"lib.py": "def ok(u, p):\n    return u.check_password(p)\n", "mw.py": "limiter = Limiter()\n"}
+        self.assertEqual(far(files), [("lib.py", 2, "1 sign-in check with no limit code of their own found: credential check (lib.py:2)" + TAIL % "mw.py:1 (Limiter)")])
+
+    def test_never_an_empty_place_list(self):
+        files = {"urls.py": 'urlpatterns = [path("a/", views.a),\n    path("b/", ratelimit(views.b))]\n', "views.py": "def a(r):\n    return r.user.check_password(r.POST['p'])\n\n\ndef b(r):\n    return r\n"}
+        self.assertTrue(far(files)[0][2].endswith(TAIL % "urls.py:2 (ratelimit)"), far(files))
+
+    def test_allauth_login_is_limited_by_default(self):
+        files = {"urls.py": 'urlpatterns = [path("accounts/login/", allauth_account_views.login)]\n', "mw.py": "limiter = Limiter()\n", "settings.py": "DEBUG = False\n"}
+        self.assertEqual(far(files), [])
+        self.assertEqual(len(far({**files, "settings.py": "ACCOUNT_RATE_LIMITS = False\n"})), 1)
+
+    def test_summary_line_counts_them(self):
+        with tempfile.TemporaryDirectory() as t:
+            for name, text in (("a.js", login("/login")), ("mw.js", LIM)):
+                (Path(t) / name).write_text(text, encoding="utf-8")
+            r = subprocess.run([sys.executable, "-I", str(SK / "attempt_limit_map.py"), t], capture_output=True, text=True, check=True)
+        self.assertIn("1 candidate files, 0 without attempt-limit evidence", r.stderr)
+        self.assertTrue(r.stderr.strip().endswith(", 1 more rest only on limit code in another file"), r.stderr)
 
 
 if __name__ == "__main__":

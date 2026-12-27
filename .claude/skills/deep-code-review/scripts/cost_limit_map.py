@@ -25,16 +25,19 @@ Rows: TSV on stdout, `file<TAB>line<TAB>rule<TAB>message`, one per costly handle
 unbounded-body (CWE-770), a handler whose text reads the whole body (`formData()`/`text()`/`arrayBuffer()`/`blob()`, `request.body()`/`get_data()`/`files`, a no-size `.read()` on a request, stream or UploadFile receiver) with no
 streamed byte count and no framework limit (bodySizeLimit, bodyLimit, MAX_CONTENT_LENGTH, multer/busboy fileSize...) in its package; the message says "only cap is Content-Length" when the handler checks that header
 (a chunked body skips it). Also an express/bodyParser json/urlencoded/raw/text call whose `limit` is infinite or at least 10 MB; a call without `limit` (default 100kb) is not flagged.
+Limit code in another file never clears a route silently: handlers with none in their own or registration files keep their cost-limit-evidence row and get ONE missing-cost-limit row
+for each package root and language family, built by attempt_limit_map.elsewhere(): the routes and where the limit code is, for you to check. An app-wide limiter in another file gets it too; a Go group's limiter in
+the registration file counts as the route's own, wherever its handler is written.
 stderr: one summary line, or "cost-limit: no HTTP handler found" when route_auth_map finds none. Exit 0; 2 with usage on a bad argument. Reads files only.
 
 ponytail: evidence is package-scoped (a limiter anywhere in the package, outside other handlers, counts, bar import lines and closure-group Use calls; closure braces are counted naively); a handler delegated to another file (`app.post("/x", ctrl.run)`) is judged on its own lines only; gateway
-limits are not seen; keyword lists are fixed. Upgrade to per-framework parsing if precision matters more.
+limits are not seen; whether limit code in another file reaches a route is not decided, the package row only asks; keyword lists are fixed. Upgrade to per-framework parsing if precision matters more.
 """
 import os, re, sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from attempt_limit_map import covered, declend, defs, pkgroot, regskips, shown, spans, units, walk  # noqa: E402
+from attempt_limit_map import ELSEWHERE, covered, declend, defs, elsewhere, farnote, pkgroot, regskips, shown, spans, throttled, units, walk  # noqa: E402
 from route_auth_map import pymask, read  # noqa: E402
 from tenant_scope_check import close_of, lineno, mask  # noqa: E402
 
@@ -213,6 +216,8 @@ def analyze(root):
     evp = {}  # package root -> first (file, token, line) of limit code that can cover any handler of it
     texts = {f: noimp(t) for f, t in texts.items()}
     sks = regskips(texts, us)
+    ext = {id(u): (*u[:4], set(u[4])) for v in us.values() for u in v}  # copies for the package row: there a Go group also covers the handlers of other files; the other rows stay as they were
+    groups(texts, dict.fromkeys(texts, [*ext.values()]), {f: [*s] for f, s in sks.items()})
     groups(texts, us, sks)
     detach(texts, sks)
     def evid(rel, u, own, pk):
@@ -222,7 +227,7 @@ def analyze(root):
             evp[k] = covered(EVID, rel, u, None, texts, sps, sks, [f for f in sorted(texts) if (not pk or f.startswith(pk + "/")) and lang(f) == lang(rel)])
         return covered(EVID, rel, u, own, texts, sps, sks) or evp[k]
     llmfn = {n for t in texts.values() for (a, n), (b, _) in zip(defs(t), [*defs(t)[1:], (len(t), "")]) if LLM.search(t[a:b])}  # names of same-repo functions whose own text calls an LLM
-    costly = 0
+    costly, far = 0, {}  # far: (package root, language family) -> handlers that rest only on limit code in another file
     lim = {}  # package root -> True when a framework body limit is named in a scanned file of it
     for rel in texts:
         pk = pkgroot(rel, pkgs)
@@ -246,8 +251,11 @@ def analyze(root):
             costly += 1
             what = "/".join(ks)
             h = evid(rel, u, own, pk)
-            out = shown(root, rel)
+            out, ownf = shown(root, rel), {rel} | {f for f, _ in u[4]}
+            if h and not covered(EVID, rel, ext[id(u)], own, texts, sps, sks, sorted(ownf)) and not throttled(rel, u, own, texts): far.setdefault((pk, lang(rel)), []).append((rel, ln, "%s %s (%s:%d)" % (u[2], route, out, ln), ownf))
             rows.append((out, ln, "cost-limit-evidence", FOUND % (what, h[1], shown(root, h[0]), h[2])) if h else (out, ln, "missing-cost-limit", MISSING % what))
+    for (pk, fam), lst in far.items():
+        rows.append(elsewhere(root, "missing-cost-limit", "costly route", lst, EVID, texts, [f for f in sorted(texts) if (not pk or f.startswith(pk + "/")) and lang(f) == fam]))
     return sorted(rows), sum(map(len, us.values())), costly
 
 
@@ -258,7 +266,7 @@ def main(argv):
         return 2
     rows, n, c = analyze(argv[1])
     for r in rows: print("%s\t%d\t%s\t%s" % r)
-    print("cost-limit: %d handlers, %d costly, %d without limit evidence; silence is not proof of a limit" % (n, c, sum(r[2] == "missing-cost-limit" for r in rows)) if n
+    print("cost-limit: %d handlers, %d costly, %d without limit evidence; silence is not proof of a limit%s" % (n, c, sum(r[2] == "missing-cost-limit" and ELSEWHERE not in r[3] for r in rows), farnote(rows)) if n
           else "cost-limit: no HTTP handler found", file=sys.stderr)
     return 0
 
