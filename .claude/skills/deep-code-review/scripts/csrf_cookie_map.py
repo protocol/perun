@@ -13,7 +13,7 @@ Rows are `file<TAB>line<TAB>rule<TAB>message`; stderr gets one summary line.
   `Sec-Fetch-Site`/`Origin`/`Referer` header COMPARED in the handler (a bare read is not a defence), a repo-wide CSRF layer named anywhere under DIR (Django `CsrfViewMiddleware`, csurf,
   csrf-csrf, lusca, `CSRFProtect`, nosurf, gorilla/csrf, a Spring `SecurityFilterChain`) unless the repo disables it (`csrf().disable()`, `csrf(c -> c.disable())`,
   `csrf(AbstractHttpConfigurer::disable)`; the disable wins whatever the file order), or any SameSite=Strict/Lax cookie in the repo (never silently: see `csrf-samesite-only`). Django `@csrf_exempt` removes the layer cover from the handler
-  and, on a view with no method check, makes it a POST. Only a session-named cookie (or a session read) makes a handler or its path realm cookie-session; a `theme` cookie does not. Login, signup, register, webhook, callback and oauth routes are skipped.
+  and, on a view with no method check, makes it a POST. Only a session-named cookie (or a session read) makes a handler or its path realm cookie-session; a `theme` cookie does not. `session.get(Model, id)` is read as a database look-up, not a session read, only in a project whose code names a bearer class of FastAPI (`OAuth2PasswordBearer`, `OAuth2AuthorizationCodeBearer` or `HTTPBearer`), in which no file of another language has a handler or a session cookie, and whose own .py files, tests included, hold none of `cookie`, `SessionMiddleware`, `flask`, `django`, `login_required` and `HTTPBasic`, upper or lower case (an unreadable or oversized one counts as a hit). Login, signup, register, webhook, callback and oauth routes are skipped.
 - `csrf-samesite-only` (LOW): one row per repository when handlers were cleared by nothing but a SameSite cookie (no CSRF layer, no token or Origin check of their own). Reported at that cookie (a
   Java value not read, then Lax, then Strict, then file order; further cookies are counted), with the handler count and the first handler.
 - `missing-cookie-flags`: a cookie that looks like a session/auth cookie (name has sess, sid, auth, token, jwt, login, admin, remember or user, or is not a literal) set by Go `http.Cookie{...}`,
@@ -153,6 +153,13 @@ def last_stmt(lines, a, b):
     return a
 
 
+def own_py(root):
+    """Paths of the project's own .py files under root, tests, docs and examples included; installed and generated directories are left out."""
+    for dp, dn, fn in os.walk(root):
+        dn[:] = [d for d in dn if d not in PRUNE - {"test", "tests", "__tests__", "e2e", "spec", "specs", "__mocks__", "doc", "docs", "example", "examples", "fixture", "fixtures"}]
+        yield from (os.path.join(dp, f) for f in fn if f.endswith(".py"))
+
+
 def analyze(root):
     """(rows, handlers): sorted (file, line, rule, message) rows for DIR root and the handler count."""
     texts = {}
@@ -163,13 +170,16 @@ def analyze(root):
         for f in fn:
             if f.endswith((".py", ".js", ".ts", ".mjs", ".java", ".kt", ".go", ".php", ".xml", ".gradle", ".kts", ".json", ".cfg", ".toml", ".txt")):
                 p = os.path.join(dp, f)
-                if os.path.getsize(p) <= 1 << 20 and "node_modules" not in p:
+                if os.path.isfile(p) and os.path.getsize(p) <= 1 << 20 and "node_modules" not in p:
                     raw = read(root, os.path.relpath(p, root).replace(os.sep, "/")) or ""
                     layer, kill = layer or bool(GLOBAL.search(raw)), kill or bool(DISABLE.search((pymask if f.endswith(".py") else mask)(raw)))
     for rel in walk(root)[0]:
         if rel not in texts:
             raw = read(root, rel)
             if raw is not None: texts[rel] = (pymask if rel.endswith(".py") else mask)(raw, True)
+    bearer = any(r.endswith(".py") and re.search(r"(?:OAuth2(?:Password|AuthorizationCode)|HTTP)Bearer\b", t or "") for r, t in texts.items()) and not any(not r.endswith(".py") and (us.get(r) or t and sessionish(t)) for r, t in texts.items())
+    if bearer and not any(not os.path.isfile(p) or os.path.getsize(p) > 1 << 20 or re.search(r"cookie|SessionMiddleware|flask|django|login_required|HTTPBasic", "cookie" if (r := read("", p)) is None else r, re.I) for p in own_py(root)):
+        texts = {r: re.sub(r"(?<!request\.)(?<!req\.)\bsession(?=\.get\(\s*(?:\w+\.)*[A-Z](?=\w*[a-z])\w*\s*,)", "dbquery", t) if t and r.endswith(".py") else t for r, t in texts.items()}
     cov, crows, hushed = [], {}, set()
     for rel, t in texts.items():
         if t is None: continue
