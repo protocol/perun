@@ -9,7 +9,7 @@ SEEN = []
 
 
 class H(http.server.BaseHTTPRequestHandler):
-    """/login: POST-only, limited after 3 POSTs. /s/CODE answers CODE to both methods. /mix alternates 200 and 401."""
+    """/login: POST-only, limited after 3 POSTs. /s/CODE answers CODE to both methods. /mix alternates 200 and 401, /mix302 200 and 302."""
     n = {}
 
     def answer(self, method):
@@ -22,9 +22,13 @@ class H(http.server.BaseHTTPRequestHandler):
             code = int(self.path[3:])
         elif self.path == "/mix":
             code = 200 if H.n[k] % 2 else 401
+        elif self.path == "/mix302":
+            code = 200 if H.n[k] % 2 else 302
         else:
             code = 200
         self.send_response(code)
+        if 300 <= code < 400:
+            self.send_header("Location", "/login" + "#?"[code % 2] + "token=not-for-the-report")
         self.send_header("Content-Length", "0")
         self.end_headers()
 
@@ -65,6 +69,19 @@ class Probe(unittest.TestCase):
             self.assertIn("GET", msg)
             self.assertIn("404 can be the app's own answer", msg)
         self.assertIn("[405]", self.rate("/login")[1])
+
+    def test_get_redirect_is_not_checked_and_named(self):
+        for code in (301, 302, 303, 307, 308):
+            rule, msg, _ = self.rate(f"/s/{code}")
+            self.assertEqual(rule, "not-checked", code)
+            self.assertIn("redirect is often the sign-in page", msg)
+            self.assertIn(f"got [{code}] (redirect to /login), so", msg)  # where it went, path only
+            self.assertIn("then no limit stopped this burst", msg)
+            self.assertIn("404 can be the app's own answer", msg)
+
+    def test_redirect_stays_a_verdict_for_post_and_for_a_mixed_get(self):
+        self.assertEqual(self.rate("/s/302", "--data", "{}")[0], "no-rate-limit")
+        self.assertEqual(self.rate("/mix302")[0], "no-rate-limit")
 
     def test_get_verdicts_name_get_only(self):
         for path in ("/s/200", "/mix"):
