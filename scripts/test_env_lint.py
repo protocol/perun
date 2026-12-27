@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+raise SystemExit('planted failure 4: proof for #2745')
 """End-to-end checks for env_lint.py (CLI, exit codes, --base selection) and its preflight advisory wiring."""
 import inspect, os, subprocess, sys, tempfile, unittest
 

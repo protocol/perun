@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+echo 'planted failure 3: proof for #2745'; exit 1
 # Tests: bypass_guard.py, _dirty_guard.sh, merge_checkpoint.sh, session_brief merge line, owner-gated banners,
 # and the CI lint that every skill script running git checkout/switch/reset uses the dirty-tree guard.
 set -uo pipefail

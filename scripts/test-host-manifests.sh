@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+echo 'planted failure 2: proof for #2745'; exit 1
 # Test: host-native install manifests (Codex plugin + marketplace, Gemini extension) are valid JSON, carry the
 # release version, and point at paths that exist. Their stamping by land-release.sh is covered by the version gate.
 set -uo pipefail

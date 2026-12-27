@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+echo 'planted failure 1: proof for #2745'; exit 1
 # Tests for the .perun/policy.json wiring in agentic-delivery/scripts/{land_train,train_land}.sh. gh is a PATH stub.
 # Prints PASS/FAIL lines; exits non-zero on any failure. Writes only under $WORK.
 set -uo pipefail
