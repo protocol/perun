@@ -5,7 +5,7 @@ Usage: python3 -I migration_lock_map.py [--collapse-old] DIR
 
 Read this when you review SQL migrations: a plain index build, a validating constraint, SET NOT NULL or a column type change holds a lock that blocks writes (or all access) while it scans or rewrites a table that already holds data.
 Rows are `file<TAB>line<TAB>rule<TAB>message`; stderr gets one summary line. Rules, each on a table created by an earlier migration file (files sorted by path; a table created in the SAME file is empty and never reported):
-- `sql-index-not-concurrent`: `CREATE [UNIQUE] INDEX` without `CONCURRENTLY` (reported only when it is the file's one statement and the file opens no `BEGIN`: `CONCURRENTLY` cannot run inside a transaction, which a multi-statement file or a transactional runner supplies);
+- `sql-index-not-concurrent`: `CREATE [UNIQUE] INDEX` without `CONCURRENTLY` (one row for each such statement when it is the file's one statement and the file opens no `BEGIN`; in a longer file or after `BEGIN`, one row for each file, at the first such index, with the count: the build holds the same lock, and in a transactional run holds it until the whole migration commits, so the other statements are no reason for silence; `CONCURRENTLY` cannot run inside a transaction, so the fix is a migration of its own);
 - `sql-constraint-validating`: `ADD [CONSTRAINT n] FOREIGN KEY|CHECK` without `NOT VALID`;
 - `sql-set-not-null`: `ALTER COLUMN c SET NOT NULL`;
 - `sql-alter-column-type`: `ALTER COLUMN c [SET DATA] TYPE`.
@@ -59,7 +59,7 @@ def scan(docs):
         t = blank(text)
         here = {m.group(1).lower() for m in CREATE.finditer(t)}
         solo = len([x for x in t.split(";") if x.strip()]) == 1 and not re.search(r"^\s*BEGIN\b", t, re.I | re.M)
-        pos = 0
+        pos, more = 0, []  # more: (line, table) of each index in a file with other statements
         if re.search(r"\block_timeout\b", t, re.I): made |= here; continue
         for st in t.split(";"):
             line = text.count("\n", 0, pos + len(st) - len(st.lstrip())) + 1
@@ -68,11 +68,13 @@ def scan(docs):
                 if tbl.lower() in made and tbl.lower() not in here: rows.append((rel, line, rule, msg % tbl))
             m = INDEX.search(st)
             if m and solo: add("sql-index-not-concurrent", "CREATE INDEX without CONCURRENTLY blocks writes to %s while it builds", m.group(1))
+            elif m and m.group(1).lower() in made - here: more.append((line, m.group(1)))
             m = ALTER.search(st)
             if m:
                 if CONSTRAINT.search(st) and not re.search(r"\bNOT\s+VALID\b", st, re.I): add("sql-constraint-validating", "ADD CONSTRAINT without NOT VALID scans %s under a lock", m.group(1))
                 if NOTNULL.search(st): add("sql-set-not-null", "SET NOT NULL scans %s under an exclusive lock", m.group(1))
                 if RETYPE.search(st): add("sql-alter-column-type", "ALTER COLUMN TYPE may rewrite %s under an exclusive lock", m.group(1))
+        if more: rows.append((rel, more[0][0], "sql-index-not-concurrent", "%d index build(s) without CONCURRENTLY in a migration of several statements (first on %s): PostgreSQL blocks writes to the table while each one builds, and until the migration ends when it runs in one transaction; use CONCURRENTLY, one index per migration" % (len(more), more[0][1])))
         made |= here
     return rows
 

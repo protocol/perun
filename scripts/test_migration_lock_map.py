@@ -18,11 +18,11 @@ POS = {
         "ALTER TABLE \"orders\" ALTER COLUMN status SET NOT NULL;\nALTER TABLE orders ALTER COLUMN status TYPE varchar(20);\n",
         {(2, "sql-constraint-validating"), (3, "sql-constraint-validating"), (4, "sql-set-not-null"), (5, "sql-alter-column-type")}),
     M + "003_idx.sql": ("CREATE INDEX orders_user_idx ON orders (user_id);\n", {(1, "sql-index-not-concurrent")}),
+    M + "006_multi.sql": ("CREATE INDEX o_a ON orders (status);\nCREATE INDEX o_b ON orders (user_id);\n", {(1, "sql-index-not-concurrent")}),
 }
 DECOYS = {
     M + "004_ok.sql": "ALTER TABLE orders ADD CONSTRAINT o_ok CHECK (id > 0) NOT VALID;\nCREATE INDEX CONCURRENTLY IF NOT EXISTS i2 ON orders (status);\n",
     M + "005_new.sql": "CREATE TABLE fresh (id int);\nCREATE INDEX fresh_idx ON fresh (id);\nALTER TABLE fresh ADD CONSTRAINT f CHECK (id > 0);\nALTER TABLE fresh ALTER COLUMN id SET NOT NULL;\n",
-    M + "006_multi.sql": "CREATE INDEX o_a ON orders (status);\nCREATE INDEX o_b ON orders (user_id);\n",
     M + "007_timeout.sql": "SET LOCAL lock_timeout = '5s';\nALTER TABLE orders ADD CONSTRAINT o_t CHECK (id > 0);\n",
     M + "008_unknown.sql": "ALTER TABLE elsewhere ADD CONSTRAINT e CHECK (id > 0);\n-- ALTER TABLE orders ALTER COLUMN status SET NOT NULL;\n",
     M + "009_down.down.sql": "ALTER TABLE orders ADD CONSTRAINT d CHECK (id > 0);\n",

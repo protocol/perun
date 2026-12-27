@@ -28,10 +28,10 @@ class T(unittest.TestCase):
             for k, v in FX.items():
                 p = Path(d, k); p.parent.mkdir(parents=True, exist_ok=True); p.write_text(v)
             o = subprocess.run([sys.executable, "-I", str(SCRIPT), d], capture_output=True, text=True).stdout
-        rows = [l for l in o.splitlines() if ": INFO: " in l or ": HIGH: " in l]
+        rows = [l for l in o.splitlines() if ": INFO: " in l or ": HIGH: " in l or ": MED: " in l]
         self.assertTrue(rows, o)
         want = {"app/api/open/": "HIGH: POST /api/open auth=none", "opt.js": "HIGH: POST /opt auth=none", "app/api/hdr/": "HIGH: POST /api/hdr auth=presence-check", "app/api/trust/": "HIGH: POST /api/trust auth=presence-check",
-                "app/api/admin/": "INFO: POST /api/admin/lock auth=middleware", "app/api/bff/": "INFO: POST /api/bff auth=presence-check", "app/api/lit/": "HIGH: POST /api/lit auth=presence-check", "resset.js": "HIGH: POST /echo auth=presence-check"}  # optional withMember never refuses; a presence 401 is HIGH unless it forwards Authorization (a string literal or res.set is no forward)
+                "app/api/admin/": "MED: POST /api/admin/lock auth=middleware", "app/api/bff/": "INFO: POST /api/bff auth=presence-check", "app/api/lit/": "HIGH: POST /api/lit auth=presence-check", "resset.js": "HIGH: POST /echo auth=presence-check"}  # optional withMember never refuses; a presence 401 is HIGH unless it forwards Authorization (a string literal or res.set is no forward)
         self.assertEqual(len(rows), 11, o)
         for l in rows:
             k = next((k for k in want if l.startswith(k)), None)
