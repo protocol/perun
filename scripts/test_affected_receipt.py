@@ -282,7 +282,7 @@ class Runner(RunnerFixture):
         self.assertFalse((self.repo / "ran.txt").exists())
         self.assertFalse(os.path.exists(self.rpath(lkg.work_tree(str(self.repo)))))
 
-    def test_fail_fast_failure_records_rc_and_unrun_suites(self):
+    def test_red_suite_records_rc_and_the_rest_still_run(self):
         self.suite("a", "false")
         self.suite("b", "true")
         tree = lkg.work_tree(str(self.repo))
@@ -291,7 +291,18 @@ class Runner(RunnerFixture):
         ok, why = lkg.affected_check(tree, str(self.repo))
         self.assertFalse(ok)
         self.assertIn("scripts/ci-tests.d/a.sh rc=1", why)
-        self.assertIn("scripts/ci-tests.d/b.sh rc=not run", why)
+        self.assertNotIn("b.sh", why)
+
+    def test_red_gate_records_the_suites_as_unrun(self):
+        self.suite("a", "true")
+        (self.repo / "scripts/test-mktemp-tmpdir.sh").write_text("exit 1\n")  # a whole-tree gate
+        tree = lkg.work_tree(str(self.repo))
+        r = self.run_affected()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        ok, why = lkg.affected_check(tree, str(self.repo))
+        self.assertFalse(ok)
+        self.assertIn("scripts/test-mktemp-tmpdir.sh rc=1", why)
+        self.assertIn("scripts/ci-tests.d/a.sh rc=not run", why)
 
     def test_missing_lkg_script_still_runs_and_warns(self):
         (self.repo / ".claude/skills/agentic-delivery/scripts/lkg.py").unlink()

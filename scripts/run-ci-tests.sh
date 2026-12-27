@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # run-ci-tests.sh — local full ci-tests suite (every scripts/ci-tests.d/*.sh, as the CI "Per-PR tests" step runs them).
 # Also runs the privacy gate and the trigger lint (CI's "Prose lessons carry a mechanism") before the tests.
+# A red test does not stop the run: it is reported at once, the rest still run, and the last lines name every red one.
 # Exit 0 only when all pass; then records the last-known-good pointer (lkg.py record, HEAD). A failure records nothing.
 # PERUN_TEST_TIMEOUT_S: wall-clock seconds each test may run (default 900; a missing, non-numeric or non-positive value means 900). A test past it
 #   is killed and fails with "run-ci-tests: FAIL <test> (timed out after <secs>s)", like any other failure (a receipt records its rc, 142).
@@ -13,7 +14,7 @@
 #   gets one reverse-dependency hop (scripts that source/import it); still none: "UNCOVERED: <file> (no test names it; CI only)".
 #   scripts/test-ci-gates.sh is left to CI (sharded there) unless it or scripts/ci-gates.sh changed.
 #   always= (below): whole-tree gates of CI's "cheap" job flag files no test names, so selection by name never reaches them; they run first on every
-#   non-empty --affected run (a violation fails in seconds, before the suites), a changed one is not UNCOVERED, and each is in --list-affected and the receipt (a .py entry runs under python3).
+#   non-empty --affected run (when one is red, the others still run and the run stops before the suites, so a refused push stays fast), a changed one is not UNCOVERED, and each is in --list-affected and the receipt (a .py entry runs under python3).
 #   More than PERUN_AFFECTED_MAX changed files (default 2000): matching them one by one grows with files (the 86,000 of one generated commit ran for hours), so nothing is matched; it says so,
 #   selects every ci-tests.d test and scans the whole tree for privacy.
 #   Whole-tree readers: a test not selected otherwise, whose text, or an invoked scripts/test-*.sh / test_*.py, matches tree_rx (a glob, walk, find or
@@ -21,7 +22,7 @@
 #   Privacy scans only the changed files (the whole tree when a .banlist*.txt, ci-gates.sh or secret_scan.py changed). Not the full
 #   suite, so it never records the last-known-good pointer. It records a kind=affected receipt instead (lkg.record_affected_cli, no CLI subcommand: HEAD, the
 #   working-tree tree hash taken before the suites run, base, each selected suite's rc, overall rc; a failure records too, with the suites
-#   fail-fast skipped as "-"; the runner's own blob; none when the suites changed the tree), which handback.py --body-file checks a
+#   it skipped after a red whole-tree gate as "-"; the runner's own blob; none when the suites changed the tree), which handback.py --body-file checks a
 #   "run-ci-tests/affected pass" claim against. No changed files: runs nothing, exit 0.
 #   Before the suites it runs `scripts/regen-unlanded.sh` against the merge-base of HEAD and origin/main (origin/main when there is none):
 #   CI rebuilds before any gate on its merge ref, whose VERSION is origin/main's, so a branch behind origin/main must compare at its merge-base
@@ -165,7 +166,7 @@ sys.stdout.buffer.write("".join(o + "\n" for o in out).encode("latin-1"))'
     esac
     hitl="$hitl${t##*/}"$'\n'
   done
-  sel="$al$sel"  # first: seconds each, and the run is fail-fast
+  sel="$al$sel"  # first: seconds each; a red one keeps the suites from starting
   # one reverse-dependency hop for a changed script no test names: scripts that source/import it, then the tests naming those
   while IFS= read -r f; do
     case "$f" in *.sh|*.py) ;; *) continue ;; esac
@@ -200,7 +201,7 @@ sys.stdout.buffer.write("".join(o + "\n" for o in out).encode("latin-1"))'
     post="$(python3 .claude/skills/agentic-delivery/scripts/lkg.py tree 2>/dev/null)" || { echo "run-ci-tests: FAIL --affected: cannot hash the rebuilt tree" >&2; exit 1; }
     trap - TERM INT
   fi
-  res=(); for t in $sel; do res+=("$t=-"); done  # "-" = selected, not run (the loop below is fail-fast)
+  res=(); for t in $sel; do res+=("$t=-"); done  # "-" = selected, not run (a whole-tree gate was red)
 fi
 # Wall-clock bound per test: PERUN_TEST_TIMEOUT_S seconds, 1 to 9 digits and positive, else 900 (`alarm 0` would mean no bound). Exit 142 = 128 + SIGALRM.
 # perl is on stock macOS and the CI image; `or exit 127` keeps a failed exec a failure (as tbox in review_checks.sh), never a silent 0.
@@ -225,8 +226,10 @@ trap '[ "$affected" -eq 0 ] || { unregen; rm -f "$chg" "$tsv"; }; rm -rf "$own"'
 extra="${PERUN_TEST_NPROC_EXTRA:-}"
 case "$extra" in ''|*[!0-9]*|??????*) extra=800 ;; *) extra=$((10#$extra)) ;; esac
 threads=; [ "$(uname -s)" != Linux ] || threads=-L
-i=0 fail= told=
+i=0 fail= told= gated=0
+[ "$affected" -eq 0 ] || gated="$(echo $al | wc -w)"  # the whole-tree gates lead $sel
 for t in $sel; do
+  [ -z "$fail" ] || [ "$i" -ne "$gated" ] || break  # a red gate: every gate ran, no suite starts
   # Counted before each test, as other programs of the user come and go during a long run. The kernel can count more than ps shows (the same user id in
   # another container): a limit under which nothing can start would fail every good test, so one trial process must start under it.
   if procs="$(ps -U "$(id -u)" $threads -o pid= 2>/dev/null)" && [ -n "$procs" ] && lim=$(($(wc -l <<<"$procs") + extra)) &&
@@ -246,7 +249,7 @@ for t in $sel; do
     esac ); r=$?
   [ "$affected" -eq 0 ] || res[$i]="$t=$r"
   i=$((i + 1))
-  [ "$r" -eq 0 ] || { echo "run-ci-tests: FAIL $t$([ "$r" -ne 142 ] || echo " (timed out after ${secs}s)")${lim:+ (process limit $lim, PERUN_TEST_NPROC_EXTRA)}" >&2; fail=1; break; }
+  [ "$r" -eq 0 ] || { line="run-ci-tests: FAIL $t$([ "$r" -ne 142 ] || echo " (timed out after ${secs}s)")${lim:+ (process limit $lim, PERUN_TEST_NPROC_EXTRA)}"; echo "$line" >&2; fail="$fail$line"$'\n'; }
 done
 if [ "$affected" -eq 1 ]; then  # a partial run proves nothing about HEAD: a receipt for the tree, never the last-known-good pointer
   unregen  # the receipt keys on the pre-rebuild tree
@@ -254,8 +257,9 @@ if [ "$affected" -eq 1 ]; then  # a partial run proves nothing about HEAD: a rec
   if [ -n "$tree" ] && [ "$after" = "$tree" ]; then
     python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lkg; sys.exit(lkg.record_affected_cli(sys.argv[2:]))' .claude/skills/agentic-delivery/scripts "$base" "$tree" ${res[@]+"${res[@]}"} || echo "run-ci-tests: affected receipt not recorded (ignored)" >&2
   else echo "run-ci-tests: affected receipt not recorded (the suites changed the working tree, or it could not be hashed)" >&2; fi
-  exit "${fail:-0}"
+  printf '%s' "$fail" >&2  # every red test again, as the last lines
+  exit "$((${#fail} > 0))"
 fi
-[ -z "$fail" ] || exit 1
+[ -z "$fail" ] || { printf '%s' "$fail" >&2; exit 1; }
 python3 .claude/skills/agentic-delivery/scripts/lkg.py record >/dev/null || echo "run-ci-tests: lkg record failed (ignored)" >&2
 python3 .claude/skills/agentic-delivery/scripts/lkg.py verdict "$(python3 .claude/skills/agentic-delivery/scripts/lkg.py path)" >/dev/null || echo "run-ci-tests: lkg receipt does not verify against HEAD (ignored)" >&2
