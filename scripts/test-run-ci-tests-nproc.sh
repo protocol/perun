@@ -37,7 +37,7 @@ if [ "$(id -u)" -ne 0 ]; then  # root ignores the limit
 fi
 echo 'exit 1' >"$W/r/scripts/ci-tests.d/a.sh"
 run PATH="$W/bin:$PATH" FAKE_N=$((P - 100 - e)) PERUN_TEST_NPROC_EXTRA="$e"
-[ "$(grep -c "(process limit $((P - 100)), PERUN_TEST_NPROC_EXTRA)" "$W/out")" = 1 ]; ok $? "a failure under a limit names it once"
+[ "$(grep -c "(process limit $((P - 100)), PERUN_TEST_NPROC_EXTRA)" "$W/out")" = 2 ]; ok $? "a failure under a limit names it at once and again in the last lines"
 
 # A stub that starts at most 120 short children and stops at the first failed start: under 60 spare processes it cannot get them all.
 if [ "${now:-0}" -eq 0 ] || [ "$(id -u)" -eq 0 ]; then

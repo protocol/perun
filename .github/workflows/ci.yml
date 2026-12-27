@@ -220,6 +220,7 @@ jobs:
       # instrument (canaries, FP budget, fixture integrity).
       - name: Live eval harness and review scorer tests (offline)
         run: |
+          set +e; failed=(); trap 'failed+=("$BASH_COMMAND"); echo "FAILED $BASH_COMMAND"' ERR  # run every line, name every red one at the end
           python3 scripts/test_live_evals.py
           python3 scripts/test_score_review.py
           python3 scripts/test_issue1418.py
@@ -272,6 +273,7 @@ jobs:
           python3 scripts/test_scan_tracked_only.py
           python3 scripts/test_review_gate.py
           python3 scripts/test_max_pace_no_waste.py
+          trap - ERR; [ "${#failed[@]}" -eq 0 ] || { printf 'FAILED %s\n' "${failed[@]}" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"; exit 1; }
 
   cheap:
     runs-on: ubuntu-latest
@@ -310,6 +312,7 @@ jobs:
       - name: Shipped script self-tests
         run: |
           set -euo pipefail
+          set +e; failed=(); trap 'failed+=("$BASH_COMMAND"); echo "FAILED $BASH_COMMAND"' ERR  # run every line, name every red one at the end
           python3 .claude/skills/deep-code-review/scripts/parity_differ.py --selftest
           python3 .claude/skills/deep-code-review/scripts/token_differ.py --selftest
           python3 .claude/skills/deep-code-review/scripts/fix_class_gate.py --selftest
@@ -357,6 +360,7 @@ jobs:
           python3 .claude/skills/agentic-delivery/scripts/destructive_guard.py --selftest
           python3 .claude/skills/agentic-delivery/scripts/outcome_claim_guard.py --selftest
           python3 scripts/trigger_lint.py --selftest
+          trap - ERR; [ "${#failed[@]}" -eq 0 ] || { printf 'FAILED %s\n' "${failed[@]}" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"; exit 1; }
 
       # scripts/skill_index.py generates the per-skill and repo-level INDEX.md
       # lookup tables (which file answers which trigger, without opening every

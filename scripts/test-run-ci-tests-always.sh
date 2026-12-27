@@ -99,7 +99,7 @@ printf 'd=$(%s -d)\n' "mktemp" >"$R/scripts/planted.sh"; run "$BASE"
 [ "$RC" -ne 0 ] && grep -q 'FAIL bare mktemp' <<<"$OUT" && grep -q 'run-ci-tests: FAIL scripts/test-mktemp-tmpdir.sh' <<<"$OUT"
 ok $? "a bare mktemp line in a file no ci-test names fails the affected run"
 [ -z "$RAN" ] && grep -q 'x.sh' <<<"$OUT" && ! grep -q '^== scripts/ci-tests.d/x.sh' <<<"$OUT"
-ok $? "the failure comes first: the selected ci-test never starts (fail-fast)"
+ok $? "the failure comes first: the selected ci-test never starts"
 
 rm "$R/scripts/planted.sh"; echo 2 >"$R/note.txt"; run "$BASE"
 [ "$RC" -eq 0 ] && grep -q 'ok   no bare mktemp in shipped scripts' <<<"$OUT"
