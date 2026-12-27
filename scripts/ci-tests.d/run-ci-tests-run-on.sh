@@ -47,12 +47,14 @@ ok $? "--affected: a red whole-tree gate lets the other gates run, names each re
 # ---- the two CI steps: their own head and foot around red, green, red commands, under bash -e as CI runs them
 cmd='^(python3|bash) [A-Za-z0-9_./-]+( --?[A-Za-z0-9_-]+)*$'
 for name in 'Shipped script self-tests' 'Live eval harness and review scorer tests (offline)'; do
+  # awk-v-ok: n is one step name of this list, a single line
   body="$(awk -v n="      - name: $name" '$0 == n { f = 1; getline; next } f && !/^          / { exit } f { print substr($0, 11) }' "$ROOT/.github/workflows/ci.yml")"
   first="$(grep -nE "$cmd" <<<"$body" | head -n 1 | cut -d: -f1)"; last="$(grep -nE "$cmd" <<<"$body" | tail -n 1 | cut -d: -f1)"
   [ -n "$first" ] && ! grep -vE -e "$cmd" -e '^(#.*)?$' -e '^set [-+]e' -e '^trap - ERR; ' <<<"$body"
   ok $? "$name: every command line is a plain one (no pipe or && that could hide a red one)"
   for mid in 'false|true|bash -c "exit 7"' 'true|true|true'; do
     IFS='|' read -r one two_ three <<<"$mid"
+    # awk-v-ok: f is one line number
     { awk -v f="$first" 'NR < f' <<<"$body"; printf '%s\n' "$one" "$two_" "$three"; tail -n "+$((last + 1))" <<<"$body"; } >"$WORK/step.sh"
     OUT="$(GITHUB_STEP_SUMMARY="$WORK/summary" bash -e "$WORK/step.sh" 2>&1)"; RC=$?
     if [ "$one" = true ]; then
@@ -62,6 +64,7 @@ for name in 'Shipped script self-tests' 'Live eval harness and review scorer tes
       ok $? "$name: two red commands around a green one are both named last, exit 1"
     fi
   done
+  # awk-v-ok: f is one line number
   { awk -v f="$first" 'NR < f' <<<"$body"; printf '%s\n' 'false' 'grep -qx "FAILED false" "$LOG"'; tail -n "+$((last + 1))" <<<"$body"; } >"$WORK/step.sh"
   LOG="$WORK/log" GITHUB_STEP_SUMMARY="$WORK/summary" bash -e "$WORK/step.sh" >"$WORK/log" 2>&1
   grep -qx 'FAILED false' "$WORK/log" && ! grep -q '^FAILED grep' "$WORK/log"
