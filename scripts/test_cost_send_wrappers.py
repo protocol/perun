@@ -76,7 +76,7 @@ FORMS = {
 
 class ImportForms(unittest.TestCase):
     def rules(self, files):
-        return [r[2] for r in rows("cost_limit_map.py", {"package.json": "{}", **files})]
+        return [r[2] for r in rows("cost_limit_map.py", {"package.json": "{}", **files}) if "with no limit code of their own" not in r[3]]  # the added package row is pinned in test_cost_limit_map.py
 
     def test_a_limiter_bound_by_any_of_these_forms_stays_evidence(self):
         for name, files in FORMS.items():

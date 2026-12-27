@@ -10,7 +10,7 @@ from test_cost_limit_recall import EVID, MISS, repo, src  # noqa: E402
 
 def rules(files):
     """{(file, line): rule} of the cost rows of a fresh temp repo."""
-    return {(f, ln): r for f, ln, r, _ in repo(files)[1]}
+    return {(f, ln): r for f, ln, r, m in repo(files)[1] if not m.isdigit()}  # a row that starts with a count is the added package row, pinned in test_cost_limit_map.py
 
 
 PHP_USE = ["<?php", "namespace Acme;", "use Symfony\\Component\\RateLimiter\\RateLimiterFactory;", "class PineController {"]

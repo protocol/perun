@@ -38,14 +38,20 @@ One row per candidate file, at its first trigger line
 - missing-attempt-limit: no tier hit. The message says a gateway, host or auth service may still limit attempts and points at dynamic_probe.py --rate-endpoint.
 - attempt-limit-evidence: a tier hit; the message names the kind, the token and its file:line, so you can check it covers this route.
 stderr: one summary line, "attempt-limit: N candidate files, M without attempt-limit evidence; silence is not proof of an attempt limit", or
-"attempt-limit: no credential check or sign-in route found" when there is no candidate.
+"attempt-limit: no credential check or sign-in route found" when there is no row at all (on this line review_checks.sh skips the tool).
 Per-handler pass (`units`, `scoped`): a sign-in handler of any language route_auth_map's `--all` inventory reads (Go, Spring, Django, JS/TS, Python; a Go registration, Django `path` and Next
 re-export are followed to the function) whose route has a sign-in token (login, signin, otp, mfa...) and whose code reads a password field, or whose route segment is exactly a sign-in word,
 gets its own missing-attempt-limit row unless limit code sits inside it, at module level, or anywhere in its package outside other handlers; a limiter in a different handler, or in a helper
 only a different handler calls, is no cover. A file that already has a missing row keeps just that row.
+Limit code in another file never clears a route silently: sign-in handlers with none in their own or registration files, and files with a credential check cleared only by limit code in
+the package (they keep their evidence row), get ONE more missing-attempt-limit row for each package root. It lists them (at most 20) and where the limit code is (one line per file, at
+most 5: a line that looks app-wide first, then any other, 429, imports); it asks you to check and decides nothing. A handler registered with a django-allauth login view is left out
+unless the package sets ACCOUNT_RATE_LIMITS = False. So is one whose own text or registration line names the route-level limiter
+of NestJS (`@Throttle(`), DRF (`throttle_classes`, `throttle_scope`), Laravel (`throttle:...`, `ThrottleRequests`) or go-chi (`httprate.Limit...`); other names are not seen, and a limiter taken away (`withoutMiddleware(...)`, an empty `throttle_classes`) is none. The summary counts these apart: ", N more rest only on limit code in another file".
 Exit 0; 2 with "usage: attempt_limit_map.py DIR" on stderr for no argument, extra arguments or a DIR that is not a directory. Reads files only; writes nothing.
 
-ponytail: evidence is package-scoped (a limiter anywhere in the package counts, even one on another route); gateway, host, WAF and auth-service limits are not seen; aliased
+ponytail: evidence is package-scoped (a limiter anywhere in the package counts, even one on another route, and is then only listed for you to check); the places are a plain line
+search, so one may sit in another route's code; gateway, host, WAF and auth-service limits are not seen; aliased
 imports and wrapper helpers are not followed; only the listed libraries are seen (scrypt, pbkdf2 and hand-written compares are not); keyword routes need a `scan()` handler
 row and an exact segment match; files over 1 MB are skipped; string contents count; `mask` does not parse regex literals; a named-import list over 500 characters is not read, and a
 `require` import only after `const`, `let` or `var` (those bounds keep every search linear). Upgrade to a parser per framework if precision matters more.
@@ -77,6 +83,13 @@ TIERS = (("provider call", PROVIDER, False, False), ("attempt-limit code in this
 MISSING = ("%s: no attempt limit, lockout or auth provider found in this file or its package (a gateway, host or auth service may still limit attempts); "
            "confirm on a running instance with dynamic_probe.py --rate-endpoint (add --data JSON for a POST endpoint)")
 FOUND = "%s: %s found (%s at %s:%d); check it covers this route"
+ELSEWHERE = " with no limit code of their own found: "
+APPWIDE = re.compile(r"APP_GUARD|\.[Uu]se\(|\.register\(|add_middleware|useGlobal|middleware\(|MIDDLEWARE|default_limits|DEFAULT_THROTTLE|before_request|ListenAndServe")
+IMPLINE = re.compile(r"""^\s*(?:import\b|from\s+[\w.]+\s+import\b|use\s+[\w\\]|(?:const|let|var)\s+[\w${}, ]+=\s*require\(|\}\s*from\s*["']|(?:\w+\s+)?"[^"]*"\s*$)""")
+ALLAUTH = re.compile(r"\b(?:allauth_account_views|allauth\.account\.views)\.login\b")  # django-allauth limits failed sign-ins by default
+ALLAUTH_OFF = re.compile(r"^[ \t]*ACCOUNT_RATE_LIMITS\s*=\s*False\b", re.M)
+THROTTLE = re.compile(r"""@Throttle\(|\bthrottle_(?:classes|scope)\b|["']throttle:|\bThrottleRequests|\bhttprate\.Limit""")  # route-level limiters of NestJS, DRF, Laravel and go-chi, see throttled()
+UNTHROTTLE = re.compile(r"withoutMiddleware\([^)]*|\bthrottle_classes\s*[=(]\s*(?:\[\s*\]|\(\s*\))")  # a limiter taken away
 
 
 def imp(name, lib):
@@ -323,10 +336,44 @@ def scoped(t, sp, rx, own=None, skip=()):
         return x
 
 
+def throttled(rel, u, own, allt):
+    """True when THROTTLE matches in the own text of the handler u of file rel (span own) or on a line that registers it, a limiter taken away (UNTHROTTLE) not counted: read for the package row only. A match elsewhere in the file may belong to another route."""
+    return any(THROTTLE.search(UNTHROTTLE.sub("", t)) for t in (allt[rel][own[0]:own[1]], *(allt[f].split("\n")[n - 1] for f, n in u[4])))
+
+
+def elsewhere(root, rule, noun, far, rx, allt, files):
+    """The one (file, line, rule, message) row for the handlers far [(file, line, label, own files)] that rest only on limit code in another file: it names them and the places in
+    `files` that match rx, the handlers' own files left out unless they alone match. Places are ordered, never judged (one may sit in another route's code): a line that looks app-wide, any other,
+    a 429, an import; then by file name."""
+    far = sorted(far, key=lambda x: x[:2])
+    own, best = set().union(*(x[3] for x in far)), {}
+    for f in files:
+        if not rx.search(allt[f]): continue
+        prev = ""
+        for n, line in enumerate(allt[f].split("\n"), 1):
+            for x in rx.finditer(line):
+                rank = 3 if IMPLINE.search(line) else 2 if x[0].lower().startswith(("429", "too")) else 0 if APPWIDE.search(prev + "\n" + line) else 1
+                best[f] = min(best.get(f, (4,)), (rank, n, x[0]))
+            prev = line
+    best = {f: b for f, b in best.items() if f not in own} or best  # never an empty place list
+    at = ["%s:%d (%s)" % (shown(root, f), b[1], b[2]) for f, b in sorted(best.items(), key=lambda i: (i[1][0], i[0]))]
+    cut = lambda v, n, more: ", ".join(v[:n]) + (", +%d more%s" % (len(v) - n, more) if len(v) > n else "")
+    msg = "%d %s%s%s%s; limit code elsewhere in this package: %s; check that it runs for them" % (
+        len(far), noun, "s"[:len(far) != 1], ELSEWHERE, cut([x[2] for x in far], 20, ""), cut(at, 5, " files"))
+    return shown(root, far[0][0]), far[0][1], rule, msg
+
+
+def farnote(rows):
+    """The end of a summary line: how many routes the elsewhere() rows of `rows` name, "" when there are none."""
+    n = sum(int(r[3].split()[0]) for r in rows if r[3][:1].isdigit() and ELSEWHERE in r[3])  # a route or file name can hold the sentence, too
+    return ", %d more rest only on limit code in another file" % n if n else ""
+
+
 def analyze(root):
     """(rows, candidates, missing) for the directory root: the sorted (file, line, rule, message) rows, the number of candidate files, and how many got a missing-attempt-limit row."""
     files, pkgs = walk(root)
     known, kw, texts, memo, rows = set(files), {}, {}, {}, []
+    tier, far, provided = [], {}, {}  # files cleared by the package tier; package root -> handlers that rest only on limit code in another file, and -> has a provider call
     for r in scan(root)[0]:  # sorted, so the first row of a file is its smallest line
         if r[0] in known and keyword(r): kw.setdefault(r[0], r)
     for rel in files:
@@ -357,6 +404,7 @@ def analyze(root):
             h = None if route_only and tp is not None else pkghit(pk, rx) if wide else hit(rx, m, rel)
             if h:
                 found = FOUND % (what, kind, h[1], shown(root, h[0]), h[2])
+                if wide and tp is not None: tier.append((rel, tl))
                 break
         out = shown(root, rel)
         rows.append((out, line, "attempt-limit-evidence", found) if found else (out, line, "missing-attempt-limit", MISSING % what))
@@ -372,9 +420,24 @@ def analyze(root):
             signin = any(x.lower().replace("-", "").replace("_", "") in SEGMENTS for x in u[3].split("/")) or SIGNIN & set(tokens(u[3])) and CRED.search(body)
             if not (signin and BODY & set(u[2].split("|"))) or any(r[0] == out and r[2] == "missing-attempt-limit" for r in rows): continue  # a file with a missing row has its one row already
             pkf = [f for f in sorted(allt) if not pk or f.startswith(pk + "/")]
-            if hit(PROVIDER, allt[rel], rel) or covered(LIMIT, rel, u, own, allt, sps, sks) or covered(STRONG, rel, u, None, allt, sps, sks, pkf) or any(PROVIDER.search(allt[f]) for f in pkf): continue
-            rows.append((out, u[0], "missing-attempt-limit", MISSING % ("%s %s" % (u[2], u[3]))))
-    return sorted(rows), len(rows), sum(r[2] == "missing-attempt-limit" for r in rows)
+            if hit(PROVIDER, allt[rel], rel) or covered(LIMIT, rel, u, own, allt, sps, sks): continue
+            strong, ownf = covered(STRONG, rel, u, None, allt, sps, sks, pkf), {rel} | {f for f, _ in u[4]}
+            if strong and (covered(STRONG, rel, u, None, allt, sps, sks, sorted(ownf)) or throttled(rel, u, own, allt) or any(ALLAUTH.search(allt[f].split("\n")[n - 1]) for f, n in u[4])
+                    and not any(ALLAUTH_OFF.search(read(root, f) or "") for f in files if not pk or f.startswith(pk + "/"))): continue
+            if pk not in provided: provided[pk] = any(PROVIDER.search(allt[f]) for f in pkf)  # once per package
+            if provided[pk]: continue
+            if strong: far.setdefault(pk, []).append((rel, u[0], "%s %s (%s:%d)" % (u[2], u[3], out, u[0]), ownf))
+            else: rows.append((out, u[0], "missing-attempt-limit", MISSING % ("%s %s" % (u[2], u[3]))))
+    for rel, line in tier:
+        pk, ownf = pkgroot(rel, pkgs), {rel} | {f for u in us.get(rel, []) for f, _ in u[4]}
+        if any(x[0] == rel for x in far.get(pk, [])) or any(covered(STRONG, rel, u, None, allt, sps, sks, sorted(ownf)) for u in us.get(rel, [])) or any(
+                throttled(rel, u, own, allt) for u, own in zip(us.get(rel, []), sps[rel]) if u[0] <= line <= u[1]): continue
+        far.setdefault(pk, []).append((rel, line, "credential check (%s:%d)" % (shown(root, rel), line), ownf))
+    counts, listed = (len(rows), sum(r[2] == "missing-attempt-limit" for r in rows)), {r[0] for r in rows if r[2] == "missing-attempt-limit"}
+    for pk, lst in far.items():
+        lst = [x for x in lst if shown(root, x[0]) not in listed]
+        if lst: rows.append(elsewhere(root, "missing-attempt-limit", "sign-in check", lst, STRONG, allt, [f for f in sorted(allt) if not pk or f.startswith(pk + "/")]))
+    return (sorted(rows), *counts)
 
 
 def main(argv):
@@ -384,7 +447,7 @@ def main(argv):
         return 2
     rows, n, missing = analyze(argv[1])
     for r in rows: print("%s\t%d\t%s\t%s" % r)
-    print("attempt-limit: %d candidate files, %d without attempt-limit evidence; silence is not proof of an attempt limit" % (n, missing) if n
+    print("attempt-limit: %d candidate files, %d without attempt-limit evidence; silence is not proof of an attempt limit%s" % (n, missing, farnote(rows)) if rows
           else "attempt-limit: no credential check or sign-in route found", file=sys.stderr)
     return 0
 

@@ -71,10 +71,11 @@ def norm(t):
     of per-file and fixture summary rows (any path characters, up to "; names: ", " [likely-fixture]" or the end), a "; added: ..."
     extension, the "[corroborated by: ...]" suffix and the " [test-path]" hint, and the
     POST note of the two rate-limit leads (so rows recorded without it stay the same finding), and the first handler's line number in the
-    csrf-samesite-only row (its counts stay). Other digits stay, so rows differing only by digits stay distinct."""
+    csrf-samesite-only row (its counts stay), and the line numbers and the places of the package row of the two limit maps (its count and routes stay). Other digits stay, so rows differing only by digits stay distinct."""
     t = re.sub(r" \[corroborated by: [^\]]*\]| \[test-path\]| \(add --data JSON for a POST endpoint\)", "", t)
     t = re.sub(r"; added: \d+(?:, \d+)*", "", t)
     t = re.sub(r"^((?:\S+: )?\d+ state-changing handler\(s\) with no CSRF check of their own are not listed only because of SameSite(?:=\w+| \([^()]*\)) on this cookie \(first: .+?):\d+(?= [A-Z])", r"\1:#", t)
+    if re.match(r"(?:\S+: )?\d+ (?:sign-in check|costly route)s? with no limit code of their own found: ", t): t = re.sub(r":\d+(?=\)(?:,|$))", ":#", t.split("; limit code elsewhere in this package: ")[0])
     t = re.sub(r"\d+ commits since", "# commits since", t)
     t = re.sub(r"^((?:\S+: )?)\d+ (?=\S+ hits )", r"\1# ", t)
     return re.sub(r"\(showing 3 of \d+; REVIEW_FIXTURE_ROWS=all for every row\)(?:: .*?(?=; names: | \[likely-fixture\]|\Z))?", "(showing 3 of #; ...)", t)
