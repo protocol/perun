@@ -24,10 +24,16 @@ TRIGGERS = {  # index row -> phrase its trigger must carry
     "appsec-flows.md": "check-then-act",
     "appsec-corroboration.md": "SARIF",
 }
-EDITED = (  # old lines reworded on purpose ("above" -> "in security-appsec.md"; the census tail split off)
+EDITED = (  # old lines reworded on purpose ("above" -> "in security-appsec.md"; the census tail split off; CWE Top 25 2025 -> 2026)
     "- **A hand-rolled `fetch` replacement built to enforce the resolve-validate-pin above re-introduces the bugs `fetch`",
     "  calls is a no-op. **Parallel-lane version drift is the same census miss with a timestamp, not a gap.** Two lanes",
     '    is not "clean" (the `Secrets` rule above still holds: a committed secret is compromised).',
+    "skill repo): OWASP Top 10:2025, OWASP API Security Top 10 (2023), OWASP ASVS 5.0, OWASP WSTG, and the 2025 CWE Top 25.",
+    "SQL/NoSQL/OS-command/LDAP/XPath/template/header injection and XSS. Corresponds to several top-of-list 2025 CWEs (XSS",
+    "#1, SQLi #2, OS Command Injection #9, Code Injection #10).",
+    "- **CWE Top 25 (2025)** — weakness-level detail; the current top entries are XSS (CWE-79), SQL Injection (CWE-89),",
+    "  CSRF (CWE-352), Missing Authorization (CWE-862), Out-of-bounds Write (CWE-787), Path Traversal (CWE-22),",
+    "  Use-After-Free (CWE-416), Out-of-bounds Read (CWE-125), OS Command Injection (CWE-78), and Code Injection (CWE-94).",
 )
 ADDED = (  # prefix of every line in the new files that the old file did not have; each must match exactly once
     "| `appsec-egress.md` | builds or changes an SSRF guard",
@@ -52,6 +58,12 @@ ADDED = (  # prefix of every line in the new files that the old file did not hav
     '    is not "clean" (the `Secrets` rule in security-appsec.md still holds:',
     "Seed the route list with `python3 -I .claude/skills/deep-code-review/scripts/route_auth_map.py --paths DIR`",
     "one per line). Without `--paths` it flags handlers with no auth evidence as CWE-306/862 leads; silence is not proof.",
+    "skill repo): OWASP Top 10:2025, OWASP API Security Top 10 (2023), OWASP ASVS 5.0, OWASP WSTG, and the 2026 CWE Top 25.",
+    "SQL/NoSQL/OS-command/LDAP/XPath/template/header injection and XSS. Corresponds to several top-of-list 2026 CWEs (XSS",
+    "#1, OS Command Injection #2, SQLi #3, Code Injection #6).",
+    "- **CWE Top 25 (2026)** — weakness detail; top entries: XSS (CWE-79), OS Command Injection (CWE-78),",
+    "  SQL Injection (CWE-89), Missing Authentication (CWE-306), Improper Access Control (CWE-284), Code Injection (CWE-94),",
+    "  Path Traversal (CWE-22), Deserialization (CWE-502), Use-After-Free (CWE-416), Missing Authorization (CWE-862).",
 )
 h = lambda s: hashlib.sha256(s.strip().encode()).hexdigest()[:16]  # noqa: E731
 text = lambda n: (R / n).read_text(encoding="utf-8")  # noqa: E731

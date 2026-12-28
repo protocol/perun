@@ -7,7 +7,8 @@
 # perun.* rule in a semgrep row exists in templates/semgrep-taint, and when the probe in the same position is a scripts/test_*.py
 # file, that file carries a ruleid: fixture for the rule. A wired row does not say "via CWE-" (a check of one slice of a class is
 # partial), names a perun.js.* and a perun.py.* semgrep rule, and lists a probe per rule. The per-list row counts hold (10 OWASP
-# Top 10:2025, 10 API Top 10 2023, 25 CWE Top 25 2025, 10 LLM Top 10 2026). Every bench/class-seeds/ probe in a row has a
+# Top 10:2025, 10 API Top 10 2023, 30 CWE (the 25 of CWE Top 25 2026 and the five that left it), 10 LLM Top 10 2026), and the first CWE
+# table holds the 25 ids of TOP25 in rank order. Every bench/class-seeds/ probe in a row has a
 # scripts/test_class_seeds.py case (built-in or cases.d) for that seed and the row's rule with an expected vuln hit, so the probe
 # is tied to the rule it proves. A non-semgrep rule name in a row (the cell's second backticked token, before any parenthesis)
 # is a literal on a non-comment line of review_checks.sh or the script it runs for that tool, or a test or cases.d entry
@@ -20,6 +21,8 @@ RC=$ROOT/.claude/skills/deep-code-review/scripts/review_checks.sh
 SG=$ROOT/.claude/skills/deep-code-review/templates/semgrep-taint
 # The rows that say wired. Changing a status means changing this list in the same commit.
 WIRED=" API7:2023 CWE-79 CWE-89 CWE-22 CWE-78 CWE-918 CWE-94 CWE-502 CWE-434 API1:2023 CWE-639 API4:2023 CWE-770 "
+# MITRE's 2026 list in rank order.
+TOP25="CWE-79 CWE-78 CWE-89 CWE-306 CWE-284 CWE-94 CWE-22 CWE-502 CWE-416 CWE-862 CWE-20 CWE-787 CWE-918 CWE-287 CWE-434 CWE-122 CWE-288 CWE-269 CWE-121 CWE-125 CWE-200 CWE-863 CWE-693 CWE-77 CWE-98 "
 
 tick() { sed -nE 's/^[^`]*`([^`]+)`.*/\1/p' <<<"$1"; } # first backticked token of a cell
 rule_exists() { # $1 tool, $2 rule name, $3 hub code without comments: hub or hub-run script literal, a test/cases.d name, or cppcheck's own id list
@@ -99,7 +102,8 @@ check() { # $1 = table file; prints one FAIL line per problem, returns 1 on any
     elif [ "$n" -lt "$(grep -c . <<<"$rules")" ]; then echo "FAIL $id: wired row has fewer probes than rules; each rule needs its own probe"; bad=1; fi
   done <"$doc"
   for id in $WIRED; do case "$seen" in *" $id "*) ;; *) echo "FAIL $id: on the wired allowlist but has no row"; bad=1 ;; esac; done
-  [ "$na/$napi/$ncwe/$nllm" = 10/10/25/10 ] || { echo "FAIL row counts OWASP/API/CWE/LLM = $na/$napi/$ncwe/$nllm, want 10/10/25/10"; bad=1; }
+  [ "$na/$napi/$ncwe/$nllm" = 10/10/30/10 ] || { echo "FAIL row counts OWASP/API/CWE/LLM = $na/$napi/$ncwe/$nllm, want 10/10/30/10 (CWE: the 25 of the 2026 list and the five that left it)"; bad=1; }
+  [ "$(sed -n '/^## CWE Top 25 2026/,/^Not in the 2026 list/s/^| \(CWE-[0-9]*\) |.*/\1/p' "$doc" | tr '\n' ' ')" = "$TOP25" ] || { echo "FAIL the first CWE table is not the 2026 list in rank order"; bad=1; }
   return "$bad"
 }
 
@@ -140,5 +144,8 @@ mutant "class seed case for another rule" "seed bench/class-seeds/vuln/cwe77.js 
 mutant "unknown hub rule name" "rule 'ghost-rule-q' of tool 'csrf-cookie' is not in hub code, no test or cases.d entry names it" '/^\| CWE-352 \|/s/missing-csrf-protection/ghost-rule-q/'
 RC=$RCM mutant "hub rule name only in a comment" "rule 'ghost-rule-q' of tool 'csrf-cookie' is not in hub code" '/^\| CWE-352 \|/s/missing-csrf-protection/ghost-rule-q/'
 mutant "unknown cppcheck id" "rule 'ghostId' of tool 'cppcheck' is not in hub code, no test or cases.d entry names it" '/^\| CWE-787 \|/s/arrayIndexOutOfBounds/ghostId/'
+mutant "new CWE row with an unknown rule" "CWE-693: semgrep rule 'perun.js.no-such-rule' is not in templates/semgrep-taint" '/^\| CWE-693 \|/s/perun\.js\.jwt-decode-unverified/perun.js.no-such-rule/'
+mutant "dropped row of the left-the-list table" "row counts" drop CWE-352
+mutant "two rows in the wrong CWE table" "the first CWE table is not the 2026 list" 's/^\| CWE-98 \|/| CWE-0 |/; s/^\| CWE-352 \|/| CWE-98 |/; s/^\| CWE-0 \|/| CWE-352 |/'
 [ "$fail" = 0 ] && echo "standards coverage: ok"
 exit "$fail"
