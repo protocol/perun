@@ -81,7 +81,7 @@ import jwt from "jsonwebtoken";
 const keys = createRemoteJWKSet(new URL("https://id.example.com/keys"));
 
 export async function open(token) {
-  // ruleid: jwt-no-audience
+  // ruleid: perun.js.jwt-no-audience
   await jwtVerify(token, keys);
   // ruleid: jwt-no-audience
   await jwtVerify(token, keys, { issuer: "https://id.example.com" });
@@ -101,7 +101,7 @@ GOOGLE = '''from google.oauth2 import id_token
 
 
 def open_(token, request):
-    # ruleid: jwt-no-audience
+    # ruleid: perun.py.jwt-no-audience
     return id_token.verify_oauth2_token(token, request)
 
 
@@ -291,7 +291,7 @@ RULE_IDS = ("tls-verify-off", "jwt-no-audience", "archive-entry-path")
 WANT = set()
 for name, body in FILES.items():
     for i, line in enumerate(body.splitlines()):
-        m = re.fullmatch(r"(?://|#) ruleid: ([\w-]+)", line.strip())
+        m = re.fullmatch(r"(?://|#) ruleid: (?:perun\.(?:js|py)\.)?([\w-]+)", line.strip())
         if m:
             WANT.add((name, m.group(1), i + 2))
 assert len(WANT) == 15, len(WANT)

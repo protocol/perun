@@ -6,7 +6,7 @@ per-category **detection procedures**, red-flag greps, a minimal safe verificati
 its category and, where useful, the CWE.
 
 Standards tracked here (see `references/standards-index.md` once installed, else `docs/standards-index.md` in the
-skill repo): OWASP Top 10:2025, OWASP API Security Top 10 (2023), OWASP ASVS 5.0, OWASP WSTG, and the 2025 CWE Top 25.
+skill repo): OWASP Top 10:2025, OWASP API Security Top 10 (2023), OWASP ASVS 5.0, OWASP WSTG, and the 2026 CWE Top 25.
 
 > Verification etiquette: prove exploitability **locally and non-destructively** only. Never attack a system you don't
 > own or lack written authorization to test; never run an exploit against production, shared, or third-party
@@ -165,8 +165,8 @@ Depth (crypto-agility, nonce reuse, constant-time compare, KDF cost, envelope ke
 
 ## A05:2025 — Injection
 
-SQL/NoSQL/OS-command/LDAP/XPath/template/header injection and XSS. Corresponds to several top-of-list 2025 CWEs (XSS
-#1, SQLi #2, OS Command Injection #9, Code Injection #10).
+SQL/NoSQL/OS-command/LDAP/XPath/template/header injection and XSS. Corresponds to several top-of-list 2026 CWEs (XSS
+#1, OS Command Injection #2, SQLi #3, Code Injection #6).
 
 **How to detect**: any query/command/markup **built by string concatenation or interpolation** from input. Confirm
 parameterized queries / prepared statements / bound ORM params for SQL; safe templating with contextual auto-escaping
@@ -349,6 +349,6 @@ API-specific overlay (API1–API10): `security-api.md`.
   matches the app's risk. Citing ASVS as a *reference* is not the same as having walked it: only claim ASVS coverage
   in the report if the review actually verified the requirements, and say which level and which chapters.
 - **WSTG** — the how-to-test companion for each risk above.
-- **CWE Top 25 (2025)** — weakness-level detail; the current top entries are XSS (CWE-79), SQL Injection (CWE-89),
-  CSRF (CWE-352), Missing Authorization (CWE-862), Out-of-bounds Write (CWE-787), Path Traversal (CWE-22),
-  Use-After-Free (CWE-416), Out-of-bounds Read (CWE-125), OS Command Injection (CWE-78), and Code Injection (CWE-94).
+- **CWE Top 25 (2026)** — weakness detail; top entries: XSS (CWE-79), OS Command Injection (CWE-78),
+  SQL Injection (CWE-89), Missing Authentication (CWE-306), Improper Access Control (CWE-284), Code Injection (CWE-94),
+  Path Traversal (CWE-22), Deserialization (CWE-502), Use-After-Free (CWE-416), Missing Authorization (CWE-862).

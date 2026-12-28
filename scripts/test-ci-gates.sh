@@ -4371,9 +4371,11 @@ echo '{"local_cpu": "maximize"}' >"$hg_dir/max.json"
 echo '{not json' >"$hg_dir/bad.json"
 hg_run 'pytest' env PERUN_GATE_LOAD1=99 PERUN_GATE_FREE_RAM_PCT=60 PERUN_POLICY="$hg_dir/bad.json" | grep -q '"deny".*machine busy' || { hg_ok=0; echo "hg: bad policy file did not fall back to default policy and still gate"; }
 printf '{"tool_input":{"command":"pytest"}}' | bash -c 'python3 "$1" || true' _ "$hg_dir/missing.py" 2>/dev/null; [ $? -eq 0 ] || { hg_ok=0; echo "hg: missing hook file did not fail open"; }
-hg_ms=$(python3 -c "import time,subprocess
+# processor time of the hook, not the wall clock: a busy machine must not turn this red (the 20 s are a hang guard)
+hg_ms=$(python3 -c "import resource,subprocess
+u=lambda: sum(resource.getrusage(resource.RUSAGE_CHILDREN)[:2])
 def run():
-    t=time.time();subprocess.run(['python3','$hg'],input=b'{\"tool_input\":{\"command\":\"pytest\"}}',capture_output=True);return int((time.time()-t)*1000)
+    t=u();subprocess.run(['python3','$hg'],input=b'{\"tool_input\":{\"command\":\"pytest\"}}',capture_output=True,timeout=20);return int((u()-t)*1000)
 print(min(run() for _ in range(3)))")
 [ "$hg_ms" -lt 200 ] || { hg_ok=0; echo "hg: slow (${hg_ms}ms)"; }
 # session_brief: git fixture with one merged worktree, a PRIORITIES.md, a stale installed version.
@@ -4396,9 +4398,9 @@ if grep -nE '\brm[[:space:]]|(^|[^-[:alnum:]_])kill([^-[:alnum:]_]|$)|pkill|work
   hg_ok=0; echo "hooks contain a delete/kill call"
 fi
 if [ "$hg_ok" = 1 ]; then
-  record 0 "heavy_gate/session_brief: load/RAM/lease blocks, maximize, fail-open, <200ms (${hg_ms}ms), <=3-line brief, no delete/kill"
+  record 0 "heavy_gate/session_brief: load/RAM/lease blocks, maximize, fail-open, <200 ms of processor time (${hg_ms}ms), <=3-line brief, no delete/kill"
 else
-  record 1 "heavy_gate/session_brief: load/RAM/lease blocks, maximize, fail-open, <200ms, <=3-line brief, no delete/kill"
+  record 1 "heavy_gate/session_brief: load/RAM/lease blocks, maximize, fail-open, <200 ms of processor time, <=3-line brief, no delete/kill"
 fi
 
 # vacuous_test_gate + preflight: planted-RED selftests (vacuous/skipped specs FAIL, missing = COULD_NOT_CHECK;
