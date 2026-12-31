@@ -1,0 +1,1 @@
+- A helper brief that asks for clean-up now gets one advice line: ask for a proven list only, the person clears. Nothing is blocked.

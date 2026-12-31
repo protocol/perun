@@ -31,6 +31,12 @@ class Advice(unittest.TestCase):
         for p in ["Add an endpoint.\nexists already? 'export' -> 0 hits, source read at 09:00", 'Add a test for the parser.', 'Fix the page header.', 'Read the script and report.', 'Do not add a new check.']:
             self.assertNotIn('exists already?', self.advice(p), p)
 
+    def test_cleanup_brief_without_proven_list(self):
+        for p in ['Clean up the disk.', 'Delete the merged branches.', 'Prune old worktrees.', 'Free up disk space.']:
+            self.assertIn('proven list', self.advice(p), p)
+        for p in ['Delete nothing; hand back a proven list of old worktrees.', 'Do not delete the merged branches.', 'Clean up the disk: list only, the person clears.', 'Remove the unused import.', 'Run the cleanup test.']:
+            self.assertNotIn('proven list', self.advice(p), p)
+
 
 if __name__ == "__main__":
     unittest.main()

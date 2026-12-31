@@ -12,7 +12,7 @@ one heavy-use audit: Monitor absent in subagents, the shell tool is `Bash`, not 
 
 A brief with none of those also gets advice lines (`ADVICE`: added context, exit 0, never a block): a wait for a
 clock time or another run without saying it must not wait in the background; a new endpoint, script, page or check without the
-`exists already? <pattern> -> <hits>` line.
+`exists already? <pattern> -> <hits>` line; clean-up work that does not ask for a proven list only.
 
 Default: ADVISORY, not a hard gate. Exit 2 with the fix on stderr, ONCE per distinct brief (a stamp in
 `$XDG_CACHE_HOME/perun/brief-lint/`, default `~/.cache`); resending the same brief unchanged passes by design, so the
@@ -43,6 +43,10 @@ ADVICE = (
     (r"(?<!not )(?<!never )\b(?:add|build|create|implement|write)\s+(?:a|an|one|the new|a new)\s+(?:(?!test\b)[\w-]+\s+){0,2}?(?:endpoint|script|page|check)\b",
      r"exists already\?[^\n]*(?:->|\u2192)",
      'the brief asks to build something; add "exists already? <search pattern> -> <hits>, source read at <time>"'),
+    (r"(?<!not )(?<!never )(?:\b(?:clean(?:\s|-)?up|free up)\s+(?:the\s+)?(?:disk|branches|worktrees|clones|copies)\b"
+     r"|\b(?:delete|prune|remove|clear out)\s+(?:(?:the|all)\s+)?(?:old|stale|merged|orphaned|leftover|finished)\s+(?:[\w-]+\s+)?(?:branches|worktrees|clones|copies|folders|directories|files)\b)",
+     r"proven list|delete nothing|list only|(?:person|owner|user) clears",
+     'the brief asks for clean-up; ask for a proven list only (each item with why it is safe), the person clears'),
 )
 
 
