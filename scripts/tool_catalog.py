@@ -4,6 +4,7 @@
 Sources, all read-only: scripts/review_checks.sh (`--list-tools` for every name it can run, the `hub=` array for
 the install hint), references/tool-hub.md (the "Covers" column) and docs/tool-facts.tsv (license, network need, and
 what the other two do not hold). A tool with a missing value stops the build."""
+import ast
 import re
 import subprocess
 import sys
@@ -37,6 +38,17 @@ def facts_rows(tsv):
     return {r[0]: r[1:] for r in rows}
 
 
+def shared_engines(script):
+    """{engine: [tools that run it]} from the hub's one `SAME_ENGINE = {...}` line; {} when the script has none.
+    gitleaks-history is left out: it is the hub's second gitleaks run, not another tool."""
+    found = re.search(r"(?m)^SAME_ENGINE = (\{.*\})$", script)
+    out = {}
+    for tool, engine in (ast.literal_eval(found[1]) if found else {}).items():
+        if tool != "gitleaks-history":
+            out.setdefault(engine, []).append(tool)
+    return out
+
+
 def render(tools, table_md, script, facts_tsv):
     """The page as text. `tools` is what review_checks.sh can run; row order is theirs. The hub's own table and
     install hint win over the facts file; a tool that neither source can fill stops the build, naming it."""
@@ -48,6 +60,8 @@ def render(tools, table_md, script, facts_tsv):
              "A tool runs only when it is installed and a file it reads is in scope. No outside tool is bundled",
              "with Perun. Network is what the tool needs when Perun runs it; `not stated` means neither Perun's",
              "script nor the tool's README, as read, says.", "",
+             *(line for engine, same in shared_engines(script).items() for line in
+               (f"`{engine}` and {', '.join(f'`{t}`' for t in same)} share one engine: their agreeing never marks a row `corroborated`.", "")),
              "| Tool | Languages and finding classes | License | Network | Install |", "|---|---|---|---|---|"]
     for t in tools:
         _, hint, state = hub.get(t, ("", "", ""))

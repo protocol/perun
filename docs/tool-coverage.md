@@ -7,6 +7,10 @@ A tool runs only when it is installed and a file it reads is in scope. No outsid
 with Perun. Network is what the tool needs when Perun runs it; `not stated` means neither Perun's
 script nor the tool's README, as read, says.
 
+`bandit` and `ruff-security` share one engine: their agreeing never marks a row `corroborated`.
+
+`semgrep` and `njsscan`, `mobsfscan`, `opengrep` share one engine: their agreeing never marks a row `corroborated`.
+
 | Tool | Languages and finding classes | License | Network | Install |
 |---|---|---|---|---|
 | `actionlint` | GitHub Actions workflows | MIT | not stated | `brew install actionlint` |
@@ -52,7 +56,7 @@ script nor the tool's README, as read, says.
 | `kube-score` | Kubernetes manifests: same file filter as `kube-linter` (`apiVersion:` and `kind:`, no Helm `templates/`, no `kustomization`); rows only for critical (grade 1) and warning (grade 5) checks that were not skipped, one per comment | MIT | not stated | `brew install kube-score` |
 | `kubescape` | Kubernetes manifests: same file filter as `kube-linter` (`apiVersion:` and `kind:`, no `kustomization`); a changed Helm `templates/` file is named `NOT CHECKED` (the hub does not render charts) | Apache-2.0 | none (`--keep-local`, locally downloaded frameworks) | `brew install kubescape` |
 | `licensee` | License inventory, not a scanner: a changed file named `LICENSE`, `LICENCE`, `COPYING` or `NOTICE` (any case, optional `.md`, `.txt` or `.rst`; `LICENSE.py` or `LICENSE-notes` are not matched) is detected one file at a time | MIT | not stated | `gem install licensee` |
-| `line-leads` | Changed files: a name cut to plain letters and used as identity; leads, not findings | MIT (part of Perun) | none; DNS lookups with `REVIEW_DEAD_HOSTS=1` | comes with Perun (needs python3) |
+| `line-leads` | Changed files: a name cut to plain letters and used as identity; a test order check that passes with the earlier text missing; leads, not findings | MIT (part of Perun) | none; DNS lookups with `REVIEW_DEAD_HOSTS=1` | comes with Perun (needs python3) |
 | `mcp-config` | Changed MCP config, `.claude/settings*.json`: unpinned `npx`/`uvx`, non-local `http://` url, literal env or header secret, `Bash(*)` allow, hook or server piping a download into a shell, `mcp-auto-approve`, `mcp-preapproved` | MIT (part of Perun) | none | comes with Perun (needs python3) |
 | `migration-lock` | `--full` only: `sql-index-not-concurrent`, `sql-constraint-validating`, `sql-set-not-null` and `sql-alter-column-type` rows for a Postgres migration statement on a table an earlier migration file created (a same-file table and a file that sets `lock_timeout` stay silent); SKIPPED without migration SQL | MIT (part of Perun) | none | comes with Perun (needs python3) |
 | `mobsfscan` | Android and iOS source (Java, Kotlin, Android XML, Swift, Objective-C, `Info.plist`): runs only when the repo has a mobile marker (`AndroidManifest.xml`, `Info.plist`, `Podfile` or `project.pbxproj`) and a changed `.java`, `.kt`, `.swift`, `.m`, `.mm`, `.plist` or `AndroidManifest.xml`; else not routed | LGPL-3.0 | not stated | `pipx install mobsfscan` |
