@@ -41,7 +41,7 @@ RUN = {name: args for args, names in {
     "input.json": "finding_ground_check finding_verdict findings_register_check merge_findings outline prevention_lint "
                   "readout_check roadmap_rank security_verify",
     "input.json .": "secret_exposure_triage",
-    "input.json input.json": "score_review",
+    "input.json input.json": "score_review shot_diff",
     "{empty}": "coverage_ledger rate_window_check",
     "{empty} {empty}": "prefile_check.sh",
     "{empty} --root .": "report_contract_lint",
@@ -57,7 +57,7 @@ RUN = {name: args for args, names in {
     "--local .": "org_leak_sweep",
     "": "bizops_check discovery_check mutation_changed operating_selfcheck output_safety_check positioning_check teardown_lint "
         "supply_chain_check.sh",
-    "< ": "agent_workflow_injection mcp_config_check pipefail_sigpipe",
+    "< ": "agent_workflow_injection mcp_config_check pipefail_sigpipe line_leads",
     "< --base HEAD": "dep_risk",
 }.items() for name in (n if "." in n else n + ".py" for n in names.split())}
 
@@ -67,7 +67,7 @@ NO_VERDICT = {
         "cost_statusline decision_gate destructive_guard destructive_guard_core finding_guard freeze_hook handback_cap handoff_inject "
         "lane_cap lane_cwd_guard lane_resume_nudge outcome_claim_guard perun_auto_update pipe_mask_guard plan_gate privacy_guard "
         "repeat_poll_guard reply_cap session_brief stall_guard stamp_guard stop_reminder subagent_brief_lint subagent_start_inject "
-        "terse_reply_check",
+        "terse_reply_check zsh_refused_note",
     "reads or writes GitHub, an issue board or a tracker": "audit_sweep board_common board_post board_state board_sync claim_check "
         "claim_probe file_finding flow_alarm gh_rest issue_gate land_pr land_ready land_train.sh landing_watchdog merge_train "
         "org_audit_driver org_inventory org_settings_audit partial_pass post_review.sh pr_asks pr_findings pr_state premise_check "

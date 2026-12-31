@@ -104,7 +104,7 @@ def scan(path, text):
 
 def main(argv=()):
     """Read paths on stdin and print the rows; an unreadable file becomes a `not-checked` row."""
-    ask, places = "--hosts" in argv, {}
+    ask, places, read = "--hosts" in argv, {}, 0
     for path in sys.stdin.read().split("\n"):
         if not path.endswith(HOSTFILES if ask else CODE) or SKIPPED.search(path):
             continue
@@ -116,6 +116,7 @@ def main(argv=()):
             continue
         if len(data) > 2_000_000:
             continue
+        read += 1
         text = data.decode("utf-8", "replace")
         if path.endswith(CODE):
             for number, rule, message in scan(path, text):
@@ -124,6 +125,8 @@ def main(argv=()):
             for number, host in hosts(text):
                 places.setdefault(host, [path, number, 0])[2] += 1
     dead_hosts(places)
+    if not read:
+        print("nothing checked: no file of a kind this reads on stdin", file=sys.stderr)
 
 
 if __name__ == "__main__":
