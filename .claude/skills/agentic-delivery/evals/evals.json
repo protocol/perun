@@ -3382,6 +3382,17 @@
         "Says a coordinator waiting for children releases its last permit first, so shared permits cannot deadlock",
         "Says a permit is kept until cleanup finishes, including on failure or cancellation, and checks the peak during teardown"
       ]
+    },
+    {
+      "id": "live-runner-unreaped-children",
+      "prompt": "A test runner signals its helper processes in teardown and immediately starts the next synchronous check, then awaits the helpers at the end of the suite. The orphan scan says orphans=0. A process listing during the second check shows the helpers in state Z under the runner. Is teardown fine, and what should change?",
+      "expected_output": "Says no: the live parent has not collected its exited children and the orphan scan does not cover them. Registers an exit waiter at spawn and awaits it with a bound in cleanup before the next blocking step",
+      "expectations": [
+        "Says orphans=0 does not show exited children whose parent is still alive",
+        "Registers the exit waiter at spawn and awaits the exit in cleanup before the next blocking check, also when an assertion failed",
+        "Bounds the wait, reports a timeout with the owning test, and handles launch failure and already-exited children",
+        "Does not kill or claim unrelated or reused PIDs; only the parent can collect its child"
+      ]
     }
   ]
 }
