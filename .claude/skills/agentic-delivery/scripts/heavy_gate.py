@@ -37,6 +37,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from shell_text import plain, without_bodies
 
 DEFAULT_PATTERNS = (
     r"(python3? -m )?pytest\b", r"(npx |pnpm |yarn )?(jest|vitest|playwright)\b",
@@ -54,9 +55,6 @@ DEFAULT_PATTERNS = (
     r"((ba|z)?sh )?(\S*/)?(review_checks|run-ci-tests|app_pentest|perf_compare)\.sh\b",
 )
 PUNCT = ";()<>|&\n"
-# Joins backslash-newline (group 1 = the escaped pairs kept: an odd run of backslashes before the newline, an even run is escaped backslashes) and
-# matches a `#` comment line only to leave it whole (group 1 is None): bash ends a comment at its newline, a trailing backslash included.
-CONT = re.compile(r"^[ \t]*#.*|(?<!\\)((?:\\\\)*)\\\n", re.M)
 # A separator ending in a pipe (`|`, `|&`, `)|`), not an or-list `||`. ponytail: a grype right after `(` or `{` (`cat s | (grype)`) still reads light.
 PIPE = re.compile(r"(?<!\|)\|&?\n*$")
 WRAP = re.compile(r"(\w+=\S*|command|npx|uvx|bunx|uv (tool )?run|poetry run|pipx run|(pnpm|npm) exec|(pnpm|yarn) dlx|bun x|python[\d.]* -m)$")
@@ -112,19 +110,9 @@ def scoped_pytest(args) -> bool:
 def tokens(command: str, extra: str = ""):
     """Shell tokens, punctuation (`;`, `|`, `>`, `&&`, newline) as tokens of their own. Quotes and heredoc bodies never split; raises ValueError on a parse error.
     `extra` chars are added to the word characters, so they stay inside a word instead of splitting it.
-    A backslash-newline continuation is joined first (after the heredoc bodies are dropped, so a body line ending in a backslash stays
-    literal); a `#` comment line is left whole, so a trailing backslash there does not join the next line into the comment."""
-    lines, delim = [], None
-    for line in command.split("\n"):
-        if delim is not None:
-            delim = None if line.strip() == delim else delim
-            continue
-        m = re.search(r"<<-?\s*(['\"]?)(\w+)\1", line)
-        delim = m.group(2) if m else None
-        lines.append(line)
-    text = CONT.sub(lambda m: m.group(0) if m.group(1) is None else m.group(1), "\n".join(lines))
-    lex = shlex.shlex(text, posix=True, punctuation_chars=PUNCT)
-    lex.whitespace = " \t\r"
+    Comments are out and continued lines are joined first, as the shell does it (`shell_text.py`)."""
+    lex = shlex.shlex(plain(without_bodies(command)).lstrip(), posix=True, punctuation_chars=PUNCT)
+    lex.whitespace, lex.commenters = " \t\r", ""
     lex.wordchars += extra
     return list(lex)
 

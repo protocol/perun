@@ -16,11 +16,15 @@ packages don't exist, and the *same* hallucinations recur across runs — packag
 never-existed-until-now). Install-time scripts (`postinstall`) from untrusted packages? npm `allowScripts`
 approvals pin `name@version`, so re-pin them in the bump PR (`npm install-scripts approve|deny`); `prune` drops
 only packages not installed here, so review its diff. CI actions pinned to a
-**commit SHA**, not a mutable tag (`@main`, `@v3`)? Is the build reproducible/hermetic? Is there dependency + image
+**commit SHA**, not a mutable tag (`@main`, `@v3`)? A workflow onboarded to
+`.github/workflows/actions.lock` (`gh actions-lock`) may keep tags: the lock pins commits, also of actions used by
+actions, not of reusable-workflow calls. Is the build reproducible/hermetic? Is there dependency + image
 scanning and an SBOM — and, if an SBOM ships, is it paired with a **VEX** whose `not_affected` entries each carry a
 justification (see Fix)? **CI/CD trigger & token hygiene** — does a `pull_request_target` (or `workflow_run`) workflow
 check out untrusted PR head code? GitHub's hardening guide: these triggers "expose the repository to security
-compromises" and "must not explicitly check out untrusted code." Is untrusted `${{ github.event.* }}` interpolated
+compromises" and "must not explicitly check out untrusted code." From December 2, 2026 GitHub blocks `pull_request_target` by
+default in public repositories (not on Enterprise Server) unless an Actions event policy allows it: check before
+calling it reachable. Is untrusted `${{ github.event.* }}` interpolated
 straight into a `run:` step (script injection — route it through an intermediate `env:` var)? **AI agents** (Claude Code, Codex, Gemini, Copilot; also jobs, scripts): does outsider-written issue, PR, comment or branch-name text reach the agent prompt while the job holds a write token or secrets, does a `pull_request_target`/`issue_comment` job check out the PR head beside an agent (its CLAUDE.md or AGENTS.md then steers it), is the sandbox or approval off, or is Bash allowed unrestricted? `scripts/agent_workflow_injection.py` (run by `review_checks.sh` as `agent-injection`) lists these as leads. Is `GITHUB_TOKEN` /
 `permissions` read-only by default and escalated per job? **But `permissions:` scopes the *token*, not a *secret*.** A
 repo- or org-level secret (`${{ secrets.PROD_DEPLOY_KEY }}`) has no per-job boundary — *any* job running in the
@@ -90,11 +94,8 @@ PR code under `pull_request_target`; set `permissions` to least privilege (read 
 untrusted context through an `env:` var, never inline `${{ }}` in `run:`; sign released artifacts (a checksum is
 integrity, not authenticity); put every file the privileged pipeline *executes* — build scripts, `Makefile`,
 `Dockerfile`, hook/linter configs, `package.json` scripts — under the **same** enforced review/CODEOWNERS gate as the
-workflow file; and verify the integrity of inter-job artifacts and restored caches at **each** stage handoff
-(pin/attest them, check a digest before a downstream job consumes them), not only when the final artifact is signed at
-promotion (OWASP CI/CD **CICD-SEC-04** / **CICD-SEC-09**). Scope secrets to the job that needs them — bind prod
-credentials to a protected deployment `environment:` (its secrets readable only by a job that declares it, deploy
-gated by an approval / wait / branch restriction), not a repo/org-wide secret every job can read, and keep them out of
-`pull_request_target` or other jobs exposed to untrusted PR code (OWASP CI/CD **CICD-SEC-05** / **CICD-SEC-06**).
+workflow file; and verify inter-job artifacts and restored caches at **each** stage handoff (above; OWASP
+CI/CD **CICD-SEC-04** / **CICD-SEC-09**). Scope secrets to the job that needs
+them (the protected `environment:` above; OWASP CI/CD **CICD-SEC-05** / **CICD-SEC-06**).
 **Severity keys on reachability** — a weak install verification on the *sole documented install path for every user*
 outranks the same weakness on an optional side channel. See `infra-iac-containers.md` and section K of `SKILL.md`.

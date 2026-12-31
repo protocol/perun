@@ -14,7 +14,7 @@ cat >"$WORK/shim/cp" <<EOF
 #!/usr/bin/env bash
 "$REAL_CP" "\$@" || exit \$?
 for a in "\$@"; do :; done
-case "\$a" in */.cursor/skills/deep-code-review) echo "# drift" >>"\$a/scripts/review_checks.sh" ;; esac
+case "\$a" in */.cursor/.perun-new.*) echo "# drift" >>"\$a/scripts/review_checks.sh" ;; esac
 EOF
 chmod +x "$WORK/shim/cp"
 pass=0 total=0

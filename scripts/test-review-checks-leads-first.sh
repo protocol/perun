@@ -108,7 +108,7 @@ got = subprocess.run([sys.executable, "-I", "-B", f"{sd}/invisible_chars.py"], c
 chk("src/pay.js\t1\thidden-unicode\t" in got, "nine right-to-left pages do not push a later override past the run limit")
 tagged = lambda rows: [r for r in rows if r["file"] == "app.py" and r["tool"] == "bandit"]
 chk(len(tagged(every)) == 6 and all("cwe" in json.dumps(r).lower() and r.get("tools") for r in tagged(every)), "REVIEW_FIXTURE_ROWS=all leaves tagged assert rows to the cross-tool merge")
-chk([rank("ruff", x) for x in ("G004", "G101", "G201", "G202")] == [3] * 4 and [rank("gosec", x) for x in ("G101", "G201", "G304")] == [1] * 3, "ruff logging style rows are not leads and gosec ids stay leads")
+chk([rank("ruff", x) for x in ("G004", "G101", "G201", "G202")] == [3] * 4 and [rank("gosec", x) for x in ("G101", "G201", "G304")] == [2, 1, 2], "ruff logging style rows are not leads, gosec ids are, but not G101 and G304 (none of 89 rows useful)")
 chk(rank("actionlint", "deprecated-commands") == 3 and [rank("ansible-lint", "command-instead-of-" + x) for x in ("module", "shell")] == [3, 3], "advice on old or indirect commands is a style row")
 chk([rank(x, y) for x, y in (("bandit", "B101"), ("bandit", "B101-summary"), ("ruff-security", "S101"), ("ruff-security", "S101-summary"), ("pyflakes", "F401"))] == [3] * 5, "assert rows and pyflakes style rows are style rows")
 chk([rank("semgrep", x) for x in ("CVE-2024-0001-sql", "GHSA-xxxx-exec")] == [2, 2], "an advisory id is not read as a lead word")

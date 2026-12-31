@@ -149,6 +149,7 @@ from typing import Callable
 
 sys.dont_write_bytecode = True
 from refix_gate import load_fix_class_gate  # noqa: E402  (sibling script; one loader)
+from shell_text import plain  # noqa: E402
 
 GO, NO_GO, ERROR = 0, 1, 2
 S_DONE, S_OPEN, S_BLOCKED, S_NONE = "DONE", "OPEN", "BLOCKED", "NONE"
@@ -345,8 +346,8 @@ def trivially_true(command: str) -> str:
     trivially-true command (a pipeline's status is its last command's, so `x | cat`
     counts). Unparseable input returns "" (the command just runs). Pure.
     """
-    lexer = shlex.shlex(command.replace("\n", " ; "), posix=True, punctuation_chars=";&|")
-    lexer.whitespace_split = True
+    lexer = shlex.shlex(plain(command).replace("\n", " ; "), posix=True, punctuation_chars=";&|")
+    lexer.whitespace_split, lexer.commenters = True, ""
     try:
         toks = list(lexer)
     except ValueError:

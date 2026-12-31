@@ -13,7 +13,8 @@
   3. cap, under an flock on `<state>/lock`: 3 agent-filed issues per UTC day; critical/high is exempt. An over-cap issue is
      appended to the queue (title, body, priority, area, severity) instead of filed (exit 3). Otherwise a reservation row is
      written, then the issue is created; if create fails (gh missing, timeout, error) the row is marked failed, so it is not
-     counted, and the exit is 2 with a one-line reason. A missing label retries once with no labels and the priority and area
+     counted, and the exit is 2 with a one-line reason. A create that succeeds without exactly one issue address on the host gh
+     uses is reported as not confirmed (exit 2), stays counted and is not recorded as filed; a queued one moves to issue-dropped.jsonl. A missing label retries once with no labels and the priority and area
      put in the body (zero setup in a repo without those labels).
 Before those checks on the title, body and area: a match in the repository's privacy list (.banlist.txt, .banlist.local.txt) is
 refused, never queued, and the reason names the line, not the text (exit 1); a list that cannot be read refuses too (exit 2). So is
@@ -44,6 +45,7 @@ from pathlib import Path
 
 CAP = 3
 EXEMPT = ("critical", "high")
+UNCONFIRMED = "`gh issue create` gave no single issue address, so nothing is recorded as filed. Look in the repository before filing it again."
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import file_finding as ff  # noqa: E402  (what counts as the same title)
@@ -116,10 +118,24 @@ def _create(a, body_file, labels):
     return subprocess.run(cmd, capture_output=True, text=True, timeout=60, env={**os.environ, "PERUN_ISSUE_GATE": "1"})
 
 
+def _confirmed(out):
+    """True when `out` is exactly one issue address on a host gh uses; with $GH_REPO, of that repository. The same rule is in
+    contribution/scripts/share_learning.py (main); the two skills install separately, so change both."""
+    repo, hosts = os.environ.get("GH_REPO", ""), [os.environ.get("GH_HOST") or "github.com"]
+    if repo.count("/") == 2:
+        host, repo = repo.split("/", 1)
+        hosts = [host]
+    elif not repo:  # gh picks the repository (a fork files upstream), on the host of one of the remotes
+        hosts += re.findall(r"^\S+\s+(?:\w+://)?(?:[^@/\s]+@)?([^/:\s]+)[:/]", pg._git(os.getcwd(), "remote", "-v"), re.M)
+    name = re.escape(repo) if repo else r"[^/\s]+/[^/\s]+"
+    return bool(re.fullmatch(rf"https://(?:{'|'.join(map(re.escape, hosts))})/{name}/issues/[1-9][0-9]*", out, re.I))
+
+
 def _recent(title, filed):
-    """The issue ("title URL") this gate filed here in the last hour that `title` repeats, or ""."""
+    """The issue ("title URL") this gate sent from here in the last hour that `title` repeats, or ""."""
     here = _target()
-    return next((f"{x['title']} {x['url']}" for x in _lines(filed) if x.get("url") and x.get("repo") == here
+    return next((f"{x['title']} {x.get('url') or '(address not confirmed)'}" for x in _lines(filed)
+                 if (x.get("url") or x.get("unconfirmed")) and x.get("repo") == here
                  and time.time_ns() - x["id"] < 3600 * 10**9 and ff.matches(title, [], x["title"])), "")
 
 
@@ -132,7 +148,7 @@ def _check(a, body, filed):
         return 1, "refused: a critical or high security finding does not belong in a public issue; use a private security advisory."
     twin = _recent(a.title, filed)
     if twin:
-        return 1, f"refused: this gate filed a matching issue within the last hour; comment on it instead.\n{twin}"
+        return 1, f"refused: this gate sent a matching issue within the last hour; comment on it instead.\n{twin}"
     r = subprocess.run([sys.executable, str(HERE / "file_finding.py"), a.title], capture_output=True, text=True, timeout=180)
     if r.returncode == 1:
         return 1, "refused: a matching issue or PR exists; comment on or reopen it instead.\n" + r.stdout.strip()
@@ -149,7 +165,7 @@ def _used(filed, today):
 
 
 def _send(a, body, filed, today):
-    """(URL, "") or ("", error): reserve, then `gh issue create` with exactly the checked body; the caller holds the lock."""
+    """(URL, ""), ("", "") when gh succeeded without a confirmed address, or ("", error): reserve, then `gh issue create` with exactly the checked body; the caller holds the lock."""
     rid = time.time_ns()
     _append(filed, {"id": rid, "day": today, "title": a.title, "exempt": a.severity in EXEMPT})
     tmps = []
@@ -173,8 +189,13 @@ def _send(a, body, filed, today):
     if err:
         _append(filed, {"id": rid, "failed": True})
         return "", err
-    _append(filed, {"id": rid, "title": a.title, "repo": _target(), "url": r.stdout.strip()})  # read by _recent; no `day`, so _used skips it
-    return r.stdout.strip(), ""
+    out = r.stdout.strip()
+    url = out if _confirmed(out) else ""
+    said = {"url": url} if url else {"unconfirmed": bool(out)}  # gh said something: _recent still holds a repeat
+    _append(filed, {"id": rid, "title": a.title, "repo": _target(), **said})  # no `day`, so _used skips it
+    if out and not url:
+        print(f"issue_gate: gh answered {out[:200]!r}. If that is your company's GitHub, set GH_HOST to its host name for the next one.", file=sys.stderr)
+    return url, ""
 
 
 def _drain(sd):
@@ -215,7 +236,11 @@ def _drain(sd):
             if err:
                 print(f"queue: `gh issue create` failed ({err}); kept for later.", file=sys.stderr)
                 return
-            print(f"queue: filed {url}", file=sys.stderr)
+            if url:
+                print(f"queue: filed {url}", file=sys.stderr)
+            else:
+                _append(sd / "issue-dropped.jsonl", row)
+                print(f"queue: not confirmed, moved to issue-dropped.jsonl: {a.title}\n{UNCONFIRMED}", file=sys.stderr)
         else:
             _append(sd / "issue-dropped.jsonl", row)
             print(f"queue: moved to issue-dropped.jsonl: {a.title}\n{why}", file=sys.stderr)
@@ -258,6 +283,9 @@ def file_issue(a):
         url, err = _send(a, body, filed, today)
     if err:
         print(f"issue_gate: `gh issue create` failed ({err}); nothing filed.", file=sys.stderr)
+        return 2
+    if not url:
+        print(f"issue_gate: not confirmed. {UNCONFIRMED}", file=sys.stderr)
         return 2
     print(url)
     return 0

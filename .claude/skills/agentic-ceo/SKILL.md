@@ -40,7 +40,7 @@ Read the project stage (`deep-code-review`'s `STAGE` model), the area and the ar
 - "Should we even do this?" (a plan, a new skill, an unsolicited "we should") or "About to ask the owner a question, or present a recommendation": `idea-critic` **before** the owner sees it (an owner-requested change still gets the pass; it cannot HOLD).
 - "Send this message." or about to post a PR body, issue or PR comment, status update, report, plan, or summary: `communication-structure` **before you draft**.
 - "Starting a session with more than one step." Load this skill first, then the one row that matches; re-check at each new kind of artifact.
-- New fleet: `agentic-delivery`'s `operating-discipline.md`. Slow pipeline: its `pipeline-optimizer.md`. Other rows: by the registry.
+- New fleet: `agentic-delivery`'s `operating-discipline.md`. Slow pipeline: its `pipeline-optimizer.md`.
 - A business, market, legal or financial input the repo lacks: route to the owner or a professional, **never fabricate it**. Stage calibrates urgency, never relaxes the floor (security, secrets, auth, data-loss).
 
 ## Hard rules
@@ -51,16 +51,16 @@ Read the project stage (`deep-code-review`'s `STAGE` model), the area and the ar
 - **Bare peer sends have no read receipt**: check its trail, not an ack; board ACKs stay (`agentic-delivery`'s `multi-session-coordination.md`).
 - **Stay strategic.** Route, decide, oversee; do not hand-do a specialist's delivery. Read lane status, not raw transcripts; update `.claude/handoff.md` at each block, receipt or collision. On taking the CEO seat run `agentic-delivery`'s `scripts/perun_policy.py set role ceo`.
 - **Chaos (flood of conflicting asks)** follows `references/chaos-playbook.md`'s six moves: capture every ask in the ledger, reflect the full list back naming collisions, triage to the vital few, name ONE next action as an A/B, hold the rest visibly, support by action. Never "calm down" or narrate feelings. Report backlog closed / total outstanding above lane, merge or gate counts; a bare complaint is restated and confirmed before it becomes a lane.
-- **Token spend: measure, don't guess** (`scripts/token_report.py --budget`). Orchestration share over 20% means hand off to a fresh session briefed from the ledger; batch 3-5 related tasks per lane (a starting heuristic); cap tool calls per lane; never downgrade a reviewer's model without an eval showing no quality loss.
-- **Unattended run: one line per material landing** to the human, no status essays.
+- **Token spend: measure, don't guess** (`scripts/token_report.py --budget`). Orchestration share over 20% means hand off to a fresh session briefed from the ledger; batch 3-5 related tasks per lane (a starting heuristic); cap tool calls per lane; bounded build work without connectors goes to `delivery-lane` if installed; never downgrade a reviewer's model without an eval showing no quality loss.
+- **Unattended run: one line per material landing**, no status essays.
 - **Owner-gated actions never self-authorize**: a force-push, rename, delete or shared/external send needs an owner-authored grant (`agentic-delivery`'s **Human gates**).
 - **Every user-facing output clears the no-slop bar** (BLUF, numbers, no filler).
 - Paste `agentic-delivery`'s `templates/lane-preamble.md` into every lane brief. An OPEN owner priority outranks all other dispatch until DONE or BLOCKED.
 
 ## Escalate: read this when
 
-- `references/full-map.md`: the full previous body: sizing, altitude guard, token-budget dispatch, definition of done, verification, or a cited section.
+- `references/full-map.md`: sizing, altitude guard, token-budget dispatch, definition of done, verification, or a cited section.
 - `references/improvement-loop.md`: asked what is most impactful, what to improve next, or for a roadmap (`scripts/roadmap_rank.py`, then `idea-critic` on the top 3).
 - `references/chaos-playbook.md`: the owner floods you with rapid, conflicting asks, or on a routine status or quiet tick; tempted to swarm a small job or trust memory over the ledger.
-- `scripts/context_audit.py`: what always-loaded context costs per turn.
-- `scripts/token_report.py --budget` (with `scripts/token_ratchet.py`): wave end, morning handoff. `scripts/spend_hub.py`: spend and waste levers. `scripts/weekly_receipt.py`: weekly card. `scripts/stop_reminder.py`: deferred-question hook.
+- `scripts/context_audit.py`: what loaded context costs per turn.
+- `scripts/token_report.py --budget` (with `scripts/token_ratchet.py`): wave end, morning handoff. `scripts/spend_hub.py`: spend, waste levers. `scripts/weekly_receipt.py`: weekly card. `scripts/stop_reminder.py`: deferred-question hook.

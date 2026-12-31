@@ -81,13 +81,13 @@ class Advise(unittest.TestCase):
         self.assertNotIn("ctx-drops", self.ids([line(i, ctx=c) for i, c in enumerate([150_000, 160_000, 20_000])]))
 
     def test_ctx_window_fires_then_silent_when_set(self):
-        rows = [line(i, ctx=c) for i, c in enumerate([100_000, 450_000])]
+        rows = [line(i, ctx=c) for i, c in enumerate([40_000] + [450_000] * 3)]
         self.assertIn("ctx-window", self.ids(rows))
         self.settings({"autoCompactWindow": 200000})
         self.assertNotIn("ctx-window", self.ids(rows))
 
     def test_ctx_window_silent_when_env_set(self):
-        rows = [line(i, ctx=c) for i, c in enumerate([100_000, 450_000])]
+        rows = [line(i, ctx=c) for i, c in enumerate([40_000] + [450_000] * 3)]
         with mock.patch.dict(os.environ, {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "60"}):
             self.assertNotIn("ctx-window", self.ids(rows))
 
@@ -239,7 +239,7 @@ class Advise(unittest.TestCase):
 
     def test_unreadable_settings_assume_set(self):
         self.settings("{broken")
-        out = self.advise([line(i, ctx=c) for i, c in enumerate([100_000, 450_000])])
+        out = self.advise([line(i, ctx=c) for i, c in enumerate([40_000] + [450_000] * 3)])
         self.assertNotIn("ctx-window", {a["id"] for a in out["advice"]})
         self.assertTrue(out["notes"])
 

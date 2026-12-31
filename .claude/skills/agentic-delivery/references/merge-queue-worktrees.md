@@ -398,17 +398,17 @@ whose own gates cannot observe them.
 
 **An OOM-killed train moves, it does not retry in place.** A train killed with SIGKILL during the unit-test step will be killed again on the same loaded machine. Move the train runner to the least-loaded machine and re-run the union there.
 
-**Every PR gets an independent review before it merges.** Field data: 2 of the last 40 merged PRs in a fleet had any
-non-author review. The default is now a deep-code-review DIFF pass plus an evil-twin check by a reviewer other than the
-author, recorded as a receipt for the exact head being merged. `scripts/review_gate.py` runs inside `land_train.sh`
+**Every PR gets an independent review before it merges.** In one fleet, 2 of the last 40 merged PRs had a
+non-author review. The default: a deep-code-review DIFF pass plus an evil-twin check by a reviewer other than the
+author, recorded as a receipt naming the reviewed head. `scripts/review_gate.py` runs inside `land_train.sh`
 per member PR (so `train_land.sh` inherits it) and accepts either `.perun/reviews/<pr>.json` (write it with
 `review_gate.py receipt <pr> --reviewer R --author A --head SHA`) or a PR comment containing
-`<!-- perun-review reviewer=R author=A head=SHA diff=pass evil-twin=pass -->`. The reviewer must differ from the author
-and the head must match, so a review of an older push never covers a newer one. It proves an independent review RUN on the current head, not a different human (agent reviewers often share the author's
+`<!-- perun-review reviewer=R author=A head=SHA diff=pass evil-twin=pass -->`. The reviewer must differ from the author;
+a review of an older head counts if nothing since touches a tier-1 path. It proves an independent review RUN, not a different human (agent reviewers often share the author's
 GitHub token, so the gate logs "same-account review: run-id separation only"), and is a process receipt, not a
-signature. Policy key `review_gate` in `.perun/policy.json`: `warn` (default; **warn-only for this release**, prints a
+signature. `check` names what `.pool-gaps.txt` says the pool skips. Policy key `review_gate` in `.perun/policy.json`: `warn` (default; **warn-only for this release**, prints a
 WARN and merges anyway), `enforce` (skips the PR; `land_train.sh` prints `REFUSE #N no independent review`), `off`
-(opt out). Expect `enforce` to become the default in a later release.
+(opt out). `enforce` may become the default later.
 Policy key `lockfile_skip_review` (`on|off`, default `off`): with `on`, `review_gate.py check <pr> --head SHA --audit-clean` passes a PR with no
 receipt when every changed file (and every rename source) is a lockfile from a fixed list (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`,
 `poetry.lock`, `Cargo.lock`, `Gemfile.lock`, `go.sum`, `uv.lock`, `composer.lock`, matched by exact basename), the PR's current head equals `--head`,
@@ -417,15 +417,16 @@ the dependency audit diff for that head is clean; the gate does not run the audi
 
 ## Releases publish right after each land, from the lander's box, not a CI runner
 
-Tags and GitHub releases lag main when publishing is a manual afterthought (the latest tag sat 21 versions behind). The
+Manual publishing lags main (the latest tag once sat 21 versions behind). The
 lander runs `scripts/land-release.sh publish` immediately after each merge lands on `origin/main`. It is a no-op unless
 `origin/main` is at this checkout's version; otherwise it pushes the annotated tag (as `tag` does), then runs
 `gh release create v<X> --title "Perun v<X>" --notes-file <file> --verify-tag --latest`, the notes being the CHANGELOG
-section for `<X>` plus a link to the full CHANGELOG. Re-running is safe: an existing release only has its notes updated
+section for `<X>` plus a link to the full CHANGELOG. Re-running is safe: an existing release only gets new notes
 (exit 0), and an existing tag is never moved (a tag on another commit, local or remote, is refused). Batching option:
 policy key `release_every` in `.perun/policy.json` (integer, default 1 = every merge) publishes only when the minor
-version is a multiple of N, so `release_every: 5` releases every fifth merge; skipped merges are covered by the next
-release's CHANGELOG section. Publishing every merge needs no GitHub Actions minutes, so `github_actions=off` stays off.
+version is a multiple of N, so `release_every: 5` releases every fifth merge. The next release page adds the "Read this
+first" and "Security" parts of versions since the newest older tag, naming the range. Publishing needs no GitHub
+Actions minutes, so `github_actions=off` stays off.
 
 ## Fleet delivery rules: keep the gate real, size trains by footprint, merge one at a time, pin every guard
 

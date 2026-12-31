@@ -21,7 +21,8 @@ Agent-read files keep full reporting: CLAUDE*.md, AGENT.md, AGENTS.md, GEMINI.md
 copilot-instructions.md, *.prompt*, *.instructions.md, .cursorrules, .clinerules, (.)mcp.json, anything under .github/ .claude/
 .cursor/ .windsurf/ .codex/ .roo/ .kiro/ .gemini/ prompt/ prompts/ agents/ (CI workflows too); code is never lenient. ESC alone is not reported in .snap, .golden, .ansi, .log or __snapshots__/.
 Fixture and test paths are not dropped here; review_checks.sh tags their rows `[likely-fixture]` (its FXD/FXB patterns).
-Binary files: a known binary extension is skipped; a NUL in the first 8 KB makes git show a file as binary, so a file with a
+Binary files: a known binary extension is skipped, as are an `.ai` file that begins with %PDF and a loose git object
+(path objects/xx/<38 hex>, first byte x, not UTF-8; no other file is skipped for not being UTF-8); a NUL in the first 8 KB makes git show a file as binary, so a file with a
 known text/source extension still reports its first control character and any other early-NUL file is skipped silently. UTF-16
 (a BOM, or NULs on alternate bytes) is decoded and scanned, never reported as NULs. Symlinks and unreadable files are skipped.
 Read-only; stdlib only. Also imported by scripts/audit_skills.py, so the rules live in one place.
@@ -36,7 +37,7 @@ HIDDEN = re.compile(  # bidi, zero-width, soft hyphen, tag and variation-selecto
     r"(?<!^)\ufeff|(?<=[\x00-\x7f])(?:[\u200c\u200d\ufe00-\ufe0e]|\ufe0f(?!\u20e3))|[\u200c\u200d](?=[\x00-\x7f])")
 CTRL = re.compile(r"[\x00-\x08\x0b\x0e-\x1f]")  # C0 controls but tab, LF, CR, FF: invisible in editors; one NUL makes git show the file as binary and hide its diff
 BINARY_EXT = frozenset(".png .jpg .jpeg .gif .ico .webp .bmp .tif .tiff .pdf .zip .gz .tgz .bz2 .xz .zst .7z .rar .jar .war .class .so .dylib .dll .exe .o .a .lib "
-                       ".bin .wasm .woff .woff2 .ttf .otf .eot .mp3 .mp4 .mov .avi .webm .ogg .wav .flac .pyc .pyo .pyd .sqlite .sqlite3 .db .pkl .pickle .npy .npz .parquet".split())
+                       ".bin .wasm .woff .woff2 .ttf .otf .eot .mp3 .mp4 .mov .avi .webm .ogg .wav .flac .pyc .pyo .pyd .sqlite .sqlite3 .db .pkl .pickle .npy .npz .parquet .pbf".split())
 CTRL_NOESC = re.compile(r"[\x00-\x08\x0b\x0e-\x1a\x1c-\x1f]")  # CTRL minus ESC (U+001B): terminal colour codes in snapshots and logs
 OVERRIDE = re.compile("[\u202d\u202e\u2066-\u2069]")  # bidi overrides and isolates: the ones that reorder what a reviewer reads, the only hidden rows kept in locale files
 _HID = r"\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufe00-\ufe0f\ufeff\U000e0000-\U000e007f\U000e0100-\U000e01ef"  # every char that may hide text
@@ -46,6 +47,7 @@ AGENT_FILE = re.compile(r"(^|/)(claude[^/]*|agents?|gemini|skill|conventions|jul
                         r"(^|/)\.(github|claude|cursor|windsurf|codex|roo|kiro|gemini)/|(^|/)\.clinerules(/|$)|(^|/)(prompts?|agents)/|(^|/)\.?mcp\.json$", re.I)
 FLAG = re.compile("\U0001f3f4[\U000e0020-\U000e007e]+\U000e007f")  # flag emoji (England, Scotland, Wales): black flag + tag letters + cancel tag
 NULB = re.compile(b"\0")
+GIT_OBJECT = re.compile(r"(^|/)objects/[0-9a-f]{2}/[0-9a-f]{38}$")  # a loose git object outside .git, as repository test fixtures hold them
 TEXT_EXT = frozenset((".py .pyi .js .jsx .mjs .cjs .ts .tsx .vue .svelte .json .jsonc .yml .yaml .toml .ini .cfg .conf .env .md .mdx .rst .txt .csv .tsv .xml .svg .html .htm "
                       ".css .scss .sass .less .sh .bash .zsh .fish .ps1 .bat .cmd .rb .php .pl .lua .go .rs .java .kt .kts .scala .swift .c .h .cc .cpp .hpp .cs .dart .ex .exs "
                       ".erl .hs .clj .sql .graphql .gql .proto .tf .hcl .gradle .tex .po .arb .xlf .xliff .properties .snap .ansi .log").split())  # no .strings (binary plists) or .golden (binary goldens)
@@ -128,11 +130,25 @@ def control_findings(rel, text, binary, rx=CTRL):
     return rows[:1] if binary else rows
 
 
+def binary_content(rel, raw):
+    """True for the two binary kinds that have no telling extension: an `.ai` drawing that is a PDF, and a loose git object (that path, first
+    byte `x` of a zlib stream, and not UTF-8). Deliberately no general not-UTF-8 rule: one stray byte must not hide a script. Pure; no I/O."""
+    if os.path.splitext(rel)[1].lower() == ".ai":
+        return raw.startswith(b"%PDF")
+    if not (GIT_OBJECT.search(rel) and raw.startswith(b"x")):
+        return False
+    try:
+        raw.decode("utf-8")
+        return False
+    except UnicodeDecodeError:
+        return True
+
+
 def scan_file(rel, raw):
     """[(line, rule, message)] for one file's bytes: control-char rows, plus hidden-unicode rows unless the file is binary, with the path
-    leniency in the module docstring (locale files, ESC in snapshots and logs). A known binary extension gives nothing. Pure; no I/O."""
+    leniency in the module docstring (locale files, ESC in snapshots and logs). A known binary extension or `binary_content` gives nothing. Pure; no I/O."""
     ext = os.path.splitext(rel)[1].lower()
-    if ext in BINARY_EXT:
+    if ext in BINARY_EXT or binary_content(rel, raw):
         return []
     text, binary = decode(raw)
     esc_ok = ext in ESC_EXT or "/__snapshots__/" in "/" + rel
@@ -154,13 +170,16 @@ def scan_file(rel, raw):
 
 def main():
     """Read newline-separated paths from stdin, print TSV findings to stdout (flushed per row). Return 0 (findings are leads, not a failure). Read-only."""
-    sent = 0
-    for rel in sys.stdin.read().split("\n"):  # not splitlines(): it also splits on U+2028, U+0085, \x1c-\x1e, which a file name may hold
-        if not rel:
-            continue
+    sent = looked = 0
+    paths = [p for p in sys.stdin.read().split("\n") if p]  # not splitlines(): it also splits on U+2028, U+0085, \x1c-\x1e, which a file name may hold
+    if not paths:
+        print("nothing checked: no paths on stdin", file=sys.stderr)
+        return 2
+    for rel in paths:
         rows = [(0, "hidden-unicode", m.replace("hidden character", "hidden character in file name")) for _, m in char_hits(unflag(rel), HIDDEN, "hidden character")[:1]]
         # skip a symlink or a non-regular path (a submodule folder, a dangling link) like committed_personal_data.py; scan_file ignores a binary extension, so skip the read and the partial row
         if os.path.isfile(rel) and not os.path.islink(rel) and os.path.splitext(rel)[1].lower() not in BINARY_EXT:
+            looked += 1
             try:
                 with open(rel, "rb") as fh:
                     raw = fh.read(MAX_READ + 1)
@@ -178,6 +197,8 @@ def main():
                 return 0
             print("%s\t%d\t%s\t%s" % (rel, n, rule, msg), flush=True)
             sent += 1
+    if not looked and not sent:
+        print("not applicable: 0 of %d files" % len(paths), file=sys.stderr)
     return 0
 
 

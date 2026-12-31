@@ -3,6 +3,516 @@
 All notable changes to this repository are documented here. Format loosely
 follows Keep a Changelog; versioning follows Semantic Versioning.
 
+## [1.703.0] — 2026-12-30
+
+### Fixed
+- A council record written in a git worktree was deleted together with the worktree. `council_round.py close` now also keeps a copy in the main checkout, under `.perun/decisions/kept/`, and says so when it cannot.
+
+### Added
+- The test-file check now also reports a test whose every assertion stands behind an `if` with no asserting other path, or inside a loop over a search result that may be empty (Python and JavaScript/TypeScript). Like the other source hits it only warns, unless you pass `--strict`.
+
+### Fixed
+- The landing watchdog reads at most 100 open pull requests. When the answer is that long it now prints its counts as "at least N" instead of N.
+
+### Fixed
+- The command guard now lets a command end a background process it started itself: `kill $!`, or `kill $pid` after `pid=$!`.
+
+### Fixed
+- The command guard no longer reads a variable that a command only prints, as in `echo "same ($t)"`, as a variable run as a command.
+
+### Fixed
+- Filing an issue through the issue gate no longer records it as filed when `gh` did not give its address. It now says "not confirmed", still counts it toward the daily limit, and asks you to look in the repository before filing it again. A queued issue in that state moves to `issue-dropped.jsonl`.
+- When `gh` answers with something else while an issue is filed or a lesson is shared, that answer is shown. If it is an address on your company's GitHub, for example behind an ssh alias, set `GH_HOST` to its host name.
+
+### Added
+- The writing check warns when a message asks someone for a fact, a file, access or a name without saying what was already looked at, and names where to look. It never fails a draft, and a line that mentions approval, merge, review or sign-off does not trigger it. The guard hook also checks a chat tool's message when your own hook matcher routes that tool to it; the shipped settings do not.
+
+### Fixed
+- The saved steps of a stopped merge were shown again for a different merge, or after you had changed or staged a conflicted file. `merge_checkpoint.sh status` now shows them only while both parents, the unmerged entries and the conflicted files are unchanged; otherwise it says so and asks you to save again. A record saved by an earlier version counts as another state. The saved steps no longer tell you to stage everything: look at the listed files, then stage and commit them yourself.
+
+### Changed
+- The advice to lead the session with a middle model now says what that would have saved in dollars: an estimate, as a range worked from your session's own tokens at list price, assuming the same token counts. It does not measure quality, and it states no figure when a price is missing.
+
+### Fixed
+- `review_checks.sh --only dockerfile-chmod` without a finding no longer says that no check of that name ran, and `--recheck` can now call a repaired Dockerfile finding gone.
+- `--only` with a scanner that is not installed now says so in the report table.
+- Scanners that `--only` leaves out no longer get a row with a wrong reason, such as `trufflehog: 1`.
+
+### Added
+- If your test pool skips some checks, list them in a tracked file `.pool-gaps.txt` in the project's root, one per line (`#` lines are ignored). `review_gate.py check` then prints "the test pool does not run: ...; a green pool says nothing about them". It only tells you: the exit code is the same, nothing prints with `review_gate` set to `off`, and nothing changes without the file.
+### Fixed
+- The merge-queue page said a review of an older push never covers a newer one. It does when nothing changed since the reviewed commit touches a tier-1 path.
+
+### Added
+- After a fix you can run again only the check that found the fault: `audit_sweep.py --local REPO --recheck REPORT.json` answers per tool, rule and file, for example "2 before, 1 now: still there". It says "gone" only when nothing is left, the file is still in place and the tool ran to the end; otherwise "cannot tell" and why. It also says "cannot tell" while the fix is not committed, when the file holds a comment that switches a check off, or when the tool's ignore or config file changed since the report (judged by the report file's date). A file the tool skips without saying so still reads as "gone".
+
+### Fixed
+- The report check now also works after a long session was summarised or a helper reported back.
+
+### Changed
+- Review asks two more things: a figure about memory or another platform limit is measured in the release image, with the platform's limits set; and a pull request that says something runs "once" or "at start" names the line that ensures it, or the claim counts as unproven.
+
+### Changed
+- Running all live semgrep rule tests no longer starts a full set of semgrep workers inside every parallel test: each semgrep gets one job.
+
+### Fixed
+- Sharing a lesson no longer records an issue as filed when `gh` did not give its address. It now says "not confirmed", counts the attempt toward the daily limit, and does not try that lesson again until you have looked and removed the line from the ledger. An unreadable or incomplete answer to the duplicate search stops the filing, and two runs at the same time can no longer go over the daily limit.
+
+### Changed
+- A release page now also shows what versions without a page of their own ask you to do: their "Read this first" and "Security" parts stand under one heading, newest first, each with its version number. A sentence that is already on the page is not repeated, and nothing is added for a version that the page itself names as having no release page. The page ends with one line that says which versions it covers.
+
+### Added
+- The status line shows your weekly plan usage, and when your pace so far would use it up before the reset it says when: `week 66%, full Wed 15:44` (local time; no forecast in the first six hours of the week).
+- `council_round.py --help` says what `--root` is for.
+
+### Added
+- Closing a council round now warns when its stop rule names no command that could read the signal, unless it says "none". The round still closes.
+
+### Added
+- The process-cleanup lint now warns when a JavaScript, TypeScript or Python test stops a helper it started and never waits for it to end. A warning does not change the result.
+
+### Added
+- When a helper stops with code it wrote still uncommitted and its folder cannot be checked, your next message to the main session shows one line saying it is not proven finished. Nothing is blocked.
+
+### Read this first
+- Updating from 1.700.0 or older? First read the part "1.702.0: Read this first" further down on this page: a scan report could hold a password, and some of your own scripts need a change.
+- Until `.claude/skills/deep-code-review/VERSION` in your copy says 1.703.0 or later, do not share its reports from a project that has a password in an address, an install script or a Dockerfile. "Update now" in `docs/getting-started.md` takes the new version at once. After the update a password can still show in some rows, above all in text quoted from another scanner: look at a report before you share it.
+- A filter of your own on the texts of `dep-risk` or `kics` rows no longer matches: use tool, rule and file.
+- A script that counts rows must leave out the rule `not-checked`: a scan list that was empty can now hold such a row.
+- If you set `autoCompactWindow` on the old advice, run the token report (`.claude/skills/agentic-ceo/scripts/token_report.py`) without `--advise` on a long session from before the setting that was never compacted or resumed; when it prints no `Lever: auto-compact` line, remove the key. Where the operating layer is installed, the next update writes it back unless `.perun/policy.json` holds `"auto_compact": "off"`.
+
+**Test on hidden cases: not run for this version.** Results so far: [Does it work?](https://github.com/protocol/perun/blob/v1.703.0/README.md#does-it-work)
+
+## [1.702.0] — 2026-12-30
+
+### Changed
+- When the hook guard refuses a command because it names "approvals", the message says which line and which word. Before, a long script was refused without a hint.
+
+### Fixed
+- The hook that refuses git hook bypasses also refused nearly every command with the word `approvals`, so in a project with an approvals feature `git add src/approvals/index.ts` or `git commit -m "Add the approvals page"` was blocked. Now it refuses such a command only when it also says `perun` (the lane folder `perun-wt/` does not count) or the session stands in a `.perun` folder. Still refused, as before: a command with Codex's `--dangerously-bypass-approvals-and-sandbox`, or one that changes the policy file `.claude/approvals.yml`.
+
+### Fixed
+- A command refused because it names `approvals` now says so, instead of reporting a git hook bypass.
+
+### Fixed
+- A command that names `.perun/approvals` and contains a redirect or a command substitution is now refused, also when it starts with a read command.
+
+### Fixed
+- Behind a proxy that refuses the package registries (401, 403 or 407, as some agent sandboxes do), the scan's version check asked each blocked host again and again and waited for nothing: 6 seconds for a small change, up to 34 for a large project. It now gives such a host the three tries of one lookup, then takes the refusal as the answer, and finishes in about 3 seconds when all are blocked (a Rust project: about 10). The rows still name each host that could not be asked. Where host names do not resolve at all, it waits as before.
+
+### Added
+- The session brief names your own processes that lost their parent, have kept a core busy for an hour or more and run in this repository or a temp folder, by pid and folder. It stops nothing and never prints their command lines.
+size-budget-raise: .claude/skills/idea-critic/references/in-session.md 4996→4997 the brief names a lost process
+
+### Changed
+- Checkov now runs once for all Dockerfiles and Terraform files of a review instead of once per file: 2.7 instead of 64 seconds in a public project with 23 of them. If that one call crashes, takes too long or gives no usable answer, the files are asked one by one, so one bad file does not hide the others; the failed call costs its own time on top, up to a minute. When the file with a variable's default is part of the same review, Checkov now also reports a setting that comes from it, for example a database that is open to the internet.
+### Fixed
+- A Terraform file with a syntax error counted as checked and clean. The review now names the file as not checked and keeps the findings of the others.
+
+### Fixed
+- When a CI file version cannot be looked up, the row names that file and line instead of `.github`. Without network a review of 20 changed workflow files shows 45 of these rows instead of 26.
+
+### Fixed
+- The dependency check no longer reads a `with:` block that a `run: |` script writes as a version used by a CI step.
+
+### Added
+- The dependency check reads a plain `node-version`, `python-version` or `go-version` under `with:` in `.github` workflows and actions, and reports a version that has reached end of life.
+
+### Changed
+- A council record says what came back when a seat or the evil twin gave no usable answer: the first 300 characters on one line, for a failed command also of its error output. Before, a used-up usage limit read like a format fault (#2795). Known forms of keys, passwords and email addresses are masked; the list can't know every form, so look at a record before you share it.
+size-budget-raise: .claude/skills/idea-critic/references/council.md 12079→12087 quotes what an unusable seat answered
+
+### Added
+- A script sets up a council round (packet and five briefs) and closes it: it takes the strictest verdicts and writes the record that the decision gate reads.
+
+### Fixed
+- The deletion guard no longer refuses a download that a Python one-liner only reads and prints with json, sys, re, html, collections or datetime, such as `curl … | python3 -c 'import json,sys; [print(r["id"]) for r in json.load(sys.stdin)]'`. It reads the code: with another module, a file, `exec` or a shell variable in it the command stays refused, and the message says to give the variable as an argument. It does not check what the rest of the command does with the printed text, the same as after `jq` or `cat`.
+- The hook guard no longer refuses `git config core.hooksPath` without a value, which only shows the setting.
+
+### Fixed
+- The `ls` command that the decision gate prints now quotes the record folder, so a project path with a space stays one path.
+
+### Changed
+- Both messages of the decision gate now ask for a new `<subject>.md` record each time, so earlier rulings stay, and for reading an earlier ruling on the subject first. What the gate refuses does not change.
+
+### Fixed
+- The gate for owner questions (`decision_gate.py`) now also finds a decision record in the git worktree that the session works in. It looked only in the main checkout, where such a session may not write, so its questions stayed blocked. The message names both folders. A record in another clone or in a submodule does not count.
+
+### Changed
+- `vcs-or-url-dep` is silent for a `package.json` `file:` or `link:` spec that resolves, symlinks followed, to a folder inside the project whose `package.json` has the same name and runs nothing on install.
+
+### Changed
+- In a `--full` scan (not `--full-history`) the dependency check prints one row per host it could not reach and ecosystem, and one per ecosystem when the time budget runs out, instead of one per file and error. A scan of a change and `--json` are as before.
+- The row for a host that could not be reached names each distinct reason once: the class of the error, or the status a proxy answered.
+
+### Fixed
+- The doctor run on the home folder no longer reports every project below it as drifted copies. There it looks for loose copies only under `.claude/hooks`, `.claude/scripts` and `.claude/perun-rules`.
+
+### Fixed
+- The doctor no longer calls the hooks of `./install.sh --global-rules` missing files in the home folder, a line that `--fix` could not clear. After `--global-guards` it says how many guards run in every project (#2796).
+
+### Added
+- The doctor names a Claude Code plugin copy of Perun: it warns when the copy is older than the checkout and says when skills are listed twice. `--fix` never changes it.
+
+### Added
+- `./install.sh --global-guards`: three guards for every project you open in Claude Code on this computer, also those without Perun (#2796). They refuse common forms of commands that lose files or history or skip git hooks, and `gh` texts that match the project's `.banlist.txt`. They are best effort on shell commands, not a sandbox: `rm -rf src` or a script that deletes still runs. The option needs Perun in the home folder, saves a backup and is never set by an automatic update; `docs/owner-rules.md` says what the guards cost, how to see them and how to undo it. The other hooks of a home install still run only in sessions started in the home folder.
+
+### Fixed
+- A `go vet` run that could not load a package no longer counts as a failed check in the repeat audit; the row stays listed as not checked.
+
+### Changed
+- In a whole-project scan, two low-value gosec rules are hidden and counted: unchecked errors (G104) and folder permissions (G301); `--hygiene` shows them. A finding that gosec rates high but marks as uncertain is rated medium, and possible passwords in code (G101) and file names from variables (G304) stand behind the other leads. The recurring sweep leaves the hidden rows out of its whole-project scans; in a file that changes later they still appear, once. A CI step that fails on these rows or on `high` can turn green although no code changed.
+
+### Changed
+- The project record reference says that a handover or backup check lists the source folder when it runs, and that each commit or tree id is held with a ref.
+
+### Changed
+- The worktree isolation reference says to hold a `git stash create` id at once under `refs/keep`, because git's clean-up drops an unheld one.
+
+### Changed
+- `http-no-timeout` is silent for a file that imports from `@nextcloud/...` (browser code of a Nextcloud app), unless its path says server code or it imports a Node module or a server framework. A server file outside those paths that imports only `@nextcloud` packages is no longer listed.
+
+### Changed
+- The security review mode says that `ignore-scripts` in a settings file also skips the project's own `prepare`, so a new clone silently gets no git hooks unless `npm run prepare` is run.
+size-budget-raise: .claude/skills/deep-code-review/references/security-review-mode.md 14807→14818 says that ignore-scripts in a settings file also skips prepare
+
+### Changed
+- Council and evil twins with your host's own helpers (`in-session.md`): for your own code each twin runs it in a separate copy (never what deletes, sends or deploys: a copy shares your disk and accounts) and brings a repair as a tested patch; foreign code, an outside pull request too, is only read. In one measured decision one council helper found one fault, four twins with copies of their own found eleven.
+- A list of similar items starts with two checks before anybody votes: do the owner's words cover the whole list (what they don't cover waits), and what do the totals say (length, check boxes, links, repeated sentences)? The reader after the work runs the tests that name a changed file, not the author's list, and names those left out. With that reader a decision took 400,000 to 900,000 tokens by the host's count and 15 minutes to two hours, not about 400,000 and ten minutes; a twin with 100 calls cost five times one with 15, so the brief limits calls for own code too.
+
+### Changed
+- The full audit now reads JSON files under `mocks/`, `fixtures/`, `e2e/`, `__mocks__/` and `testdata/` instead of listing each one as skipped. A valid file gives no row; a broken one gives an `invalid-json` row hinted `likely-fixture`.
+
+### Fixed
+- A JSON file saved as UTF-16 or UTF-32 is reported as invalid in a full audit and in a review of more than 200 changed files, as it already was in smaller reviews.
+
+### Fixed
+- Comments and end commas in `tsconfig*.json`, `jsconfig*.json`, `devcontainer.json`, `.devcontainer.json` and `.vscode/*.json` files are no longer reported as invalid JSON. A file that is still broken without them, and every other file name, is reported as before.
+
+### Changed
+- The lane preamble has a place for the non-goals of the plan.
+
+### Changed
+- A newly installed `delivery-lane` starts without connected (MCP) tools: measured with 48 of them connected, 46,564 tokens at the start instead of 88,196 (#2797). Needs Claude Code 2.1.178 or newer; an older one ignores the line. If your lanes use a connector, delete `disallowedTools: mcp__*` from `.claude/agents/delivery-lane.md`; a new lane is told to stop and name a connected tool it lacks (Linear, Slack, a browser). An existing lane file stays as it is, an edited one no longer stops automatic updates, and `perun_doctor.py` shows the line to add.
+- The conductor sends bounded build work without connectors to that lane, and the token budget names the tool list next to the brief when a lane starts too big.
+
+### Fixed
+- A scan names the code it left out, in one row, on the screen and in the short answer: files in folders called `build`, `dist`, `vendor` and the like, the scripts in `.vue`, `.svelte` and `.astro` files, submodules, and `.mts` and `.cts` files (not `*.config.mts` settings or `.d.mts` declarations). Before, a change to `src/build/app.ts` gave an empty list and "NOT RUN: none". Pictures, texts, empty files and links give no row. The exit code stays 0, but a list that was empty can now hold this row: a script that counts rows must leave out the rule `not-checked`.
+- A full scan of a shallow clone, the usual checkout in CI, says that older commits were not searched for secrets.
+
+### Fixed
+- The table lock check no longer reads migration files under a folder named `mysql`, `mariadb`, `sqlite` or `sqlite3`, so PostgreSQL advice is not given for those databases. Each folder with such a name gets one `not-checked` row that says how many files were left out; PostgreSQL files kept there are not checked.
+
+### Fixed
+- The help of `--noise-re` in the organisation audit now says that each skipped folder is one `not-checked` row, and no longer says that the jq check skips these paths.
+
+### Fixed
+- The lockfile check no longer asks to re-lock an npm dependency whose locked version is the pinned pre-release itself, or a release inside a range such as `^2.0.0-8`. An exact pin on a pre-release is now reported when the release of the same number is locked.
+
+### Changed
+- With the operating layer: after a compaction or `/clear`, a handoff note older than seven days is named with its path and age instead of repeated. A subagent's compaction no longer gets the main session's note.
+
+### Read this first
+1.702.0 also holds the changes of 1.701.0, which has no release page of its own. What needs you, from both versions:
+
+- If a report or a CI log that you shared or stored shows a sign-in or a token, renew it. From 1.655.0 to 1.700.0 a password in a package index address, a git address, an install script or a Dockerfile command stood in the report.
+- Sixteen checks no longer end with success after checking nothing: with nothing to look at they now end with exit 2 (the flaky-test pre-push warning only changes its text), and `teardown_lint.py` now needs file names. A script that pipes `git diff --name-only` into `invisible_chars.py`, `dep_risk.py`, `mcp_config_check.py`, `pipefail_sigpipe.py` or `agent_workflow_injection.py` must skip the call when the list is empty.
+- The organisation audit writes `PAGE-<date>.md` instead of `PAGE.md`, so the page of an earlier month stays.
+- `auto_update_pr` is now `off` by default: the background update pushes a branch and opens a pull request only where a policy sets it to `on` (on that machine). The previous version still runs the update to this release, so it can open one last pull request in a project whose default branch holds an older Perun; to prevent it, set `"auto_update_pr": "off"` in that project's `.perun/policy.json` first.
+
+### Changed
+- The communication-structure sanity check says that "only" and "none" need a total, with an eval case for a claim read from a cut list.
+size-budget-raise: .claude/skills/communication-structure/SKILL.md 8071→8099 asks for the total behind "only" and "none"
+
+### Fixed
+- With `REVIEW_OFFLINE=1`, osv-scanner no longer asks an online service what the packages in requirements files pull in. A `not-checked` row says so: offline: what the packages in requirements files pull in, and packages there without one fixed version, were not looked up.
+
+### Fixed
+- bandit no longer reads as clean when it could not parse a file: its findings are kept, the unread files are named, and the scan counts as incomplete ("not run") on the closing lines, in the record and in the short answer.
+- When the user's Go build cache cannot be written, as in an agent's sandbox, the Go tools use a temporary one; before, gosec read no file.
+- A go vet run that could not load a package is reported as not run, no longer as clean or as findings.
+- When gosec cannot load part of a project, its findings are now kept and the unread files are named, instead of all findings being dropped as "unparseable output". It still counts as incomplete. A gosec run that read no file is reported as not run, and a changed file it never read or a package its taint rules skipped is named.
+- The first line of the short answer counts the low-value rows that are hidden.
+- staticcheck: a package that cannot be loaded no longer drops the findings in the others; its files are named, with the note that every package importing one was not checked either.
+
+size-budget-raise: .claude/skills/deep-code-review/references/tool-hub.md 75653→77623 the table says what a half-read scan, a hidden low row and a skipped tool mean
+size-budget-raise: .claude/skills/deep-code-review/references/tool-hub.md 75663→77623 the table says what a half-read scan, a hidden low row and a skipped tool mean
+
+### Changed
+- The README and the getting-started guide say that Claude Code does not update third-party plugins by itself, how to turn auto-update on and how to update by hand. The team guide names the one command that updates, and the plugin description no longer lists auto-update.
+
+### Fixed
+- Where ruff is installed, the Python 3.9 check of the shipped scripts now also refuses syntax inside the braces of an f-string that needs Python 3.12.
+
+### Fixed
+- `reclaim_disk.sh` removes worktrees again on a stock Mac: under `/bin/bash` 3.2 with a UTF-8 locale it took every tracked file for a hidden change and removed nothing.
+
+### Fixed
+- The repeated-command note counts the whole command, not its first 200 characters, so different commands that begin with the same long paths are no longer counted as one. Its counting file now holds a hash of each command and no command text.
+
+### Fixed
+- The review digest no longer exits 2 for a branch rebuilt into one commit with the same file content on the same base: it says that the earlier review covers the files (commit messages are not read).
+
+### Fixed
+- Three more tests hold the cases in which the review digest of a rebuilt commit is refused: other content, two commits, and a parent that is not on main.
+
+### Changed
+- A folder named `e2e-tests` at the top of the scanned folder is treated as tests; the checks that share this rule skip it too. Rows from these folders leave the lists of those checks with this update. That is not a repair, so do not compare counts with an older report. `audit_sweep.py` does not say that they left, and shows a grouped row once more as new when its count or file changed.
+
+### Added
+- `sandbox_probe.py` names five common command forms that the agent sandbox breaks, each with the form that works: `mktemp` without a template, `$TMPDIR` without its slash, `diff` on a pipe, `/dev/stderr` as a file, and `ps`. They print as `NOTE` and are no failure. `red-gate-triage.md` sends a run with many failures there first: one project had about 955 such failures.
+
+### Fixed
+- The lane preamble told every lane to run `mktemp -d` without a template, which the macOS sandbox blocks. A test now covers the guides as well as the scripts.
+
+### Fixed
+- A line in a scanner's log can no longer be taken for its answer: findings of RuboCop and grype that such a line hid come back.
+
+### Fixed
+- ansible-lint now runs in an organisation audit and in a container without a language setting, and a scan no longer ends at once when `HOME` is not set. A diff review now also names a changed scanner settings file when that scanner did not run. A playbook that ansible-lint cannot load, often because a role is not on this computer, is now a not-checked row, no longer a finding.
+
+### Added
+- A scan now says when a scanned change, or a fully audited project, brings its own settings for a scanner that ran, so you know to read that file.
+
+### Fixed
+
+- ansible-lint and mobsfscan now also run where the home folder cannot be written to.
+
+### Changed
+
+- Secret findings are rated more closely: words in translation files are rated low, an unquoted name in source code is no longer rated HIGH, and the short answer names how many are high, medium and low. Fewer HIGH findings after this update come from the new rating, not from fixes: do not compare the counts with older reports.
+- The recurring sweep reads one row per secret, so a new key in a file with many low findings is reported.
+
+### Changed
+- A scan with Semgrep is about 4 seconds shorter, and every further 200 files save about 6 more: Semgrep now gets its rules as JSON, which it reads in 0.8 instead of 6.6 seconds. The findings are the same. This needs a Semgrep whose start script names its own Python (Homebrew, pipx); others run as before. Without a saved rule pack a scan downloads it once, not once per 200 files. When a proxy refuses that, the scan uses the bundled rules at once and says so.
+
+### Fixed
+- The guards for shell commands (skipped git hooks, lost files and history, lanes, heavy jobs) missed some commands that stand behind a comment, a continued line or a here-document. They now read the usual forms of these as bash and zsh do. The first three now step over the same shell words (`then`, `do`) and wrappers (such as `gtimeout`). The checks for messages and new issues now read on after an empty here-document. Rare forms are still missed; `shell_text.py` names them.
+- In 219,000 commands of past sessions the guard against skipped git hooks now fails to read 71 instead of 2,562. It refuses 28 more: 25 start git with its hooks switched off, 3 only have such words in a text. The guard against lost files and history refuses 2 more, both without need. None of those that these two refused before passes now. The lane guard finds a git write in 5,349 instead of 3,742, so it can stop a lane more often.
+
+### Read this first
+- The guards load a new file, `shell_text.py`. A team that keeps its Perun copy in git has to commit every new file, not only this one (`git commit -am` leaves new files out), and a hand-written list of guard files has to name it: without them the guards refuse commands and some checks end with `ModuleNotFoundError`. The guard against skipped hooks now also refuses when it fails itself; before, the command ran unchecked. The doctor now names a missing part, and an update replaces the old files only when the new ones are whole.
+
+### Changed
+- The full audit names each skipped sample folder in one `not-checked` row per scanner instead of one row per file; stderr still counts the files. A review of a change skips no file, as before.
+
+### Changed
+- A flagged status word now comes with the way out for a name: the name of a column or label, not a claim, goes in backticks.
+
+### Changed
+- A Prisma model with `organizationId` and no other tenant field now gets one `model-missing-tenant-key` row that asks to check that the calls filter by it, with their number and places, in place of one row per file saying it has no tenant field.
+
+### Fixed
+- The token report priced re-reading stored context (the prompt cache) at one tenth of new input for every model; Opus and Sonnet 5.5 and 5.6 charge one twentieth, Fable 5.1 and 5.2 one fortieth. It also priced context that is stored again, after a pause or a compaction, too low. Each saving now uses the price the turn paid, and one tenth only for a model whose price it does not know.
+- Advice changes. On 26 saved sessions of one machine, version 1.700.0 advised auto-compact six times (claiming 11% to 37% saved); now none: four of those sessions already compact, and the other two would cost 1.6% and 8.0% more. On the benchmark session the one-hour cache now saves at most 45.6% of the input cost (was 35.3%), auto-compact 13.9% (was 6.0%), a Bash output cap 16.2% (was 5.6%), a lane tool-call cap 13.2% (was 16.8%), and trimming CLAUDE.md is no longer advised.
+- If you set `autoCompactWindow` on the old advice, run the report without `--advise` on a long session from before the setting that was never compacted or resumed; when it prints no `Lever: auto-compact` line, remove the key. For other sessions it may work out no saving, and then a missing line says nothing. Totals, your own limits and your weekly baseline are counted as before.
+
+### Fixed
+- The window estimate of the token report now sees every compaction, in the main session and in its helpers. It counted only a fall of more than half, which missed 87% of the compactions in 13 real sessions, so it advised a 200k window to sessions that already had one, and it overstated how long a big tool result stays in the context.
+- The size after a compaction is measured from the session itself. Before, the report assumed 30,000 tokens; real sessions held 85,000 and more. For a session that never compacted and always held more than 120,000 tokens the report estimates no saving and proposes no window; once such a session passes 400,000 tokens with no window set, `--advise` asks for one `/compact` first.
+- A resumed session, or a part of one, that holds no compaction of its own is judged by the whole file. Before, the saving of one session was 13.2% or 42.9%, depending on which file the report read first.
+
+### Added
+- New advice `compact-window`: when much stays after each compaction and the next one follows within about 20 model responses (a tool call counts as one), `--advise` names a window that fits (about 2.5 times what stays) and says to cut the fixed part first. A compaction you started with `/compact` does not count. `--fix-plan` does not write this window; for a session that passed 400,000 tokens with no window set it now names the same one as the advice `ctx-window`.
+
+### Changed
+
+- TypeScript is listed as not run when package.json lists dependencies and the npm packages are not installed: without them its errors say little. The recurring sweep no longer counts this as a failed check.
+
+### Fixed
+- Three commands in the review guides failed or read another file in zsh, the default shell on macOS (`$START_SHA:path`). They now use `"${START_SHA}:path"`, and a check keeps the old form out of all guides.
+
+**Test on hidden cases: not run for this version.** Results so far: [Does it work?](https://github.com/protocol/perun/blob/v1.702.0/README.md#does-it-work)
+
+## [1.701.0] — 2026-12-29
+
+### Changed
+- The supply-chain review depth knows the Actions lockfile (`.github/workflows/actions.lock`: a locked tag is pinned, also for actions used by actions, but not reusable-workflow calls) and that public repositories block `pull_request_target` by default from December 2, 2026 unless an Actions event policy allows it.
+
+### Fixed
+- The organisation audit page names more unfinished checks instead of showing them as clean. A secret scan of the history that git ends with an error is a not-checked row (a git that the system kills leaves no message and is still not noticed), `REVIEW_SEMGREP_REGISTRY=0` is a not-checked row that names the pack, a summary with no repository says that none was checked, and a check stopped by its time limit reads "timed out".
+- The page now rates findings of njsscan, mobsfscan, psalm, rubocop, tflint and trivy misconfigurations with the tool's own word.
+
+### Added
+- Each repository's result file of the organisation audit records Perun's version, its commit when known and a SHA-256 of the check scripts and rule files, in one `scan-info` row. The page prints version and value and says when they differ between repositories.
+
+### Added
+- The getting-started guide says when to audit twice, where to keep the two reports and how to join them, with what a second and a third audit added in 24 recorded audits, at any rating and at Medium or higher.
+
+### Read this first
+- `auto_update_pr` is now `off` by default: the background update pushes a branch and opens a pull request only where a policy sets it to `on` (on that machine). The previous version still runs the update to this release, so it can open one last pull request in a project whose default branch holds an older Perun; to prevent it, set `"auto_update_pr": "off"` in that project's `.perun/policy.json` first.
+
+### Fixed
+- The control and hidden character check no longer reads `.pbf` files, `.ai` drawings that are PDFs, or loose git objects kept in test fixtures as text.
+- A text file named `.pbf`, and an `.ai` file that starts with `%PDF`, are skipped too.
+
+### Fixed
+- The README and the scoreboard now say that the blind whole-repository audit test ran Perun 1.697.0 with only its own Python scripts (the task text switched off other scanners, git and the network), and the comparison page says it does not measure a normal audit. No result changed.
+
+### Fixed
+- A `fetch` whose options say `credentials: "include"` or `"same-origin"` runs in a browser and is no longer reported as a server call with no deadline, in files that are not server code by their path. A server call of this kind in such a file is no longer listed either.
+
+### Fixed
+- `run-ci-tests.sh` now gives each test a soft process limit (the user's processes when the test starts plus 800, never above the present limit), so that a test which starts itself again cannot use up the user's limit. When the processes cannot be counted, or nothing could start under the limit, it says so and sets no limit.
+
+### Changed
+
+- The CSRF map no longer stays silent when handlers are cleared only because a session cookie sets SameSite=Lax or Strict: it prints one LOW `csrf-samesite-only` row per repository at that cookie, with the handler count, the first handler and what still gets past. A CSRF layer, a token or an Origin check in the handler still clears it without a row.
+
+### Fixed
+- The spend reports now price `claude-opus-5-6`, `claude-sonnet-5-6` and `claude-fable-5-2`; before, their tokens showed as UNPRICED and added nothing to the dollar figure. The built-in rates are dated 2026-12-24; every other row was checked against the price page that day and is unchanged.
+- A session, rollup or spend hub report with a model that has no rate row now says once how to price it: the address of the price page and `--rates`.
+
+### Fixed
+- The CSRF check no longer takes a database look-up such as `session.get(Item, id)` for a read of the web session in a project whose code names a bearer class of FastAPI (`OAuth2PasswordBearer`, `OAuth2AuthorizationCodeBearer` or `HTTPBearer`), in which no file of another language has a handler or a session cookie, and whose `.py` files hold no word for a sign-in that a browser sends by itself (`cookie`, `SessionMiddleware`, `flask`, `django`, `login_required` or `HTTPBasic`). Every other project keeps its rows. On the FastAPI template this removes 4 wrong rows.
+- A broken link to a source or settings file no longer ends the CSRF check with an error.
+
+### Changed
+- The scan's own Python checks are much faster on large repositories, with the same output, so large projects finish more of them inside the 60 s limit of the review script.
+
+### Fixed
+- The organisation audit runs on Python 3.9, which macOS brings; before, it stopped with a `TypeError` and wrote nothing. It accepts the inventory file of `org_inventory.py` as its repository list.
+- The page and the summary of the organisation audit no longer count lint rows of `ruff`, `pyflakes` and `shellcheck` as findings, and a check that is switched off is no longer called failed.
+- `route_auth_map.py --all` no longer lists a line of Perun's own script as a route of the project it is installed in.
+- The page for leaders shows both main tests, what repository access changed and what has no price or time, and names the first step and the contact near the top. It no longer says that a test covers the whole method.
+
+### Changed
+- The organisation audit writes `PAGE-<date>.md` instead of `PAGE.md`, so the page of an earlier month stays. The page and the result files name the scanned commit of each repository.
+- The guide names the security audit of a whole repository and how to compare a later run; the report template of that audit starts with commit, date and version.
+
+### Fixed
+- The privacy guard now reads a title, body or file option that a `gh` command bundles with options that take no value, such as `gh pr merge -sb "text"`.
+- 21 tests no longer fail only because the computer running them is busy.
+
+### Fixed
+- A failed GitHub answer no longer reads as clean: `tracker_check.py` says "no findings in what was checked", and `landing_watchdog.py check` says "train marker not read" and ends with 2 (1 when there is also a stall line).
+
+### Fixed
+- A Go route group variable made straight from a router variable (`g := r.Group(...)`) now means the one declared in its own function: a route on a same-named group in another function of the same file no longer reads as rate limited. A route registered in a helper function that receives such a group is reported as having no limit. A group made from a field, a chain or a call (`s.router.Group(...)`) is read as before.
+
+### Fixed
+- The installer and the doctor say when the guards of a home install run only in sessions started in the home folder (#2796). The doctor's exit status does not change.
+- The pages on automatic updates say when a home install updates itself: when a session starts in the home folder, or in a project with its own install. To get this release now, run `bash scripts/update-installed.sh ~` in your Perun checkout. Do not move the hooks by hand.
+
+### Added
+- `idea-critic` can now run a council and three evil twins with your host's own helper agents (`references/in-session.md`): no script and no extra API key. A one-page packet with a check for each claim comes first, the twins see the final text, and a reader checks the result after the work. It uses your own plan or key: about 400,000 tokens per decision on one host, so small steps stay inline. A yes is advice: what needs your grant still comes to you.
+
+### Changed
+- `/council` uses these helpers first and then shows you the decision. The council of different models (`veche.py`, paid calls) runs only when you ask for seats on different models. Questions that you have already answered are skipped.
+- In a quick attack, an objection without a run or an exact quote is a note and no longer blocks.
+
+### Changed
+- A sign-in or costly route whose only limit code is in another file is no longer cleared silently: the two limit maps add one row per package that names the routes and where the limit code is, so you can check that it runs for them.
+
+### Fixed
+- The API check (`app_pentest.sh --openapi`) now says when operations answered 401 or 403 and accepted no valid request: one low lead gives their number (a lower bound). Before, "ran" with no such lead could be read as "tested" for what sits behind a sign-in. An API that checks the input before the sign-in, or redirects to a sign-in page, can still show no such lead.
+- The local probe (`dynamic_probe.py --rate-endpoint`) no longer reports a missing rate limit when every GET was redirected, often to a sign-in page; the row is now `not-checked` and names the redirect's target, because a redirect can also be the endpoint's own answer.
+
+### Fixed
+- The bundled log rules (`perun.{js,py,go}.log-sensitive`) now report an email, phone number or date of birth written as `user?.email`, `user["email"]`, `user.get("email")`, `emailAddress` or an exported field such as `CustomerEmail`. Names that say something else, such as `emailSent`, `emailCount`, `emailTemplate`, `errMissingEmail` or `maskedEmail`, are not reported.
+
+### Read this first
+- Sixteen checks no longer end with success after checking nothing. With nothing to look at they say "nothing checked" and end with exit 2 (the flaky-test pre-push warning only changes its text); with files but none of the right kind they say "not applicable: 0 of N files" or "nothing compared". Among them are `ci_cost_lint.py`, `conflict_graph.py`, `dependency_currency.py`, `derived_numbers.py`, `lint_ui_slop.py`, `reaper_lint.py` and `tenant_scope_check.py`. `teardown_lint.py` now needs file names: without any it no longer lints its own folder.
+- An empty file list on standard input now ends with 2 in `invisible_chars.py`, `dep_risk.py`, `mcp_config_check.py`, `pipefail_sigpipe.py` and `agent_workflow_injection.py`: a script that pipes `git diff --name-only` into them must skip the call when the list is empty. `vacuous_test_gate.py --base` and `design_drift.py --base` read the change themselves and still end with 0 when it holds no file.
+### Fixed
+- `comms_lint.py --kind comment` is accepted and scores the text as a message.
+
+### Fixed
+- The scanner hub no longer lets `kics` ask api.github.com for its latest release, nor `scorecard` ask a container image registry about the images a Dockerfile names, also with `REVIEW_OFFLINE=1`; the local scorecard scan of `supply_chain_check.sh` stays offline too (its details no longer suggest an image digest). Neither tool has a switch, so both now get a proxy that leads nowhere; their findings are unchanged. The opt-in `REVIEW_SCORECARD=1` run still uses the network and is ignored offline.
+
+### Fixed
+- A Go cookie put on an outgoing request (`req.AddCookie(`, `request.AddCookie(`) or into a client cookie jar (`jar.SetCookies(`) is no longer reported as a session cookie without Secure, HttpOnly or SameSite.
+
+### Fixed
+- A dependency that the lockfile holds as a pnpm `link:`, alias or catalog entry, a yarn alias, or as an npm `"link": true` entry, is no longer reported as "the lockfile has no entry".
+- An npm alias is now compared by package name and range: an alias that was removed, points at another package or is out of range is reported.
+- A lock entry without a version (pnpm or npm link, file, git, workspace) is in step only when the manifest still has the text the lock was made for. A lock that does not say what it was made for is not judged.
+- `npm:latest`, `npm:next` and `npm:beta` in a manifest are tags of the package itself.
+
+### Added
+- The privacy guard now also checks the text of `gh pr review` and `gh pr merge` (subject and body), `gh` writes that put `-R`/`--repo` before the verb, quoted values attached to their option (`-m"text"`), and `git --git-dir|--work-tree DIR tag`. Refs #2743.
+
+### Fixed
+- The outcome-claim guard no longer warns on "I resolved the merge conflicts on #51"; another claim word (fixed, faster, done) in the same sentence still counts. Refs #2741.
+
+### Changed
+- A route that accepts a state-changing method and counts as protected only because of a Next.js middleware is now part of one medium lead for each middleware file in a full scan, because the route map does not evaluate which requests the middleware refuses. A diff review is unchanged.
+- A new index without `CONCURRENTLY` on a table from an earlier migration is now also reported when the migration has other statements, once for each file.
+
+### Changed
+- "See it work" in the README now shows one real review run on a small fictional sample (project rule, offending line, Perun's comment) instead of a made-up finding. A new page, `docs/example-diff-review.md`, has the full diff, the run details and the complete answer.
+
+### Changed
+- The text of a GitHub release has one list per heading ("Read this first", "Security", "Added", "Changed", "Fixed", then the others) and no internal `size-budget-raise:` lines. `CHANGELOG.md` is unchanged.
+
+### Fixed
+- The audit report check no longer refuses five kinds of correct lines: a sink call it does not know, when the finding names the call in backticks; `morgan`, `pino`, `winston` and access logs; a web address such as `/my/profile.json`; a NOT RUN name with blanks or slashes; and "No vulnerability scan ran". A safety claim or citation in a paragraph is now reported on its own line.
+
+### Added
+- `report_contract_lint.py --fix`: a failing `--done` keeps the draft, and `<line number>: <new text>` lines correct it, so the whole report is not typed again.
+
+### Changed
+- A test run names every failure, not only the first. `run-ci-tests.sh` goes on after a red test and repeats each red one in its last lines; with `--affected`, a red whole-tree check still stops the run before the suites, after all these checks ran. The two CI steps "Shipped script self-tests" and "Live eval harness and review scorer tests" run every command and end with one `FAILED <command>` line for each red one.
+
+### Added
+- The destructive-command guard now warns when a recursive `grep`, `rg`, `ugrep` or `find -exec grep` writes its result into a folder it searches, which in the worst case grows the file until the disk is full. It never blocks. A plain `rg ... > file` stays quiet, because ripgrep leaves that file out. `$TMPDIR` is followed; other variables, globs and `bash -c` bodies are not.
+
+### Fixed
+- Where process data cannot be read (for example a sandbox that refuses `ps`), the self-tests of `serial_gate.py` and `lane_guard.py` now list the cases they did not check instead of failing (under `CI` they still fail), and `serial_gate.py run --singleton` says that this is why it cannot adopt a running holder.
+
+### Fixed
+- Sharing a lesson no longer fails inside the macOS sandbox when `gh` cannot verify the certificate (`OSStatus -26276` / `failed to verify certificate`): each `gh` call of `share_learning.py` runs once more with `SSL_CERT_FILE=/etc/ssl/cert.pem` and prints a line saying so. Certificate checks stay on; a set `SSL_CERT_FILE` and every other error are left alone.
+
+### Changed
+- `review_checks.sh --short` lists a rule's places in source and configuration files first, then templates, examples and Markdown files, then tests, translations and scanner lists; a possible-secret rule shows up to five places, and each cut rule says how many more are in `leads.json`.
+- The short answer puts the rules with known exploited, critical and high rows first, lists those places first, and says which is which where a rule holds more than one of these levels. When the names of all these rules do not fit, places keep up to half of the room.
+
+### Added
+- `review_checks.sh --full --short` prints at most 9,000 characters instead of every row: the ranked rows grouped by tool and rule, the checks that ran, one line for each check that did not run, and the file that holds all rows (the same JSON as without `--short`). The security audit now runs the scan this way, because a long scan was cut by the agent's shell and most rows were never seen.
+
+### Security
+- The dependency check (`dep_risk.py`) no longer prints the line it warns about. A row names the file and the line and, where they are certain, the package and the host; the rest of an address (sign-in, path, query) and the command of an install script are left out. A line that goes on from the one before names no package. A line with two addresses, or a `git+ssh://` address with a password, shows no host. Of a password with an unescaped `/` the part before it can still show: `pip`, `npm` and `git` take it as the host, too. From 1.655.0 to 1.700.0 a password in a package index address, a git address or an install script stood in the report.
+- Dockerfile rows of `kics` end after the instruction or the first letters of the command; the rest is left out. From 1.655.0 to 1.700.0 a password in the command stood there, too.
+- When a request fails, `dependency_currency.py`, `pipeline_profile.py`, `post_deploy_check.py`, `surface_check.py` and `gh_rest.py` name the class of the error or the status and no longer the error's own words; after an HTTP error, GitHub's own answer is still printed, up to 200 characters. Up to 1.700.0 the words could quote a `GITHUB_TOKEN` or `GH_TOKEN` that ends in a line break, or a mistyped proxy address with its sign-in. `dependency_currency.py` now cuts such a line break off, and it no longer prints the sign-in of a git address in `yarn.lock`.
+- In text that other scanners quote, the sign-in of an address and the value of a parameter or npm setting named like a secret become `***`, a placeholder such as `${TOKEN}` too. This is a list of known forms, not a guarantee: a password in a command option, a header, a path, an argument of a call or under another name can still show in such a row. A change review can also still show a password that stands in an argument of a call (text of the sibling-call check, since 1.626.0), as in 1.700.0.
+- If a report or a CI log that you shared or stored shows a sign-in or a token, renew it.
+- Until your copy says 1.701.0 or later, do not share its reports from a project with a sign-in in an address. Copies that update themselves wait 72 hours and a plugin install waits for you; "Update now" in `docs/getting-started.md` takes it at once.
+- Rows that read the same because their text is left out are all listed; the second one ends in `(no. 2 here)`.
+- `audit_sweep.py` shows these dependency and Dockerfile rows (tools `dep-risk` and `kics`) once more as new, because their text changed. A swapped address or command is still a new finding there; a renewed sign-in alone may not be. A filter of your own on the old texts no longer matches: use tool, rule and file.
+
+### Fixed
+- A file in a test path that a code scanner of the full audit skips no longer gets ` [test-path]` added to its not-checked row, which made the repeat audit treat the skip as a blocking gap.
+
+### Added
+- The health command (`scripts/perun_doctor.py`) has a new informational row, `installed skills`: for each AI tool folder in the project and in your home folder, how many Perun skills it holds, their version, and whether they are links to the `.claude` copy.
+- C seeds for buffer overflows on the stack and on the heap (`cppcheck`), and for text from the caller copied without a length check (`flawfinder`). The coverage page names them; these classes stay partial, because `flawfinder` reports every `memcpy`, checked or not.
+- The API inventory rules now say why FastAPI's built-in documentation pages are not reported.
+- The contributor guide says how a registered test file is run.
+
+### Fixed
+- `token_report.py --rollup --by day|week|month`, `--outcome` and `spend_hub.py` now group spend by your computer's local calendar, so late-evening or after-midnight turns land on the day you had them and the first row is no longer the day before a plain `--since` date. `TZ=UTC` in front of the command gives UTC days. `spend_hub.py`'s default start is also right across a clock change. Refs #2740.
+
+### Changed
+
+- Three timing tests no longer fail when a run takes a few seconds longer on a busy computer (#2745).
+
+### Added
+- `idea-critic` now asks whether the person you want to ask can know the answer (unsure: try one item with one person first), and `communication-structure` asks who waits for a message or acts on it (nobody: do not write it). Each has an eval case.
+
+### Fixed
+
+- `spend_hub.py` now measures very large sessions in its savings part. It streams each transcript and keeps only what the report reads, so `--max-mb` (default 512) caps the estimated memory of the kept data instead of the file size. Refs #1567.
+
+### Changed
+- The coverage page follows MITRE's 2026 CWE Top 25 list: the five new classes have rows, and the five that left are still checked and listed below the table.
+
+size-budget-raise: .claude/skills/deep-code-review/references/standards-coverage.md 14160→15092 the 2026 list adds five classes and the five that left it stay on the page
+
+### Fixed
+- `perun.js.xss` no longer reports `res.send` of an object or array literal, or a `send` after a literal content type a browser cannot run (JSON, plain text, Markdown, CSV, an office document) was set on the same response. A handler that also names another, an unknown or a variable content type keeps its rows. Every other value, `JSON.stringify` and service answers included, is still reported.
+
+**Test on hidden cases: not run for this version.** Results so far: [Does it work?](https://github.com/protocol/perun/blob/v1.702.0/README.md#does-it-work)
+
 ## [1.700.0] — 2026-12-24
 
 ### Read this first

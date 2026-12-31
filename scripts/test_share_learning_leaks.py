@@ -102,7 +102,7 @@ print("[]" if a[:2] == ["issue", "list"] else "https://github.com/{UPSTREAM}/iss
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "PERUN_"))}
     env.update(HOME=str(d / "home"), GIT_CONFIG_GLOBAL="/dev/null", PATH=f"{d / 'bin'}:{os.environ['PATH']}",
                PERUN_RATE_FILE=str(d / "rate.jsonl"), PERUN_LEDGER=str(d / "ledger.jsonl"), BANLIST_DIR=str(d),
-               PERUN_UPSTREAM=UPSTREAM, GH=str(stub))
+               PERUN_UPSTREAM=UPSTREAM, GH=str(stub), GH_HOST="")
     lesson = (f"While debugging the nightly job we saw that {seed} appeared in the failing run and the retry "
               f"budget was exhausted. Fix: pin the retry budget per request so one slow call cannot starve the queue.")
     cmd = [sys.executable, "-I", str(SCRIPT), "--text", lesson, "--title", f"Retries starve the queue after {seed}",

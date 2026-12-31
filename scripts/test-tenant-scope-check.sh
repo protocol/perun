@@ -82,8 +82,8 @@ grep -q "actions.ts:23: HIGH.*upsert" <<<"$lines" && grep -q "actions.ts:24: HIG
 [ "$(grep -c 'model missing tenant key' <<<"$lines")" = 1 ] && ! grep -qE 'actions.ts:(15|16):.*MED' <<<"$lines"; ok $? "MED only on CALLS methods (count/findMany silent), once per file"
 grep -qx 'heuristic; scanned 2 server files' "$W/stderr"; ok $? "stderr says heuristic + server file count"
 j=$(tail -n1 <<<"$out"); python3 -I -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["high"]==5 and d["med"]==1 and d["server_files"]==2 and d["tenant_models"]==["pendingAccess"] and len(d["findings"])==6' "$j"; ok $? "JSON summary counts and tenant model list"
-out=$(python3 -I "$TS" "$W/empty" 2>/dev/null); rc=$?
-[ "$rc" -eq 0 ] && [ "$(wc -l <<<"$out" | tr -d ' ')" = 1 ]; ok $? "dir without a schema: exit 0, summary only"
+out=$(python3 -I "$TS" "$W/empty" 2>&1); rc=$?
+[ "$rc" -eq 2 ] && grep -q "^nothing checked:" <<<"$out"; ok $? "dir with no files: exit 2, says nothing checked"
 python3 -I "$TS" "$W/nope" 2>/dev/null; [ $? -eq 2 ]; ok $? "bad DIR: exit 2"
 # A backslash as the last character of a file, inside an open string, once raised IndexError in mask(): the scan must survive a truncated file.
 mkdir -p "$W/bs/app/api/x"; cp -R "$W/prisma" "$W/bs/"; printf 'const s = "a\\' >"$W/bs/app/api/x/route.ts"

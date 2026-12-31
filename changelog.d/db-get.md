@@ -1,3 +1,0 @@
-### Fixed
-- The CSRF check no longer takes a database look-up such as `session.get(Item, id)` for a read of the web session in a project whose code names a bearer class of FastAPI (`OAuth2PasswordBearer`, `OAuth2AuthorizationCodeBearer` or `HTTPBearer`), in which no file of another language has a handler or a session cookie, and whose `.py` files hold no word for a sign-in that a browser sends by itself (`cookie`, `SessionMiddleware`, `flask`, `django`, `login_required` or `HTTPBasic`). Every other project keeps its rows. On the FastAPI template this removes 4 wrong rows.
-- A broken link to a source or settings file no longer ends the CSRF check with an error.

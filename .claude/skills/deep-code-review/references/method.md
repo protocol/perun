@@ -10,7 +10,7 @@ say so.
 **Phase 0 — Map the target.**
 - **Pin the review surface first.** On a git checkout: `START_SHA=$(git
   rev-parse HEAD)`; state it in the first-response line. Prefer reading via
-  `git show $START_SHA:path` (or a dedicated worktree at that SHA). For `FULL`,
+  `git show "${START_SHA}:path"` (or a worktree at that SHA). For `FULL`,
   default to a **dedicated `git worktree` or throwaway clone** so a concurrent
   agent cannot change what you are reading mid-review. **Detect a
   shared/mutating checkout:** run `git status --porcelain` twice a few seconds
@@ -304,7 +304,7 @@ logic apply the fix in a throwaway worktree and run the suite before confirming
 (`references/parallel-audit.md` §4). **Weigh the failure direction** (fail-open vs
 fail-closed) as an explicit severity axis — see the rubric below. **Snippet-or-drop:** every surviving
 finding carries a **verbatim snippet re-read at the pinned ref** — `git show
-$START_SHA:<file>` (or a byte dump per principle 2 when the claim hinges on
+"${START_SHA}:<file>"` (or a byte dump per principle 2 when the claim hinges on
 invisible characters). A finding you cannot quote at `START_SHA` is `unverified`
 with the artifact named, or it is dropped; a paraphrase from memory is how a
 plausible-but-absent line number reaches the report. A **quantitative** claim (a

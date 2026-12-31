@@ -53,8 +53,8 @@ touch -t 202001010000 "$W/fresh/.claude/handoff.md"
 out="$(hook startup)"
 [ -z "$out" ]; ok $? "startup skips a handoff older than 24h"
 out="$(hook compact)$(hook clear)"
-case "$out" in *"Next: wire the tests."*"Next: wire the tests."*) rc=0 ;; *) rc=1 ;; esac
-ok $rc "compact and clear still inject a stale handoff"
+case "$out" in *"Next: wire the tests."*) rc=1 ;; *"Old handoff note not shown"*"Old handoff note not shown"*) rc=0 ;; *) rc=1 ;; esac
+ok $rc "compact and clear only name a handoff older than 7 days"
 touch "$W/fresh/.claude/handoff.md"
 out="$(hook startup)"
 case "$out" in *"Next: wire the tests."*) rc=0 ;; *) rc=1 ;; esac

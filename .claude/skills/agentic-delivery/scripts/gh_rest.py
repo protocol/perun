@@ -19,7 +19,18 @@ changes any setting. Paginated output is back-to-back JSON arrays, as `gh api --
 import json, os, re, subprocess, sys, time
 
 TLS = re.compile(r"OSStatus -26276|failed to verify certificate")
+CERT_PEM = "/etc/ssl/cert.pem"
 UNSUPPORTED = "gh_rest: TLS error and no curl fallback for this call (only plain `gh api PATH`, --paginate, -X, --input)"
+
+
+def cert_retry(cmd):
+    """Run `cmd` (captured text). On the TLS error, with SSL_CERT_FILE unset and CERT_PEM present, run it once
+    more with SSL_CERT_FILE=CERT_PEM and say so on stderr; certificate checks stay on. Never retries a success."""
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    if p.returncode and TLS.search(p.stderr) and "SSL_CERT_FILE" not in os.environ and os.path.exists(CERT_PEM):
+        print(f"gh_rest: TLS error; retrying once with SSL_CERT_FILE={CERT_PEM}", file=sys.stderr)
+        p = subprocess.run(cmd, capture_output=True, text=True, env={**os.environ, "SSL_CERT_FILE": CERT_PEM})
+    return p
 
 
 def _slug():
@@ -45,7 +56,8 @@ def _curl(url, token, method, body, timeout):
     m = re.match(r"HTTP/\S+ (\d+)", head)
     status = int(m.group(1)) if m else 0
     nxt = re.search(r'<([^>]+)>;\s*rel="next"', head)
-    return p.returncode or (0 if 200 <= status < 300 else 1), text, p.stderr or f"HTTP {status}: {text[:200]}", nxt and nxt.group(1)
+    why = f"curl exit {p.returncode}" if p.returncode else f"HTTP {status}: {text[:200]}"  # curl's own words can quote a proxy with its sign-in
+    return p.returncode or (0 if 200 <= status < 300 else 1), text, why, nxt and nxt.group(1)
 
 
 def fallback(args, rc, out, err, timeout=300):

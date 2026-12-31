@@ -208,6 +208,7 @@ REASON = {
     "agentic-ceo/scripts/context_audit.py": "docstring listing the instruction files the read-only audit measures; the script never writes",
     "deep-code-review/references/tool-hub.md": "hub doc naming the ZAP baseline container image host (the route never pulls it silently)",
     "deep-code-review/scripts/provision_tools.sh": "prints, never runs, the owner line that downloads the semgrep p/default snapshot from semgrep.dev; the owner pastes it outside the sandbox",
+    "deep-code-review/scripts/review_checks.sh": "fetches the semgrep p/default rules from the address semgrep itself asks, once per scan and only without a local snapshot; sends nothing of the project; REVIEW_SEMGREP_REGISTRY=0 turns it off",
 }
 
 def fingerprints(root):
@@ -258,6 +259,7 @@ COUNTS = {
     ('deep-code-review/references/security-ai-agents.md', 'prompt-inject', '4f0b70e5'): 1,
     ('deep-code-review/references/tool-hub.md', 'net-host', '674875d3'): 1,
     ('deep-code-review/scripts/provision_tools.sh', 'net-host', '066b3807'): 1,
+    ('deep-code-review/scripts/review_checks.sh', 'net-host', 'cfa3eeaf'): 1,
 }
 
 

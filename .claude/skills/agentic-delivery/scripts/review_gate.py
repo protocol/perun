@@ -12,10 +12,13 @@ Evidence, either of:
   2. a PR comment holding `<!-- perun-review reviewer=R author=A head=SHA diff=pass evil-twin=pass -->`.
 `reviewer`/`author` are run ids; a marker from a different GitHub login than the PR author is noted as stronger
 evidence, a same-account one logs "same-account review: run-id separation only". The gate proves an independent
-review RUN on the current head, not a different human. The reviewer must be non-empty and differ (case-insensitive) from the author (and from the GitHub PR author when
+review RUN, not a different human. The reviewer must be non-empty and differ (case-insensitive) from the author (and from the GitHub PR author when
 the comment path is used), and `head` must match the PR head being merged (prefix match, 7+ chars), so a review
 of an older push covers a newer one only when the diff since the reviewed head touches no tier-1 path (tier_gate.py,
 templates/review-tiers.tsv; commit missing locally or any error = stale, re-review). This is an honest-process receipt, not a forgery-proof signature.
+
+`check` also names on stderr the checks listed in the project's `.pool-gaps.txt` (one per line, `#` lines ignored): those the
+test pool does not run, so a green pool says nothing about them. Exit code unchanged; silent without the file or with `off`.
 
 Policy `review_gate` (`.perun/policy.json`): `warn` (default, this release: prints WARN, never blocks),
 `enforce` (a PR with no evidence exits 1), `off` (opt out; silent). A malformed policy or a failing `gh` is
@@ -155,6 +158,19 @@ def lockfile_only(pr: str, head: str, repo: str = "") -> bool:
     return all(os.path.basename(p) in LOCKFILES for p in paths)
 
 
+def pool_gaps_note() -> None:
+    """Name on stderr the checks listed in `.pool-gaps.txt` (one per line, `#` lines ignored) at the repository root, else in the
+    working directory. Silent when the file is missing, unreadable or lists nothing; unprintable characters are dropped."""
+    try:
+        top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL).stdout.strip()
+        text = (Path(top or ".") / ".pool-gaps.txt").read_text(encoding="utf-8", errors="replace")
+    except (OSError, subprocess.SubprocessError):
+        return
+    names = ["".join(filter(str.isprintable, n)).strip() for n in text.splitlines() if not n.lstrip().startswith("#")]
+    if any(names):
+        print(f"review_gate: the test pool does not run: {', '.join(filter(None, names))}; a green pool says nothing about them", file=sys.stderr)
+
+
 def _main(argv: list) -> int:
     ap = argparse.ArgumentParser(prog="review_gate.py")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -215,6 +231,8 @@ def _main(argv: list) -> int:
     except ValueError:
         mode = "warn"
     seen: list = ["", []]
+    if mode != "off":
+        pool_gaps_note()
     if mode == "off" or has_evidence(a.pr, a.head, a.repo, seen=seen):
         return 0
     try:

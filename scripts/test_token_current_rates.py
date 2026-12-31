@@ -82,6 +82,12 @@ class CurrentRates(unittest.TestCase):
         self.assertEqual(sorted(m for m in named if re.sub(r"-\d{8}$", "", m) not in RETIRED and priced(m)[0] is None), [],
                          "add a rate row, or add the id to RETIRED if the model is retired")
 
+    def test_the_tips_page_points_to_the_table_for_cache_read_prices(self):
+        text = (ROOT / "docs/token-cost-tips.md").read_text(encoding="utf-8")
+        for price in {round(r["cache_read"] / r["input_tokens"], 4) for r in tr.DEFAULT_RATES.values()} - {0.1}:
+            self.assertNotIn(f"{price:g}x", text, "a second list of prices stays behind when a model is added")
+        self.assertNotIn("0.1 cache-read weight", text)  # the savings use each model's own price
+
 
 if __name__ == "__main__":
     unittest.main()

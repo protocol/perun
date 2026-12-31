@@ -93,7 +93,7 @@ cut_run() { # cut_run AT SIG WANTED_EXIT [SCANNER named in the cut line; none: n
   local at=$1 sig=$2 want=$3 named=${4:-} n="$1 SIG$2" f="$T/$1-$2" start=$SECONDS rc=0 took left
   mkdir "$f"
   ks="$T/keep" td="$T/keepdir" AT=$at STUB_SIG=$sig STUB_PID="$f.pid" HUB_PGID="$f.pgid" HUB_OUT="$f.out" PATH="$T/bin" TMPDIR="$f" DCR_USER_BIN='' \
-    perl -e '$f=shift; $p=fork; unless($p){setpgrp 0,0; open F,">",$f; print F $$; close F; exec @ARGV} waitpid $p,0; exit($?&127?128+($?&127):$?>>8)' \
+    perl -e '$f=shift; $p=fork; unless($p){$SIG{INT}="DEFAULT"; setpgrp 0,0; open F,">",$f; print F $$; close F; exec @ARGV} waitpid $p,0; exit($?&127?128+($?&127):$?>>8)' \
     "$f.pgid" bash "$ROOT/.claude/skills/deep-code-review/scripts/review_checks.sh" --full --fuzz --tests --timeout 30 >"$f.out" 2>"$f.err" 3>&- 4>&- || rc=$?
   took=$((SECONDS - start))
   [ "$rc" = "$want" ] && ok "$n: exit $rc" || { bad "$n: exit $rc, wanted $want"; tail -5 "$f.err"; }

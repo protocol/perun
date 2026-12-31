@@ -171,6 +171,13 @@ RULES (fail on any match not carrying the allow marker)
                   quoted `'/proc/x'` given to a command other than `echo` or
                   `printf` as a read.
 
+  UNAWAITED_HELPER
+                  warning only (never changes the exit code): in a test file
+                  (`*.test.*`/`*.spec.*` JS/TS, `test_*.py`, `*_test.py`), a
+                  helper assigned from spawn/fork/exec/execa/Popen is
+                  signalled and the file never waits for its end (issue
+                  #2794). Silence a line with `reaper-lint: allow <reason>`.
+
 ALLOW MARKER
 -------------
 A finding is suppressed only when a physical line of the SAME logical line
@@ -1264,7 +1271,61 @@ def _scan_text(
     return [(logical[li][0] + 1, rule, _MSG[rule]) for li, rule in hits]
 
 
+# UNAWAITED_HELPER (issue #2794): warning only, on test files. A file-level text check, not an ordering proof: any
+# wait on the same name anywhere in the file clears it, and only a helper assigned to a name is followed.
+_TEST_NAME = re.compile(r"\.(?:test|spec)\.[cm]?[jt]sx?$|^test_.*\.py$|_test\.py$")
+_JS_SPAWN = re.compile(r"(?<![\w.])([A-Za-z_][\w.]*)\s*=\s*(?:\w+\.)?(?:spawn|fork|exec|execFile|execa)\(")
+_PY_SPAWN = re.compile(r"(?<![\w.])([A-Za-z_][\w.]*)\s*=\s*(?:await\s+)?(?:\w+\.)?(?:Popen|create_subprocess_(?:exec|shell))\(")
+
+
+def _unawaited_helpers(paths: list[str]) -> list[str]:
+    """Return one `path:line: [UNAWAITED_HELPER] WARN ...` line per helper a test file signals and never waits for.
+
+    Reads files only and never changes the exit code; an unreadable file is skipped.
+    """
+    files: list[str] = []
+    for p in paths:
+        if os.path.isfile(p):
+            files.append(p)
+        for root, dirs, names in os.walk(p):
+            dirs[:] = sorted(d for d in dirs if d not in (".git", "node_modules"))
+            files += [os.path.join(root, n) for n in sorted(names)]
+    out: list[str] = []
+    for f in files:
+        if not _TEST_NAME.search(os.path.basename(f)):
+            continue
+        try:
+            raw = _read_text(f).splitlines()
+        except (OSError, ValueError):
+            continue
+        py = f.endswith(".py")
+        lines = ["" if line.lstrip().startswith(("#", "//", "*", "/*")) else line for line in raw]
+        text = "\n".join(lines)
+        for name in sorted(set((_PY_SPAWN if py else _JS_SPAWN).findall(text))):
+            n = r"(?<![\w.])" + re.escape(name)
+            waited = (n + r"\.(?:wait|communicate)\b|\bwith\s+" + re.escape(name) + r"\b") if py else (
+                n + r"""\??\.(?:on|once|addListener)\(\s*['"](?:exit|close)['"]"""
+                + r"""|\bonce\(\s*""" + re.escape(name) + r"""\s*,\s*['"](?:exit|close)['"]"""
+                + r"|\bawait\s+(?:[\w.]+\(\s*)?" + re.escape(name) + r"(?![\w.])")
+            if re.search(waited, text):
+                continue
+            signal = re.compile(n + r"\??\.(?:kill|terminate|send_signal)\(|\bkill(?:pg)?\([^)]*" + n + r"\.pid\b")
+            for i, line in enumerate(lines):
+                if signal.search(line) and not re.search(r"reaper-lint: allow \S", raw[i]):
+                    out.append(f"{f}:{i + 1}: [UNAWAITED_HELPER] WARN (exit code unchanged): {name} is signalled "
+                               "but this file never waits for it to end, so the next test can start first. "
+                               "Await its exit in cleanup, with a time limit.")
+                    break
+    return out
+
+
 def run_gate(paths: list[str]) -> tuple[int, list[str]]:
+    """Scan `paths`; return (exit_code, lines): the reaper rules decide the code, helper warnings are only added."""
+    code, out = _run_reaper_rules(paths)
+    return code, out + _unawaited_helpers(paths)
+
+
+def _run_reaper_rules(paths: list[str]) -> tuple[int, list[str]]:
     """Scan `paths` (files and/or directories); return (exit_code, lines).
 
     Exit code: OK (0) when nothing was found, FAIL (1) on any unsuppressed
@@ -1292,6 +1353,14 @@ def run_gate(paths: list[str]) -> tuple[int, list[str]]:
     if all_findings:
         out.append(f"reaper_lint: {len(all_findings)} finding(s) (see above)")
         return FAIL, out
+    if not files:
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from file_count import file_count
+        every = sum(map(file_count, paths))
+        if not every:
+            return ERROR, [f"nothing checked: no files in {' '.join(paths)}"]
+        return OK, [f"not applicable: 0 of {every} files"]
     return OK, [f"reaper_lint: ok ({len(files)} file(s) scanned)"]
 
 

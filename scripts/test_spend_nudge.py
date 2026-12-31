@@ -42,7 +42,7 @@ def healthy(n=3):
 
 
 def firing():  # peak main context over 400k with no auto-compact window: the ctx-window rule, UNPRICED
-    return [turn(0, 0, 450_000, 0)]
+    return [turn(99, 0, 20_000, 0), turn(0, 0, 450_000, 0), turn(1, 0, 450_000, 0)]
 
 
 def split(before, after, read_before=100_000, read_after=50_000):

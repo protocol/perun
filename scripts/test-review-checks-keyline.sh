@@ -21,7 +21,7 @@ printf 'FROM alpine\nRUN chmod 755 /a\nRUN mkdir /d && chmod -R 777 /d\nRUN chmo
 G add . && G commit -q -m files
 sh() { printf '#!/usr/bin/env bash\ncat <<'"'"'J'"'"'\n%s\nJ\nexit 0\n' "$2" >"$T/bin/$1"; chmod +x "$T/bin/$1"; }
 sh trivy '{"Results":[{"Target":"k8s.yaml","Misconfigurations":[{"ID":"KSV012","Severity":"MEDIUM","Title":"non-root","Message":"Container '"'app'"' of Deployment '"'web'"' should set '"'securityContext.runAsNonRoot'"' to true","CauseMetadata":{"Resource":"Deployment/web","StartLine":9,"EndLine":13}},{"ID":"KSV-0125","Severity":"MEDIUM","Title":"registry","Message":"x","CauseMetadata":{"StartLine":9}}]}]}'
-sh checkov "{\"check_type\":\"terraform\",\"results\":{\"failed_checks\":[{\"check_id\":\"CKV_X_1\",\"check_name\":\"open\",\"file_abs_path\":\"$T/repo/main.tf\",\"file_line_range\":[1,4],\"check_result\":{\"evaluated_keys\":[\"rule/[0]/open\"]}}]}}"
+sh checkov "{\"check_type\":\"terraform\",\"results\":{\"failed_checks\":[{\"check_id\":\"CKV_X_1\",\"check_name\":\"open\",\"file_abs_path\":\"$(pwd -P)/main.tf\",\"file_line_range\":[1,4],\"check_result\":{\"evaluated_keys\":[\"rule/[0]/open\"]}}]}}"
 for b in bash env git grep sed head tail cat rm mkdir mktemp dirname basename python3 perl timeout gtimeout jq true sort uniq paste tr cut wc awk date cp mv ls find touch tee readlink sleep; do
   p=$(type -P "$b") || continue; ln -s "$p" "$T/sys/$b"
 done

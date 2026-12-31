@@ -145,7 +145,7 @@ def page_tests(t):
     check([x["tool"] for x in late] == ["gitleaks", "bandit", "jq", "review_checks"], f"rows of a killed scan: {late}")
     page = M.render(folder(t, "cut2", a=late, b=("FAILED", "x")))
     check(line_of(page, "a") == "| `acme/a` | SCAN CUT OFF | 0 | 0 | 0 | 0 | 2 | unknown |", page)
-    check("0 partly, 1 cut off, 1 not at all" in page and "- `acme/a`: scan cut off by the time limit." in page and "into another `--out` folder" in page and "review_checks" not in page, page)
+    check("0 partly, 1 cut off, 1 not at all" in page and "- `acme/a`: scan cut off by the time limit." in page and "into another `--out` folder" in page and "`review_checks`" not in page, page)
     check("No finding is rated critical or high. 2 findings have no rating" in page and "`jq`" not in page, page)
     check("No repository was checked." in M.render(folder(t, "none", a=("FAILED", "x"))), "nothing checked must not read as clean")
     # a check with nothing to read is listed but is no gap; a repeated name keeps the scanned entry

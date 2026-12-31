@@ -31,6 +31,16 @@ class Stub(unittest.TestCase):
             self.assertTrue(any(n.startswith("destructive_guard_core.") for n in cached), cached)
             self.assertFalse(any(n.startswith("destructive_guard.") for n in cached), "the stub itself is never cached")
 
+    def test_half_a_cache_file_heals(self):
+        with tempfile.TemporaryDirectory() as pfx:
+            run(STUB, "git status", pfx)
+            cache = next(Path(pfx).rglob("destructive_guard_core.*.pyc"))
+            half = cache.read_bytes()[:cache.stat().st_size // 2]
+            cache.write_bytes(half)
+            self.assertEqual(run(STUB, "git status", pfx).returncode, 0)
+            self.assertGreater(cache.stat().st_size, len(half))
+            self.assertEqual(run(STUB, "rm -rf $X", pfx).returncode, 2)
+
     def test_importers_see_core_names_and_patches_apply(self):
         spec = importlib.util.spec_from_file_location("dg_stub_test", STUB)
         g = importlib.util.module_from_spec(spec)

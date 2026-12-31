@@ -7,8 +7,8 @@ STATIC (always, no report needed, stdlib only, zero cost): read each changed .py
 file and print `VACUOUS <path>:<line>: <pattern>` for a test that runs but cannot fail: no assert/expect AND no call
 into code under test (a smoke test that calls code is not flagged), an assert on a literal/constant or a non-empty
 tuple, tautology (x == x), a mock/spy asserted after the test itself called it with no code under test between, an
-assertion swallowed by try/except, assertions only inside an except/catch, a return before the first assert, an
-empty pytest.raises block, a nested function never called, expect() with no matcher, an unconditionally skipped body
+assertion swallowed by try/except, assertions only inside an except/catch, a return before the first assert,
+every assertion behind a condition or a loop over a search result, an empty pytest.raises block, a nested function never called, expect() with no matcher, an unconditionally skipped body
 (skipIf/skipUnless are conditional and not flagged). Python is an AST walk; JS/TS is conservative text
 heuristics. A file that will not parse is COULD_NOT_CHECK. Omit REPORT to run only this check.
 REPORT: for every changed or added test file, look it up in a test report and print one line:
@@ -23,6 +23,7 @@ REF...HEAD` filtered to test-looking names (test_*, *_test.*, *.test.*, *.spec.*
 Exit: the REPORT check always gates: 0 all OK (or no changed test files), 1 any FAIL, 3 any COULD_NOT_CHECK and no
 FAIL (2 usage error). The static pass is ADVISORY by default (its VACUOUS hits are listed, exit unaffected); with
 --strict its VACUOUS hits exit 1 and its parse failures exit 3 too.
+Nothing read and no REPORT rows: `not applicable` (exit 0), or `nothing checked` (exit 2) when no --changed path is a file.
 Limits: path matching is by suffix/dotted-classname, so two files with one basename in different dirs can be
 conflated when the report has no directory; this errs toward OK only if one of them really ran. The static pass
 cannot see assertions hidden in imported helpers whose names carry no assert/check/verify/expect word; such a
@@ -288,6 +289,10 @@ def _py_fn(f, helpers, cls_skip=None):
                 isinstance(c, ast.Call) and min(calls) < c.lineno < max(checks) and _name(c) not in SCAFFOLD and _root(c) != m
                 for c in nodes):
             hit(f, f"mock '{m}' is called by the test and then asserted on (checks itself)")
+    found = {t.id for a in body if isinstance(a, ast.Assign) and _searched(a.value, ()) for t in a.targets
+             if isinstance(t, ast.Name)}
+    if asserts and not _sure(f.body, is_assert, found):
+        hit(min(asserts, key=lambda x: x.lineno), COND)
     for i, s in enumerate(f.body):
         later = any(is_assert(x) for r in f.body[i + 1:] for x in ast.walk(r))
         if later and isinstance(s, ast.Return):
@@ -296,6 +301,42 @@ def _py_fn(f, helpers, cls_skip=None):
                 and s.body[-1].value is None and not any(is_assert(x) for r in s.body for x in ast.walk(r)):
             hit(s, "early return before assertions")
     return hits
+
+
+NOT_GREEN = {"skip", "skipTest", "fail", "xfail"}  # the other path ends the test visibly
+COND = "every assertion stands behind a condition or a loop over a search result: nothing may be checked"
+
+
+SEARCHES = {"glob", "rglob", "iterdir", "listdir", "scandir", "findall", "finditer", "load", "loads"}  # may come back empty
+JS_SEARCHES = re.compile(r"\b(?:matchAll|match|filter|readdirSync|readdir|globSync|querySelectorAll|JSON\.parse)\b")
+
+
+def _searched(e, found):
+    """True when `e` is, or is built from, a search result (a name in `found` was bound to one)."""
+    if isinstance(e, (ast.List, ast.Tuple)) and any(not isinstance(x, ast.Starred) for x in e.elts):
+        return False  # has a written-out item
+    return any(isinstance(x, ast.Call) and _name(x) in SEARCHES or isinstance(x, ast.Name) and x.id in found
+               for x in ast.walk(e))
+
+
+def _sure(stmts, is_assert, found):
+    """True when running `stmts` surely reaches an assertion (or visibly fails or skips)."""
+    for s in stmts:
+        if isinstance(s, ast.If):
+            ok = _sure(s.body, is_assert, found) and _sure(s.orelse, is_assert, found)
+        elif isinstance(s, (ast.For, ast.AsyncFor)):
+            # a loop over a written-out or imported table runs, `if` rows included; a search result may be empty
+            ok = not _searched(s.iter, found) and any(is_assert(x) or isinstance(x, ast.Raise) for x in ast.walk(s))
+        elif isinstance(s, (ast.With, ast.AsyncWith)):
+            ok = any(is_assert(x) for i in s.items for x in ast.walk(i)) or _sure(s.body, is_assert, found)
+        elif isinstance(s, ast.Try):
+            ok = any(_sure(b, is_assert, found) for b in (s.body, s.orelse, s.finalbody))
+        else:  # a plain statement; while/match/nested def count as sure when they hold an assertion (narrow on purpose)
+            ok = isinstance(s, ast.Raise) or any(is_assert(x) or isinstance(x, ast.Call) and _name(x) in NOT_GREEN
+                                                 for x in ast.walk(s))
+        if ok:
+            return True
+    return False
 
 
 def py_static(src):
@@ -403,6 +444,64 @@ def _js_body(bare, o, c):
     return None
 
 
+def _js_stmt(bare, i, hi):
+    """(start, end) of the statement or block starting at or after bare[i]."""
+    while i < hi and bare[i].isspace():
+        i += 1
+    if bare[i:i + 1] == "{":
+        e = _close(bare, i)
+        return i, e + 1 if e > 0 else hi
+    d, k = 0, i
+    while k < hi:
+        d += bare[k] in "([{"
+        d -= bare[k] in ")]}"
+        if d < 0 or d == 0 and bare[k] in ";\n":
+            break
+        k += 1
+    return i, k + 1 if d <= 0 else i  # never closed (a bracket inside a regex literal): cover nothing
+
+
+def _js_conditional(code, bare, lo, hi):
+    """Spans of the test body [lo, hi) that may not run: if branches without a counterpart that asserts or fails, and
+    loops over a search result. An `if` inside any other loop is a table row filter and is left alone."""
+    spans, tables = [], []
+    ends = lambda a, b: JS_ASSERTY.search(bare, a, b) or re.compile(r"\bthrow\b|\.skip\s*\(").search(bare, a, b)
+    # `e` comes from `bare` (strings blanked): words inside a written-out list are not names; such a list has items
+    searched = lambda e: not re.match(r"\s*\[(?!\s*\.\.\.)", e) and (JS_SEARCHES.search(e) is not None or any(
+        re.search(r"\b" + re.escape(n) + r"\s*=\s*[^;\n]*" + JS_SEARCHES.pattern, bare)
+        for n in re.findall(r"(?<![\w$.])[A-Za-z_$][\w$]*", e)))
+    for m in re.finditer(r"(?<![\w$.])(if|for)\s*(?:await\s*)?\(", bare[lo:hi]):
+        o = lo + m.end() - 1
+        c = _close(bare, o)
+        if c < 0:
+            continue
+        a, b = _js_stmt(bare, c + 1, hi)
+        if m.group(1) == "for":
+            of = re.search(r"\b(?:of|in)\s+(.+)$", bare[o + 1:c], re.S)
+            (spans if of and searched(of.group(1)) else tables).append((a, b))
+            continue
+        if re.search(r"\belse\s*$", bare[lo:lo + m.start()]):
+            continue  # judged with the first `if` of its chain
+        branches, final = [(a, b)], False
+        while True:
+            els = re.compile(r"[\s;]*else\b\s*").match(bare, b, hi)
+            if not els:
+                break
+            nxt = re.compile(r"if\s*\(").match(bare, els.end(), hi)
+            a, b = _js_stmt(bare, _close(bare, nxt.end() - 1) + 1 if nxt else els.end(), hi)
+            branches.append((a, b))
+            if not nxt:
+                final = True
+                break
+        if not (final and all(ends(x, y) for x, y in branches)):
+            spans += branches
+    for m in re.finditer(r"\.\s*forEach\s*\(", bare[lo:hi]):
+        o = lo + m.end() - 1
+        line = bare[max(lo, bare.rfind(";", lo, lo + m.start()), bare.rfind("\n", lo, lo + m.start())):lo + m.start()]
+        (spans if searched(line) else tables).append((o, _close(bare, o)))
+    return [(a, b) for a, b in spans if not any(x < a and b <= y for x, y in tables)]
+
+
 def js_static(src):
     """Conservative static hits for a JS/TS test file: sorted [(line, pattern)]. Heuristic, not a parser: it reads
     test/it blocks only, and regex literals or nested template `${}` strings can confuse the bracket matching."""
@@ -434,6 +533,10 @@ def js_static(src):
         for x in re.finditer(r"\breturn\s*(?:;|(?=\}))", bare[lo:pos[0] if pos else lo]):
             if not _in_fn(bare, lo, lo + x.start()) and not re.search(r"\bif\s*\([^;{}]*\)\s*\{?\s*$", bare[lo:lo + x.start()]):
                 hit(lo + x.start(), "return before the first assertion")
+        if pos and not re.search(r"expect\s*\.\s*(?:has)?[Aa]ssertions", bare[lo:hi]):
+            spans = _js_conditional(code, bare, lo, hi)
+            if all(any(a <= p < b for a, b in spans) for p in pos):
+                hit(pos[0], COND)
         for x in list(JS_SELF.finditer(code, lo, hi)) + list(JS_CONST.finditer(code, lo, hi)):
             hit(x.start(), "expect() compares a value to itself or a constant")
         for x in re.finditer(r"\bexpect\s*\(", bare[lo:hi]):
@@ -625,14 +728,15 @@ def main(argv=None):
         return selftest() or 0
     if (a.changed is None) == (a.base is None):
         ap.error("need exactly one of --changed / --base (REPORT optional: omit for the static check only)")
-    paths = a.changed
+    paths = seen = a.changed
     if a.base:
         o = subprocess.run(["git", "diff", "-z", "--name-only", "--diff-filter=ACMR", f"{a.base}...HEAD"],
                            capture_output=True)
         if o.returncode:
             print(f"COULD_NOT_CHECK: git diff failed: {o.stderr.decode(errors='replace').strip()}")
             return 3
-        paths = [p for p in o.stdout.decode("utf-8", "surrogateescape").split("\0") if p and is_test_file(p)]
+        seen = [p for p in o.stdout.decode("utf-8", "surrogateescape").split("\0") if p]
+        paths = [p for p in seen if is_test_file(p)]
     res = [r for p in paths for r in static_check(p)]
     if a.report:
         try:
@@ -644,6 +748,11 @@ def main(argv=None):
         rep = check(text, paths, files)
     else:
         rep = []
+    if not rep and not any(p.endswith((".py", *JS_EXT)) and os.path.isfile(p) for p in paths):
+        if a.changed is not None and not any(os.path.isfile(p) for p in paths):
+            print("nothing checked: none of the --changed paths is a file")
+            return 2
+        print(f"not applicable: 0 of {len(seen)} files are Python or JavaScript tests")
     for s, p, why in res + rep:
         print(f"{s} {p}: {why}")
     # The run-report check always gates (its documented contract); only the static pass is advisory unless --strict.

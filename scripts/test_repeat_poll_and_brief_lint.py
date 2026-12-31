@@ -46,6 +46,26 @@ class Poll(unittest.TestCase):
         self.assertFalse(any(self.poll("git status").stdout for _ in range(6)))
         self.assertFalse(any(self.poll(f"echo run number {i} of the batch").stdout for i in range(6)))
 
+    def test_long_commands_that_differ_late_are_counted_apart(self):
+        head = "cat /example/" + "deep-folder/" * 20
+        cmds = [head + "first.txt", head + "second.txt"]
+        self.assertEqual(cmds[0][:200], cmds[1][:200])
+        self.assertFalse(any(self.poll(c).stdout for c in cmds * 3))
+
+    def test_same_long_command_nudges_on_fourth_and_stores_no_text(self):
+        cmd = "cat /example/" + "deep-folder/" * 20 + "first.txt"
+        self.assertEqual([bool(self.poll(cmd).stdout) for _ in range(4)], [False, False, False, True])
+        stored = (pathlib.Path(self.c) / "perun/repeat-poll/s1.json").read_text()
+        self.assertNotIn("deep-folder", stored)
+        self.assertNotIn("cat ", stored)
+
+    def test_text_stored_by_an_older_version_goes(self):
+        f = pathlib.Path(self.c) / "perun/repeat-poll/s1.json"
+        f.parent.mkdir(parents=True)
+        f.write_text(json.dumps({"curl -H 'X-Token: made-up' https://example.com": 2}))
+        self.poll("gh pr checks 123 --repo example/x")
+        self.assertEqual(list(json.loads(f.read_text()).values()), [1])
+
     def test_max_env(self):
         outs = [self.poll("gh pr checks 123 --repo example/x", REPEAT_POLL_MAX="1") for _ in range(2)]
         self.assertTrue(outs[1].stdout and not outs[0].stdout)

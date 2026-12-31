@@ -46,7 +46,7 @@ Parallel lanes must not bump the version: each one claims "main + 1" and all but
   test with no row counts as the median, so adding one needs no table edit; `*.bg.sh` ones go round-robin;
   `SHARD=i/N bash scripts/ci-tests-shard.sh` lists leg i's of the N legs), so a test must not rely on another registration having run first.
   `bash scripts/run-ci-tests.sh --affected` runs the registered tests a changed file can reach plus those that read the whole tree (the pre-push default),
-  so run it before pushing.
+  so run it before pushing: it rebuilds the generated lists first, and tests picked by hand miss that.
   Raw benchmark runs are not in the tree: `bash scripts/fetch-bench.sh` restores them from tag `v1.697.0`
   (without them, the checks that recompute recorded results print `SKIP`, or fail under `REQUIRE_BENCH=1` as in CI).
   Inputs frozen by landed benches (`SHA256-frozen.txt`) stay in the tree, as do all of `docs/bench/comms-r5-1017` (its frozen list has an unreadable line) and the evil-twin runs (their hash-frozen driver cannot check for missing data). Never move or delete tag `v1.697.0` (the only tree-level copy of those runs) or `v1.698.0` (the folder READMEs restore removed raw output from it).
@@ -55,7 +55,7 @@ Parallel lanes must not bump the version: each one claims "main + 1" and all but
   commit, not the release.
 - **Test-time table:** refresh `scripts/ci-durations.tsv` when the slowest `perpr` leg's `Per-PR tests` step is more than 20%
   over the fastest on a PR run (until then a new test counts as the median, so only the balance drifts). Save the job log of
-  every `perpr` leg as `leg1.log` ... `legN.log` (`gh api repos/<owner>/<repo>/actions/jobs/<job id>/logs`; the job id is in
+  every `perpr` leg as `leg1.log` ... `legN.log` (`gh api --allow-escape-sequences repos/<owner>/<repo>/actions/jobs/<job id>/logs`; the job id is in
   the job's URL on the run page), rebuild the rows (the seconds between consecutive `== <registration>` lines, rounded, at least 1)
   and put them under the table's header with its run id and date updated:
 

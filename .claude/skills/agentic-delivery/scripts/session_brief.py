@@ -9,16 +9,18 @@ Lines (each skipped when its input is missing; nothing is fetched from the netwo
   1. `perun <installed> < <origin/main>`: the installed .claude/skills/deep-code-review/VERSION vs
      the Perun checkout's local origin/main ref, plus the update command. The checkout path comes
      from $PERUN_SOURCE, else `<cache>/perun/source` (written by install.sh). Silent when current; a failed read prints NOT CHECKED, never silence or 0.
-  2. worktrees whose branch is merged into origin/main (`git branch --merged`; a squash-merged
+  2. `N process(es) without a parent ...`: own processes orphaned for an hour or more that kept a core busy, with a cwd
+     in this repo's worktrees or a temp folder (ps, then lsof only for candidates). Report only; never prints a command line.
+  3. worktrees whose branch is merged into origin/main (`git branch --merged`; a squash-merged
      branch is not seen as merged) and dev servers listening with a cwd inside this repo's
      worktrees (lsof, skipped when missing or denied), each with a copy-paste report/cleanup
      command that points at clean_finished.sh / reap_own.sh. This hook removes and stops nothing.
-  3. `Perun copies differ: ...`: the SKILL.md `version:` of each Perun skill in ~/.claude/skills and the
+  4. `Perun copies differ: ...`: the SKILL.md `version:` of each Perun skill in ~/.claude/skills and the
      git root's .claude/.cursor/.agents skills dirs disagree (a stale project copy shadows a newer global one).
      One line total, silent when consistent or unparsable; reads only those files.
-  4. the top-ranked item in PRIORITIES.md (queue_guard.ranked_ids; claim status not checked
+  5. the top-ranked item in PRIORITIES.md (queue_guard.ranked_ids; claim status not checked
      offline).
-  5. `spend: ...` (after the priority line, so it is the first line cut when the cap bites): the top token_report.py --advise lever
+  6. `spend: ...` (after the priority line, so it is the first line cut when the cap bites): the top token_report.py --advise lever
      (at-stake USD, exact command) and, after an --apply, the did-it-work receipt, from the newest prior transcript. Read from a
      cache keyed by transcript, settings and date; a miss starts one detached token_report.py --nudge refresh per 90 s (a lock file; the
      child stops after 60 s and caches "" on failure), so this hook never parses a transcript. A cached line older than 14 days is
@@ -51,7 +53,7 @@ def _run(cmd, timeout):
     left = _deadline[0] - time.monotonic()
     if left <= 0:
         raise subprocess.TimeoutExpired(cmd, 0)
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=min(timeout * SCALE, left))
+    return subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=min(timeout * SCALE, left))
 
 
 def _git(repo, *args, timeout=3):
@@ -120,6 +122,78 @@ def dev_servers(paths):
         elif l.startswith("n") and pid and any(l[1:] == p or l[1:].startswith(p.rstrip("/") + "/") for p in paths):
             hits.append(pid)
     return hits
+
+
+def _secs(t):
+    """Seconds in a ps `time`/`etime` value, `[[dd-]hh:]mm:ss[.ss]` (macOS prints minutes above 59 in `time`)."""
+    days, _, clock = t.rpartition("-")
+    s = 0.0
+    for part in clock.split(":"):
+        s = s * 60 + float(part)
+    return s + int(days or 0) * 86400
+
+
+def lost_line(repo: Path):
+    """Own processes with parent 1, at least an hour old, on a CPU half of that time or more, whose cwd is in this
+    repo's worktrees or a temp folder. Report only: stops nothing and never prints a command line (it can hold secrets).
+    """
+    # ponytail: parent 1 only; a Linux subreaper (systemd --user) adopting the orphan hides it
+    bad = "NOT CHECKED ({}): processes without a parent; this is not zero"
+    try:
+        r = _run(["ps", "-axo", "pid=,ppid=,uid=,time=,etime="], 2)  # no command lines: they can hold secrets
+    except (FileNotFoundError, PermissionError):  # no ps, or a sandbox refuses it: would repeat at every start
+        return None
+    except (OSError, subprocess.SubprocessError):
+        return bad.format("ps failed or timed out")
+    if r.returncode != 0:
+        # refused, or a small ps without these options (BusyBox): would repeat at every start
+        silent = re.search("(?i)not permitted|permission denied|(unrecognized|illegal|invalid) option|-o argument", r.stderr)
+        return None if silent else bad.format("ps failed or timed out")
+    found = {}
+    for row in r.stdout.split("\n"):
+        f = row.split(None, 5)
+        try:
+            if int(f[1]) != 1 or int(f[2]) != os.getuid():
+                continue
+            cpu, age = _secs(f[3]), _secs(f[4])
+            if age >= 3600 and cpu >= age / 2:
+                found[str(int(f[0]))] = age
+        except (IndexError, ValueError):
+            continue
+    if not found:
+        return None
+    try:
+        r = _run(["lsof", "-a", "-d", "cwd", "-p", ",".join(found), "-Fpn"], 2)
+    except (OSError, subprocess.SubprocessError):
+        r = None
+    if r is None or (r.returncode != 0 and not r.stdout):
+        return bad.format("lsof unavailable or timed out")
+    uid_dir = f"claude-{os.getuid()}"
+    roots = [p for p, _ in worktrees(repo)] + [f"/tmp/{uid_dir}", f"/private/tmp/{uid_dir}",
+                                              os.environ.get("CLAUDE_CODE_TMPDIR"), tempfile.gettempdir()]
+    roots = [os.path.realpath(p).rstrip("/") for p in roots if p]
+    hits, pid = [], None
+    for l in r.stdout.split("\n"):  # not splitlines(): a control character stays inside its folder name
+        if l.startswith("p"):
+            pid = l[1:]
+        elif l.startswith("n") and pid in found:
+            cwd = os.path.realpath(l[1:])
+            if any(cwd == p or cwd.startswith(p + "/") for p in roots):
+                folder = "".join(c for c in cwd if c.isprintable())  # goes into the model's context: short, and the end tells which lane
+                folder = folder if len(folder) <= 120 else "..." + folder[-117:]
+                hits.append((found[pid], pid, folder))
+    if not hits:
+        return None
+    hits.sort(reverse=True)
+    if len(hits) == 1:
+        age, pid, folder = hits[0]
+        head, one = f"1 process without a parent has kept a core busy for {int(age // 3600)} h: pid {pid} in {folder}", "it"
+    else:
+        named = ", ".join(f"pid {p} in {d} for {int(a // 3600)} h" for a, p, d in hits[:3])
+        head, one = f"{len(hits)} processes without a parent have kept a core busy: {named}", "one"
+    return (f"{head}; if a lane of yours left {one} behind, check with `ps -o etime=,comm= -p <pid>` that the pid is still that "
+            "process, then stop it and look at the size of that folder; "
+            "started on purpose or not yours: leave it.")
 
 
 def _ledger_count():
@@ -297,7 +371,7 @@ def brief(repo: Path) -> list:
     """The ≤3 report lines for `repo`; each section is independent and fails silent."""
     lines = []
     _deadline[0] = time.monotonic() + BUDGET
-    for fn in (merge_line, version_line, committed_line, hygiene_line, priority_line, spend_line, drift_line):
+    for fn in (merge_line, version_line, committed_line, lost_line, hygiene_line, priority_line, spend_line, drift_line):
         if time.monotonic() >= _deadline[0]:
             break  # budget spent: skip the remaining sections
         try:
@@ -310,10 +384,15 @@ def brief(repo: Path) -> list:
 
 
 def _cap(lines):
-    """≤3 lines; a trailing drift line keeps a reserved slot, so the other lines yield to it."""
-    if lines and lines[-1].startswith("Perun copies differ"):
-        return lines[:-1][:2] + lines[-1:]
-    return lines[:3]
+    """≤3 lines; the drift line and the lost-process line keep reserved slots, so the other lines yield to them."""
+    keep = [bool(re.match(r"Perun copies differ|\d+ process(es)? without|NOT CHECKED .*: processes without", l))
+            for l in lines]
+    room, out = 3 - sum(keep), []
+    for l, reserved in zip(lines, keep):
+        if reserved or room > 0:
+            out.append(l)
+            room -= not reserved
+    return out
 
 
 def _selftest() -> int:

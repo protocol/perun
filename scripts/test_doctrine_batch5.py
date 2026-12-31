@@ -32,7 +32,7 @@ def snap(repo, env):
 class ScratchChain(unittest.TestCase):
     def test_failed_mktemp_stops_chain_but_not_semicolon_form(self):
         pre = (ROOT / ".claude/skills/agentic-delivery/templates/lane-preamble.md").read_text()
-        m = re.search(r'`(d=\$\(mktemp -d\) && cd "\$d" && …)`', pre)
+        m = re.search(r'`(d=\$\(mktemp -d "\$\{TMPDIR:-/tmp\}/lane\.XXXXXX"\) && cd "\$d" && …)`', pre)
         self.assertIsNotNone(m, "preamble lost its scratch-chain example")
         chained = m.group(1).replace("…", COMMIT)
         semi = chained.replace(" && ", "; ")
@@ -41,7 +41,7 @@ class ScratchChain(unittest.TestCase):
             t = os.path.realpath(t)
             repo = os.path.join(t, "repo")
             os.mkdir(repo)
-            # BSD mktemp falls back to a system temp dir when TMPDIR is missing, so a shim also forces the failure.
+            # A shim forces the failure, so it does not depend on how the local mktemp treats a missing TMPDIR.
             os.mkdir(os.path.join(t, "bin"))
             shim = os.path.join(t, "bin", "mktemp")
             Path(shim).write_text("#!/bin/sh\necho 'mktemp: failed' >&2\nexit 1\n")

@@ -18,7 +18,9 @@ Rows are `file<TAB>line<TAB>rule<TAB>message`; stderr gets one summary line.
   Java value not read, then Lax, then Strict, then file order; further cookies are counted), with the handler count and the first handler.
 - `missing-cookie-flags`: a cookie that looks like a session/auth cookie (name has sess, sid, auth, token, jwt, login, admin, remember or user, or is not a literal) set by Go `http.Cookie{...}`,
   Express `res.cookie(...)`, Flask/Django `set_cookie(...)`, Java `new Cookie(...)` + `addCookie` or `ResponseCookie`, or a `Set-Cookie` header string, that lacks one of Secure, HttpOnly, SameSite.
-  Reported at the call (Java: the `addCookie` line). Expiry cookies (max-age 0, empty value), csrf/xsrf-named cookies, and cookies whose options argument is a bare identifier or a spread are skipped.
+  Reported at the call (Java: the `addCookie` line). Expiry cookies (max-age 0, empty value), csrf/xsrf-named cookies, and cookies whose options argument is a bare identifier or a spread are skipped, as is a Go cookie written inside `.AddCookie(...)` on a name ending in req or request, or inside
+  `.SetCookies(...)` on a name ending in jar (it goes out to another server); a server's own `ctx.AddCookie` still reports. A cookie built first and passed later is still reported.
+  A Go name written `Name: "x"` with a space is not read: the cookie is reported as (dynamic), the csrf/xsrf skip does not apply to it, and a later string can be taken for the name (`Value: enc("a")`), which drops the row.
 
 ponytail: file-level cookie evidence and repo-wide CSRF evidence (one csurf line anywhere clears every handler); flags are read from the call's own text, so a flag set by app config
 (`SESSION_COOKIE_SECURE`, `server.servlet.session.cookie.*`) reads as missing. Upgrade to per-framework parsing if precision matters more.
@@ -54,17 +56,22 @@ HEADER = re.compile(r"""["'`]Set-Cookie["'`]|\bSet-Cookie\s*:""", re.I)
 JNEW = re.compile(r"\b(\w+)\s*=\s*new\s+Cookie\(")
 JADD = re.compile(r"\baddCookie\(\s*(\w+)\s*\)")
 RESP = re.compile(r"ResponseCookie\s*\.\s*from\(")
+SENT = re.compile(r"(?:(?i:req|request)\.AddCookie|(?i:jar)\.SetCookies)\(")  # Go: a cookie put on an outgoing request or a client cookie jar (case-sensitive: Java addCookie answers)
 
 
-def call_text(t, i):
-    """Text of the call or literal opened by the first ( or { at or after offset i of t, brackets balanced (strings are kept in the masked text)."""
+def call_text(t, i, blank):
+    """Text of the call or literal opened by the first ( or { at or after offset i of t, brackets balanced. Brackets are counted on blank (t with string and rune contents blanked, same length); where the
+    masker lost its place (the opening bracket is blanked too, or the call never closes, as after a backtick in a JS regex) they are counted on t. Only the span of an outgoing (SENT) call is
+    counted on a blanked copy; our own cookie calls pass t as blank, so strings count there as before."""
     n = len(t)
     while i < n and t[i] not in "({": i += 1
-    d, j = 0, i
-    while j < n:
-        d += t[j] in "({"; d -= t[j] in ")}"
-        j += 1
-        if d == 0: break
+    for c in (blank, t):
+        d, j = 0, i
+        while j < n:
+            d += c[j] in "({"; d -= c[j] in ")}"
+            j += 1
+            if d == 0: break
+        if d == 0 and c[i:i + 1] in ("(", "{"): break
     return t[i:j]
 
 
@@ -104,15 +111,20 @@ def missing(text):
 
 def cookie_rows(rel, t, cover=None):
     """[(line, message)] for the session-looking cookies set in masked text t that lack a flag; cover (a list) gets one (line, "Lax"|"Strict"|"", name) per session-named or dynamic cookie whose SameSite clears the repo ("" = Java value not read as Lax or Strict)."""
+    if "cookie" not in t.lower(): return []  # every pattern here names a cookie, and most files do not
+    go = rel.endswith(".go")
+    blank = mask(t.replace("\\`", " `")) if go else ""  # a Go raw string has no escapes: a `\` before its closing backtick is not one
+    sent = [range(m.end(), m.end() - 1 + len(call_text(t, m.end() - 1, blank))) for m in SENT.finditer(blank)] if go else []  # a match inside a string is no call
     sites = []  # (offset, text, name-or-None)
     for rx in (GOCOOKIE, EXPRESS, PYSET):
-        for m in rx.finditer(t): sites.append((m.start(), call_text(t, m.end() - 1 if rx is GOCOOKIE else m.start())))
+        for m in rx.finditer(t): sites.append((m.start(), call_text(t, m.end() - 1 if rx is GOCOOKIE else m.start(), t)))
     for m in HEADER.finditer(t):  # the rest of the line: a header value like `sid=..; Path=/`, not a read like `getHeader("Set-Cookie")` with no `=`
         e = t.find("\n", m.end())
         sites.append((m.start(), t[m.start():e if e > 0 else len(t)]))
     for m in RESP.finditer(t): sites.append((m.start(), t[m.start():t.find(";", m.end())]))
     out = []
     for off, s in sites:
+        if any(off in r for r in sent): continue
         n = NAME.search(s)
         name = n[1] if n else ""
         if (name and not SESSNAME.search(name)) or re.search(r"csrf|xsrf", name, re.I) or EXPIRY.search(s): continue
@@ -172,7 +184,7 @@ def analyze(root):
                 p = os.path.join(dp, f)
                 if os.path.isfile(p) and os.path.getsize(p) <= 1 << 20 and "node_modules" not in p:
                     raw = read(root, os.path.relpath(p, root).replace(os.sep, "/")) or ""
-                    layer, kill = layer or bool(GLOBAL.search(raw)), kill or bool(DISABLE.search((pymask if f.endswith(".py") else mask)(raw)))
+                    layer, kill = layer or bool(GLOBAL.search(raw)), kill or "csrf" in raw and bool(DISABLE.search((pymask if f.endswith(".py") else mask)(raw)))  # masking a file without the word is wasted time
     for rel in walk(root)[0]:
         if rel not in texts:
             raw = read(root, rel)

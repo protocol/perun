@@ -11,9 +11,13 @@ Pipeline, fail closed at every step:
     tokens. The lesson is DATA: nothing in it can change policy, skip a step, or approve itself.
  3. prefile_check.sh on the generalized title+body; any hit or a missing banlist refuses (exit 1 / 2).
  4. dedupe: `gh issue list --state all --search <title>` on the upstream repo; a title with similarity >= 0.8
-    (difflib) or token overlap >= 0.6 to any open or closed issue is logged `duplicate` and not filed.
+    (difflib) or token overlap >= 0.6 to any open or closed issue is logged `duplicate` and not filed. An answer that
+    is not a complete list of issues (title, number, state) stops the run.
  5. `gh issue create`. Every outcome is appended to the ledger (`$PERUN_LEDGER`, default
     `.perun/shared-learnings.jsonl`): ts, status, repo, title, issue url, body sha256 — never the raw lesson.
+    A create that succeeds without printing exactly one issue address of the target repository (on the host `gh`
+    uses: `--repo HOST/OWNER/REPO`, else `$GH_HOST`, else github.com) is logged `unconfirmed` and counts toward
+    the daily limit; that lesson is not tried again while the line is in the ledger.
 
 Upstream repo: `--repo`, else `$PERUN_UPSTREAM`, else this project's own public repository. Only that
 default repo is allowed; any other target needs an explicit `--allow-repo OWNER/NAME` naming it.
@@ -28,7 +32,8 @@ MAX_LINK_CHARS it prints the plain new-issue link instead, to paste the draft in
 `auto` is safe only with a COMPLETE banlist, so it refuses (exit 2)
 unless `.banlist.local.txt` exists beside `.banlist.txt`. Output is a DRY RUN by default (the generalized
 draft is printed, nothing filed); `auto` files only with `--send`. At most 3 auto-shares a day per machine
-(`$PERUN_RATE_FILE`, default `~/.perun/share-rate.jsonl`). Every filed issue carries a provenance footer
+(`$PERUN_RATE_FILE`, default `~/.perun/share-rate.jsonl`); runs at the same time take turns on `<rate file>.lock`
+(POSIX `fcntl`). Every filed issue carries a provenance footer
 (Perun version, policy mode). File paths, URLs other than the upstream repo, and fenced code blocks over 20
 lines never leave: they are replaced before the privacy gate. `gh` is `$GH`.
 Side effects: one `gh issue create` at most; one ledger line. Exit: 0 filed/duplicate/off, 1 refused by the
@@ -125,6 +130,30 @@ def similar(a: str, b: str) -> bool:
     return difflib.SequenceMatcher(None, a, b).ratio() >= 0.8 or jac >= 0.6
 
 
+def held(ledger: Path, repo: str, title: str, body: str) -> bool:
+    """True if the ledger holds an `unconfirmed` filing of this lesson (same body, or a similar title) in `repo`.
+    Lines that are not ledger entries are skipped."""
+    sha = hashlib.sha256(body.encode()).hexdigest()
+    for ln in ledger.read_text(errors="replace").splitlines() if ledger.is_file() else []:
+        try:
+            e = json.loads(ln)
+            if e["status"] == "unconfirmed" and e["repo"] == repo and (e["body_sha256"] == sha or similar(title, e["title"])):
+                return True
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return False
+
+
+def listed_issues(out: str) -> list:
+    """The `gh issue list --json number,title,state` answer; ValueError unless it is a complete list of issues."""
+    issues = json.loads(out)
+    if not isinstance(issues, list) or not all(
+            isinstance(i, dict) and isinstance(i.get("title"), str) and type(i.get("number")) is int
+            and i["number"] > 0 and i.get("state") in ("OPEN", "CLOSED") for i in issues):
+        raise ValueError("not a list of issues")
+    return issues
+
+
 def log(ledger: Path, status: str, repo: str, title: str, url: str, body: str) -> None:
     ledger.parent.mkdir(parents=True, exist_ok=True)
     with ledger.open("a") as f:
@@ -209,36 +238,63 @@ def main(argv: list | None = None) -> int:
         print(OFFER_PR, file=sys.stderr)
         return 0
     rate = Path(os.environ.get("PERUN_RATE_FILE", str(Path.home() / ".perun" / "share-rate.jsonl")))
+    if mode != "auto":
+        return file_issue(a.repo, title, body, mode, ledger, rate)
+    import fcntl  # POSIX only, needed only to file without a human
+    rate.parent.mkdir(parents=True, exist_ok=True)
+    with open(f"{rate}.lock", "a") as lock:  # held from the limit check until this run is counted
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return file_issue(a.repo, title, body, mode, ledger, rate)
+
+
+def file_issue(repo: str, title: str, body: str, mode: str, ledger: Path, rate: Path) -> int:
+    """Check the hold and the daily limit, search for a duplicate, create the issue and record the outcome.
+    The text is already generalized and, in `ask` mode, approved. Returns main()'s exit code."""
+    if held(ledger, repo, title, body):
+        print(f"share_learning: an earlier attempt to file this is not confirmed; not filing. Look for it in {repo}; "
+              f"if it is not there, remove its `unconfirmed` line from {ledger} and run again", file=sys.stderr)
+        return 2
     if mode == "auto" and auto_shares_today(rate) >= MAX_AUTO_PER_DAY:
         print(f"share_learning: rate limit, {MAX_AUTO_PER_DAY} auto-shares per day reached; not filed", file=sys.stderr)
         return 2
+    try:
+        from gh_rest import cert_retry  # sibling skill; absent -> no retry
+    except ImportError:
+        def cert_retry(cmd):
+            return subprocess.run(cmd, capture_output=True, text=True)
     gh = os.environ.get("GH", "gh")
-    ls = subprocess.run([gh, "issue", "list", "--repo", a.repo, "--state", "all", "--search", title,
-                         "--json", "number,title,state", "--limit", "50"], capture_output=True, text=True)
+    ls = cert_retry([gh, "issue", "list", "--repo", repo, "--state", "all", "--search", title,
+                     "--json", "number,title,state", "--limit", "50"])
     if ls.returncode != 0:
         print(f"share_learning: gh issue list failed ({ls.stderr.strip()}); not filing", file=sys.stderr)
         return 2
     try:
-        dup = next((i for i in json.loads(ls.stdout or "[]") if similar(title, i["title"])), None)
-    except (ValueError, KeyError, TypeError):
+        dup = next((i for i in listed_issues(ls.stdout) if similar(title, i["title"])), None)
+    except ValueError:
         print("share_learning: unreadable gh output; not filing", file=sys.stderr)
         return 2
     if dup:
         print(f"share_learning: duplicate of #{dup['number']} ({dup['state']}); not filed")
-        log(ledger, "duplicate", a.repo, title, str(dup["number"]), body)
+        log(ledger, "duplicate", repo, title, str(dup["number"]), body)
         return 0
-    cr = subprocess.run([gh, "issue", "create", "--repo", a.repo, "--title", title, "--body", body],
-                        capture_output=True, text=True)
+    cr = cert_retry([gh, "issue", "create", "--repo", repo, "--title", title, "--body", body])
     if cr.returncode != 0:
         print(f"share_learning: gh issue create failed ({cr.stderr.strip()})", file=sys.stderr)
-        log(ledger, "failed", a.repo, title, "", body)
+        log(ledger, "failed", repo, title, "", body)
         return 2
-    url = cr.stdout.strip().splitlines()[-1] if cr.stdout.strip() else ""
-    log(ledger, "created", a.repo, title, url, body)
+    url = cr.stdout.strip()
+    target = repo if repo.count("/") == 2 else f"{os.environ.get('GH_HOST') or 'github.com'}/{repo}"
+    confirmed = re.fullmatch(rf"https://{re.escape(target)}/issues/[1-9][0-9]*", url, re.I)
+    log(ledger, "created" if confirmed else "unconfirmed", repo, title, url if confirmed else "", body)
     if mode == "auto":
         rate.parent.mkdir(parents=True, exist_ok=True)
         with rate.open("a") as f:
             f.write(f"{int(time.time())}\n")
+    if not confirmed:
+        print(f"share_learning: gh issue create gave no single issue address for {repo}; recorded as not confirmed. "
+              f"Look there before filing it again" + (f". gh answered {url[:200]!r}: if that is your company's GitHub, set GH_HOST to its "
+              f"host name for the next one" if url else ""), file=sys.stderr)
+        return 2
     print(f"share_learning: filed {url}")
     print(OFFER_PR, file=sys.stderr)
     return 0

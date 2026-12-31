@@ -47,7 +47,7 @@ flush() {  # decide one worktree record (wt br lk)
   for m in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG; do if [ -e "$gd/$m" ]; then echo "skip $wt (unfinished $m)" >&2; return 0; fi; done  # guard:inprogress
   lf=$(git -C "$wt" ls-files -v -z | tr '\0' '\1') || { echo "skip $wt (ls-files failed)" >&2; return 0; }
   hid=0  # assume-unchanged (lowercase tag) always hides changes; skip-worktree (S) only when its file is on disk
-  while IFS= read -r -d $'\1' e; do case "$e" in [a-z]\ *) hid=1 ;; S\ *) if [ -e "$wt/${e#S }" ] || [ -L "$wt/${e#S }" ]; then hid=1; fi ;; esac; done <<<"$lf"
+  while IFS= read -r -d $'\1' e; do case "$e" in [[:lower:]]\ *) hid=1 ;; S\ *) if [ -e "$wt/${e#S }" ] || [ -L "$wt/${e#S }" ]; then hid=1; fi ;; esac; done <<<"$lf"
   if [ "$hid" = 1 ]; then echo "skip $wt (assume-unchanged or skip-worktree entries hide changes)" >&2; return 0; fi  # guard:hidden
   # refs containing HEAD, minus this worktree's own branch and symbolic origin/HEAD
   safe=$(git -C "$wt" for-each-ref --contains HEAD --format='%(refname)' refs/heads refs/remotes | grep -vxF "$br" | grep -v '/HEAD$' || true)

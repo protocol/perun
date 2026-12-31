@@ -42,7 +42,7 @@ def session(reads, results, tools=None):
 
 def run(entries, main=True, ie=None):
     turns = tr.extract_turns(entries, main=main)
-    return tr.tool_results(entries, turns, tr.sum_turns(turns)["input_equivalent"] if ie is None else ie, main=main)
+    return tr.tool_results(entries, turns, tr.own_ie(tr.sum_turns(turns)["input_equivalent"], turns) if ie is None else ie, main=main)
 
 
 class ToolResults(unittest.TestCase):
@@ -57,6 +57,15 @@ class ToolResults(unittest.TestCase):
         # 40000 chars = 10000 tokens, arrives after turn 1 (turns 2..9 = 8 left), 0.1 weight: 10000 x 8 x 0.1 = 8000.
         r = run(session([100_000] * 10, [result(1, 40_000)]))
         self.assertEqual((r["count"], r["chars"], r["carry_ie_upper"], r["clamped"]), (1, 40_000, 8000.0, False))
+
+    def test_carry_at_the_models_own_read_price(self):
+        # 8 later turns x 10,000 tokens: 8,000 at 0.1, 4,000 at 0.05
+        e = session([100_000] * 10, [result(1, 40_000)])
+        for model, want in (("m", 8000.0), ("claude-opus-5-6", 4000.0)):
+            for x in e:
+                if x["type"] == "assistant":
+                    x["message"]["model"] = model
+            self.assertEqual(run(e)["carry_ie_upper"], want)
 
     def test_carry_stops_at_next_compaction(self):
         # context 100k x5 then 30k: the drop is turn 5, so the result is carried by turns 2..4 only: 10000 x 3 x 0.1 = 3000.

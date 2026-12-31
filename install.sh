@@ -139,6 +139,11 @@ on re-install). Overlay skills are opt-in.
                        subagent_start_inject to ~/.claude/perun-rules/ and idempotently merge their
                        hooks into ~/.claude/settings.json (backup first; needs jq). Writes nothing
                        else and ignores TARGET. Already in a repo's operating layer? Use one or the other.
+  --global-guards      Three guards for EVERY project you open in Claude Code on this computer, also those without Perun:
+                       they refuse common forms of commands that destroy files or history or skip git hooks, and gh texts on
+                       the banlist. Best effort on shell commands only, not a sandbox. Needs Perun in your home folder (./install.sh --with-delivery ~) and jq. Adds three hooks
+                       to ~/.claude/settings.json (backup first), nothing else, and ignores TARGET. Never set by an
+                       automatic update.
   --recommend          Inspect TARGET and print a recommended pack; no writes
   --dry-run            Install into a throwaway empty directory and list the files it would write
                        (vendored vs generated); TARGET is never touched. Existing files in TARGET would
@@ -178,6 +183,7 @@ APPLY_OPLAYER=0
 NO_OPLAYER=0
 NO_AUTO_UPDATE=0
 GLOBAL_RULES=0
+GLOBAL_GUARDS=0
 RECOMMEND_ONLY=0
 DRY_RUN=0
 POSITIONAL=()
@@ -218,6 +224,7 @@ for arg in "$@"; do
     --no-operating-layer) NO_OPLAYER=1 ;;
     --no-auto-update) NO_AUTO_UPDATE=1 ;;
     --global-rules) GLOBAL_RULES=1 ;;
+    --global-guards) GLOBAL_GUARDS=1 ;;
     --full) WITH_DELIVERY=1; WITH_CRITIC=1; WITH_COMMS=1 ;;
     --recommend) RECOMMEND_ONLY=1 ;;
     --dry-run) DRY_RUN=1 ;;
@@ -236,31 +243,54 @@ if [[ -n "${TRACKER_PROJECT}" && ! "${TRACKER_PROJECT}" =~ ^[A-Za-z0-9._-]+$ ]];
 fi
 case "${TRACKER}" in linear|github|jira) ;; *) echo "error: --tracker must be linear, github or jira" >&2; exit 2 ;; esac
 
-# Global owner rules (reply cap, decision gate, subagent narration): scripts to ~/.claude/perun-rules, hooks merged into
-# ~/.claude/settings.json. A template hook is added only when no existing hook of that event already runs a script of the same name.
-if [[ "${GLOBAL_RULES}" -eq 1 ]]; then
-  command -v jq >/dev/null 2>&1 || { echo "error: --global-rules needs jq (fail closed)" >&2; exit 1; }
-  GR_SRC="${SCRIPT_DIR}/.claude/skills/agentic-delivery"
-  GR_DIR="${HOME}/.claude/perun-rules"; GR_SET="${HOME}/.claude/settings.json"
-  mkdir -p "${GR_DIR}"
-  for f in reply_cap decision_gate handback_cap subagent_start_inject lane_liveness; do cp "${GR_SRC}/scripts/${f}.py" "${GR_DIR}/${f}.py"; done
-  [[ -s "${GR_SET}" ]] || echo '{}' > "${GR_SET}"  # missing or 0-byte settings.json = {}
+# Hooks for every project: merged into ~/.claude/settings.json. A template hook is added only when no existing hook of that event already
+# runs a script of the same name. $1 what they are called, $2 the template, $3 a word on their scripts, $4 count only existing hooks that end so.
+merge_home_hooks() {
+  grep -q '[^[:space:]]' "${GR_SET}" 2>/dev/null || echo '{}' > "${GR_SET}"  # missing or blank settings.json = {}
   GR_NEW="$(mktemp "${TMPDIR:-/tmp}/perun-gr.XXXXXX")"
-  jq --argjson t "$(cat "${GR_SRC}/templates/global-rules.settings.json")" '
+  jq --argjson t "$(cat "${GR_SRC}/templates/$2")" --arg own "${4:-}" '
     def nm: .hooks[0].command | capture("(?<n>[a-z_]+\\.py)").n;
     reduce ($t.hooks | to_entries[]) as $e (.;
       .hooks[$e.key] = ((.hooks[$e.key] // []) as $a
-        | $a + [$e.value[] | select(nm as $n | [$a[]?.hooks[]?.command // empty | contains($n)] | any | not)]))' \
+        | $a + [$e.value[] | select(nm as $n | [$a[]?.hooks[]?.command // empty | select(endswith($own)) | contains($n)] | any | not)]))' \
     "${GR_SET}" > "${GR_NEW}" || { rm -f "${GR_NEW}"; echo "error: could not merge ${GR_SET} (left unchanged)" >&2; exit 1; }
   if cmp -s "${GR_NEW}" "${GR_SET}" || [[ "$(jq -S . "${GR_NEW}")" == "$(jq -S . "${GR_SET}")" ]]; then
-    rm -f "${GR_NEW}"; echo "global rules already installed in ${GR_SET}; scripts refreshed in ${GR_DIR}"
+    rm -f "${GR_NEW}"; echo "$1 already installed in ${GR_SET}; $3"
   else
-    cp "${GR_SET}" "${GR_SET}.bak.$(date +%Y%m%d%H%M%S)"; cat "${GR_NEW}" > "${GR_SET}"; rm -f "${GR_NEW}"  # write through: keeps a symlinked settings.json
-    echo "global rules merged into ${GR_SET} (backup saved); restart open sessions to load the hooks"
+    GR_BAK="${GR_SET}.bak.$(date +%Y%m%d%H%M%S)"; [[ -e "${GR_BAK}" ]] || cp "${GR_SET}" "${GR_BAK}"  # both options in one second: the first copy is the user's own
+    GR_TO="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "${GR_SET}")"  # a symlinked settings.json stays a link
+    # written beside the file, then renamed: a full disk or two installs at once never leave half a file
+    { cp -p "${GR_TO}" "${GR_TO}.$$" && cat "${GR_NEW}" > "${GR_TO}.$$" && mv -f "${GR_TO}.$$" "${GR_TO}"; } || { rm -f "${GR_TO}.$$" "${GR_NEW}"; echo "error: could not write ${GR_SET} (left unchanged)" >&2; exit 1; }
+    rm -f "${GR_NEW}"
+    echo "$1 merged into ${GR_SET} (backup saved: ${GR_BAK}); restart open sessions to load the hooks"
   fi
-  python3 "${GR_SRC}/scripts/host_installer.py" applied global-rules >/dev/null 2>&1 || true  # clears the "Installer unapplied" alarm
-  exit 0
+}
+if [[ "${GLOBAL_RULES}${GLOBAL_GUARDS}" == *1* ]]; then
+  if [[ "${DRY_RUN}${RECOMMEND_ONLY}" == *1* ]]; then  # both promise "no writes"
+    echo "Nothing was written. Without --dry-run or --recommend, --global-rules and --global-guards add the hooks of ${SCRIPT_DIR}/.claude/skills/agentic-delivery/templates/global-*.settings.json to your Claude Code user settings (backup first)."; exit 0
+  fi
+  command -v jq >/dev/null 2>&1 || { echo "error: --global-rules and --global-guards need jq (fail closed)" >&2; exit 1; }
+  GR_SRC="${SCRIPT_DIR}/.claude/skills/agentic-delivery"; GR_SET="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}/settings.json"  # the file Claude Code reads
+  mkdir -p "$(dirname "${GR_SET}")"
 fi
+# The guards run from the home install, so an update of that install updates them too. An older copy there is refused: its faults would reach every project.
+if [[ "${GLOBAL_GUARDS}" -eq 1 ]]; then
+  for f in destructive_guard destructive_guard_core shell_text bypass_guard privacy_guard comms_guard; do
+    cmp -s "${GR_SRC}/scripts/${f}.py" "${HOME}/.claude/skills/agentic-delivery/scripts/${f}.py" || {
+      echo "error: --global-guards runs the guards of the Perun in your home folder, and ${f}.py there is missing or another version. Run first: bash ${SCRIPT_DIR}/install.sh --with-delivery ~ (new) or bash ${SCRIPT_DIR}/scripts/update-installed.sh ~ (update)" >&2; exit 1; }
+  done
+  merge_home_hooks "global guards" global-guards.settings.json "they run from ~/.claude/skills" "for every project"  # a user line for one project does not count: it runs elsewhere or not at all
+  echo "They now also run in projects that never chose Perun, and they can refuse a command: destructive_guard.py (lost files and history), bypass_guard.py (skipped git hooks), privacy_guard.py (gh texts on the project's banlist). To see them: python3 ${SCRIPT_DIR}/scripts/perun_doctor.py ~. To undo: delete the three hooks with \"for every project\" from ${GR_SET}."
+  [[ -z "${GR_BAK:-}" ]] || echo "The backup is the file as it was today: restoring it later drops what you change until then."
+fi
+# Global owner rules (reply cap, decision gate, subagent narration): scripts to ~/.claude/perun-rules.
+if [[ "${GLOBAL_RULES}" -eq 1 ]]; then
+  GR_DIR="${HOME}/.claude/perun-rules"; mkdir -p "${GR_DIR}"
+  for f in reply_cap decision_gate handback_cap subagent_start_inject lane_liveness; do cp "${GR_SRC}/scripts/${f}.py" "${GR_DIR}/${f}.py"; done
+  merge_home_hooks "global rules" global-rules.settings.json "scripts refreshed in ${GR_DIR}"
+  python3 "${GR_SRC}/scripts/host_installer.py" applied global-rules >/dev/null 2>&1 || true  # clears the "Installer unapplied" alarm
+fi
+[[ "${GLOBAL_RULES}${GLOBAL_GUARDS}" == *1* ]] && exit 0
 
 if [[ "${WITH_OPERATING_LAYER}" -eq 1 && "${WITH_DELIVERY}" -eq 0 ]]; then
   echo "error: --with-operating-layer requires --with-delivery (writes an agentic-delivery snippet)" >&2
@@ -330,6 +360,7 @@ if [[ "${DRY_RUN}" -eq 1 ]]; then
 fi
 cleanup_dry() {
   rm -f "${STAMP}"
+  [[ "${FRESH:-}" != */.perun-new.* ]] || find "${FRESH}" -depth -delete 2>/dev/null || true
   if [[ -n "${SIM:-}" && "${SIM}" == */perun-dry.* ]]; then
     find "${SIM}" "${SIM}.cache" -depth -delete 2>/dev/null || true
   fi
@@ -372,6 +403,11 @@ install_skill_copy() {
   fi
   # Our own host link is not user data: drop it instead of backing it up (copy mode would otherwise add a backup per re-run).
   [[ -L "${dest}" && "$(readlink "${dest}")" == "${rel}" ]] && rm -f "${dest}"
+  # Copied beside skills/ first and renamed when whole: a hook refuses every command, or checks none, when it lacks a file it loads,
+  # so an update that stops halfway (full disk, computer switched off) must leave the old skill in place.
+  for FRESH in "${dest%/skills/*}"/.perun-new.*; do [[ ! -e "${FRESH}" && ! -L "${FRESH}" ]] || find "${FRESH}" -depth -delete; done  # what a killed run left
+  FRESH="${dest%/skills/*}/.perun-new.$$"  # a name of its own, so that two runs at once never rename each other's half copy
+  [[ "${want_link}" -eq 1 ]] || cp -R "${src}" "${FRESH}"
   local backup=""
   if [[ -e "${dest}" || -L "${dest}" ]]; then
     # Fail closed: a symlinked backup dir would move the user's skill (or later delete files) outside the target.
@@ -395,7 +431,7 @@ install_skill_copy() {
   fi
   local linked=0 cmp_dir="${dest}"
   if [[ "${want_link}" -eq 1 ]] && ln -s "${rel}" "${dest}" 2>/dev/null; then linked=1; cmp_dir="${canon}"; fi
-  [[ "${linked}" -eq 1 ]] || cp -R "${src}" "${dest}"
+  [[ "${linked}" -eq 1 ]] || { [[ -d "${FRESH}" ]] || cp -R "${src}" "${FRESH}"; mv "${FRESH}" "${dest}"; }
   # Never ship local Python bytecode caches (created by running a script selftest).
   [[ "${linked}" -eq 1 ]] || find "${dest}" -name __pycache__ -type d -prune -exec rm -rf {} +
   # Support docs the review skill cites — must resolve after install.
@@ -666,6 +702,7 @@ HOUSE
     COMMAND_FILES+=(".perun/run-budget.json")
     echo "wrote default ${OPLAYER_BUDGET} (every cap 0 = off; an existing file is never overwritten)"
   fi
+  OPLAYER_TODO="merge it, then run operating_selfcheck.py"
   if [[ "${APPLY_OPLAYER}" -eq 1 ]]; then
     OPLAYER_LOCAL="${TARGET_DIR}/.claude/settings.local.json"
     [[ -f "${OPLAYER_LOCAL}" ]] || { echo '{}' > "${OPLAYER_LOCAL}"; OPLAYER_LOCAL_NEW=1; }
@@ -730,8 +767,9 @@ HOUSE
 name: delivery-lane
 description: Default delivery lane for bounded implementation work. Terse, cheap, one-line hand-back.
 model: sonnet
+disallowedTools: mcp__*
 ---
-Do the assigned bounded task with the simplest change that works. Read only the line ranges you need. Run the project's own gates before claiming done. Final message is one line: status, evidence (sha/path/test), next step.
+Do the assigned bounded task with the simplest change that works. Read only the line ranges you need. Run the project's own gates before claiming done. If the task needs a connected tool you lack (Linear, Slack, a browser), stop and name it; never guess its answer. Final message is one line: status, evidence (sha/path/test), next step.
 AGENT
     fi
     echo "applied operating layer to ${OPLAYER_LOCAL} (backup: .bak.<timestamp> if changed); verify with:"
@@ -750,8 +788,13 @@ AGENT
     OPLAYER_DEST="${OPLAYER_DEST}-${OPLAYER_N}"
   fi
   printf '%s\n' "${OPLAYER_JSON}" > "${OPLAYER_DEST}"
-  echo "wrote ${OPLAYER_DEST} -- merge its \"hooks\"/\"env\" keys into ${TARGET_DIR}/.claude/settings.json by hand, then verify with:"
-  echo "  python3 .claude/skills/agentic-delivery/scripts/operating_selfcheck.py"
+  if [[ "${TARGET_DIR}" -ef "${HOME}" ]]; then  # user settings apply in every project; these hooks block where Perun is absent
+    OPLAYER_TODO="not active, see above"
+    echo "wrote ${OPLAYER_DEST} (not active). Do not merge its \"hooks\" into ~/.claude/settings.json: in a project without Perun they block every prompt. For sessions started in the home folder run install.sh ${TARGET_DIR} --apply-operating-layer; for a project, install Perun there."
+  else
+    echo "wrote ${OPLAYER_DEST} -- merge its \"hooks\"/\"env\" keys into ${TARGET_DIR}/.claude/settings.json by hand, then verify with:"
+    echo "  python3 .claude/skills/agentic-delivery/scripts/operating_selfcheck.py"
+  fi
   fi
 fi
 
@@ -1005,7 +1048,7 @@ if [[ "${WITH_GATES}" -eq 1 ]]; then
   echo "  gates:    dcr-gates.yml + scripts/dcr-gates.sh wired -- push/open a PR to run them"
 fi
 if [[ "${WITH_OPERATING_LAYER}" -eq 1 ]]; then
-  [[ "${APPLY_OPLAYER}" -eq 1 ]] && echo "  operating-layer: applied to .claude/settings.local.json" || echo "  operating-layer: settings.operating-layer.json.new written -- merge it, then run operating_selfcheck.py"
+  [[ "${APPLY_OPLAYER}" -eq 1 ]] && echo "  operating-layer: applied to .claude/settings.local.json" || echo "  operating-layer: settings.operating-layer.json.new written -- ${OPLAYER_TODO}"
 fi
 
 # First-run sandbox probe: harmless checks, one-line verdict, never fails the install.
@@ -1073,6 +1116,9 @@ if [[ "${DRY_RUN}" -eq 1 ]]; then
   exit 0
 fi
 perun_summary
+
+# A home install: say where its hooks run (the words live in perun_doctor.home_hooks).
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import perun_doctor; t = perun_doctor.home_hooks(sys.argv[2]); t and print(t)' "${SCRIPT_DIR}/scripts" "${TARGET_DIR}" || true
 
 # Last three lines, plain English: what changed, the one next command, how to undo.
 echo "Policy: ${POLICY_LINE}"

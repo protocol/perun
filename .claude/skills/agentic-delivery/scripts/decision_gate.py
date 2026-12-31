@@ -8,6 +8,7 @@ audit, not proof of quality. It never gates Bash, Edit or merges.
 
 A record is a `*.md` file in the decision dir (`PERUN_DECISION_DIR`, else `$CLAUDE_PROJECT_DIR/.perun/decisions`, else
 `./.perun/decisions`: project-local so the Write tool can create it under sandbox or plan mode; keep `.perun/` git-ignored),
+or, for a session in a git worktree of the same repository, the worktree's own `.perun/decisions` (the hook input's `cwd`),
 modified within `PERUN_DECISION_MAX_MIN` minutes (30), holding two lines (idea-critic's verdict values):
     evil_twin: HOLD|REVISE|PASS_TO_USER <one-line reason>
     council: HOLD|REVISE|PASS_TO_USER <one-line reason>
@@ -26,6 +27,7 @@ Escape for the owner: `PERUN_DECISION_GATE=off` in the environment. Side effects
 import json
 import os
 import re
+import shlex
 import sys
 import tempfile
 import time
@@ -37,7 +39,8 @@ ASK = re.compile(r"\b(?:should i|shall i|want me to|do you want|would you like|w
 QUOTED = re.compile(r"(?s:```.*?(?:```|\Z))|`[^`\n]*`|^[ \t]*>[^\n]*", re.M)
 STOP_MSG = ("Run evil twin + council; decide yourself unless hard-gated (irreversible, spend, external, permission, "
             "self-scoring: the decision raises, or holds above the written rule, a score, gate, metric or limit that grades the decider or its own work). "
-            "Your reply asks the owner to decide and no decision record from the last {m:g} minutes exists. Use the Write tool to create {d}/decision.md with "
+            "Your reply asks the owner to decide and no decision record from the last {m:g} minutes exists. Use the Write tool to create {d} (any .md name: use a new <subject>.md each time so earlier rulings stay; "
+            "first `ls -t {q} | head` and read one on this subject) with "
             "`evil_twin: HOLD|REVISE|PASS_TO_USER <reason>` and `council: HOLD|REVISE|PASS_TO_USER <reason>` (plus `hard_gated: <why>` if it is), "
             "then reply with the decision made, or the one hard-gated question. The gate checks the record exists, not its quality.")
 LINE = r"^[ \t]*{}:[ \t]*(HOLD|REVISE|PASS_TO_USER)\b"
@@ -46,6 +49,38 @@ LINE = r"^[ \t]*{}:[ \t]*(HOLD|REVISE|PASS_TO_USER)\b"
 def decision_dir():
     return os.environ.get("PERUN_DECISION_DIR") or os.path.join(
         os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd(), ".perun", "decisions")
+
+
+def _trees(path):
+    """(top folder, shared .git folder) of every working tree around `path`, the innermost first."""
+    while path:
+        g = os.path.join(path, ".git")
+        if os.path.isfile(g):  # "gitdir: <main>/.git/worktrees/<name>" (linked worktree) or ".../modules/<name>" (submodule), absolute or relative
+            with open(g) as fh:
+                g = os.path.join(path, re.sub(r"/worktrees/[^/]+$", "", fh.read().partition("gitdir:")[2].strip()))
+        if os.path.isdir(g):
+            yield os.path.realpath(path), os.path.realpath(g)
+        path = "" if path == os.path.dirname(path) else os.path.dirname(path)
+
+
+def decision_dirs(cwd=None):
+    """Folders where a record counts: the decision dir, then the worktree that the session works in, if it belongs to the same
+    repository: such a session may not write to the main checkout, where CLAUDE_PROJECT_DIR points. Another clone or a submodule never counts."""
+    dirs = [decision_dir()]
+    if isinstance(cwd, str) and not os.environ.get("PERUN_DECISION_DIR"):
+        try:
+            home, repo = next(_trees(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()), (None, None))
+            top = next((t for t, r in _trees(cwd) if r == repo), home)  # goes past a submodule or a clone that lies in the worktree
+            if top != home:
+                dirs.append(os.path.join(top, ".perun", "decisions"))
+        except (OSError, ValueError):
+            pass
+    return dirs
+
+
+def write_to(cwd=None):
+    """The record path(s) that a message names: the decision dir first, because a record there counts wherever the shell stands, then the worktree's."""
+    return " or, if you may not write there, ".join(os.path.join(d, "decision.md") for d in decision_dirs(cwd))
 
 
 def final_sentence(text):
@@ -72,13 +107,14 @@ def ensure_ignored(d):
         pass
 
 
-def has_record(now=None):
-    d, now = decision_dir(), now or time.time()
-    ensure_ignored(d)
-    try:
-        names = [os.path.join(d, f) for f in os.listdir(d) if f.endswith(".md")]
-    except OSError:
-        return False
+def has_record(now=None, cwd=None):
+    now, names = now or time.time(), []
+    for d in decision_dirs(cwd):
+        ensure_ignored(d)
+        try:
+            names += [os.path.join(d, f) for f in os.listdir(d) if f.endswith(".md")]
+        except OSError:
+            pass
     for p in names:
         try:
             if now - os.path.getmtime(p) > MAX_MIN * 60:
@@ -91,10 +127,10 @@ def has_record(now=None):
     return False
 
 
-def block_message():
+def block_message(cwd=None):
     return (f"Blocked: no decision record from the last {MAX_MIN:g} minutes. Before asking the owner or presenting a plan, "
             "run an evil-twin attack (skeptic, better-way, kill-criteria; see the idea-critic skill) and a council pass, "
-            f"then use the Write tool to create {os.path.join(decision_dir(), 'decision.md')} (any .md name; the Write tool makes the dir) with two lines: "
+            f"then use the Write tool to create {write_to(cwd)} (any .md name; the Write tool makes the dir; use a new <subject>.md each time so earlier rulings stay, and first read an earlier one on this subject) with two lines: "
             "`evil_twin: HOLD|REVISE|PASS_TO_USER <reason>` and `council: HOLD|REVISE|PASS_TO_USER <reason>`. "
             "For ExitPlanMode you may instead put the same two lines inside the plan text itself (plan mode can deny the Write). Then retry. Decide it yourself if neither verdict needs the owner. The gate checks the record exists, not its quality.")
 
@@ -110,11 +146,12 @@ def stop(data):
             sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
             from reply_cap import last_texts
             reply = last_texts(p)[0]
-        if not ASK.search(final_sentence(QUOTED.sub("", reply))) or has_record():
+        if not ASK.search(final_sentence(QUOTED.sub("", reply))) or has_record(cwd=data.get("cwd")):
             return 0
     except Exception:
         return 0
-    print(STOP_MSG.format(m=MAX_MIN, d=decision_dir()), file=sys.stderr)
+    cwd = data.get("cwd")
+    print(STOP_MSG.format(m=MAX_MIN, d=write_to(cwd), q=" ".join(map(shlex.quote, decision_dirs(cwd)))), file=sys.stderr)
     return 2
 
 
@@ -133,9 +170,9 @@ def main():
         return stop(data)
     tool = data.get("tool_name", GATED[0])
     plan = (data.get("tool_input") or {}).get("plan") if tool == "ExitPlanMode" else None
-    if tool not in GATED or (isinstance(plan, str) and has_lines(plan)) or has_record():
+    if tool not in GATED or (isinstance(plan, str) and has_lines(plan)) or has_record(cwd=data.get("cwd")):
         return 0
-    print(block_message(), file=sys.stderr)
+    print(block_message(data.get("cwd")), file=sys.stderr)
     return 2
 
 
@@ -213,6 +250,46 @@ def _selftest():
     res.append(("plan-text-not-accepted-for-askuserquestion", plan_run("AskUserQuestion", plan_ok)[0] == 2))
     res.append(("block-says-plan-text-works", "inside the plan text" in plan_run("ExitPlanMode", "x")[1]))
     res.append(("block-names-exact-path", c == 2 and os.path.join(tmp, "empty", ".perun", "decisions", "decision.md") in m))
+    # A session in a worktree: the project dir is the main checkout, the record lies in the worktree.
+    top = os.path.realpath(tmp)
+    for d in ("main/.git/worktrees/w/modules/lib", "main/.claude/worktrees/w/sub", "main/.claude/worktrees/w/lib", "main/sub", "rel", "other/.git",
+              "worktrees/a/.git/worktrees/a2", "worktrees/b/.git/worktrees/b2", "a2", "b2"):
+        os.makedirs(os.path.join(top, d))
+    wt = os.path.join(top, "main/.claude/worktrees/w")
+    for d, g in ((wt, "main/.git/worktrees/w"), (wt + "/lib", "main/.git/worktrees/w/modules/lib"),
+                 (top + "/a2", "worktrees/a/.git/worktrees/a2"), (top + "/b2", "worktrees/b/.git/worktrees/b2")):
+        open(os.path.join(d, ".git"), "w").write(f"gitdir: {top}/{g}\n")
+    open(os.path.join(top, "rel", ".git"), "w").write("gitdir: ../main/.git/worktrees/w\n")
+
+    def put(d):
+        os.makedirs(os.path.join(d, ".perun", "decisions"), exist_ok=True)
+        open(os.path.join(d, ".perun", "decisions", "x.md"), "w").write(good)
+
+    def at(cwd, home="main", **extra):
+        r = subprocess.run([sys.executable, __file__], capture_output=True, text=True, env={**pe, "CLAUDE_PROJECT_DIR": f"{top}/{home}"},
+                           input=json.dumps({"tool_name": "AskUserQuestion", "cwd": cwd, **extra}))
+        return r.returncode, r.stderr
+    asks = {"hook_event_name": "Stop", "last_assistant_message": "Shall I merge?"}
+    both = f"create {top}/main/.perun/decisions/decision.md or, if you may not write there, {wt}/.perun/decisions/decision.md "
+    res.append(("worktree-block-names-the-project-first-then-the-worktree", both in at(wt + "/sub")[1] and both in at(wt, **asks)[1]))
+    put(wt + "/lib")
+    c, m = at(wt + "/lib")
+    res.append(("submodule-of-a-worktree-is-another-repository", c == 2 and both in m))
+    c, m = at(top + "/main/sub")
+    res.append(("subfolder-of-the-project-changes-nothing", c == 2 and f"create {top}/main/.perun/decisions/decision.md (any" in m))
+    for d in (wt, top + "/rel", top + "/other", top + "/b2"):
+        put(d)
+    res.append(("worktree-record-allows", at(wt + "/sub")[0] == 0 and at(wt + "/lib")[0] == 0 and at(wt, **asks)[0] == 0))
+    c = at(top + "/b2", "a2")[0]
+    put(top + "/a2")
+    res.append(("main-checkouts-below-a-folder-named-worktrees", c == 2 and at(top + "/a2", "worktrees/a")[0] == 0))
+    res.append(("worktree-with-relative-gitdir-allows", at(top + "/rel")[0] == 0))
+    res.append(("worktree-record-does-not-count-from-the-main-checkout", at(top + "/main")[0] == 2 and at(top + "/main", **asks)[0] == 2))
+    c, m = at(top + "/other")
+    res.append(("record-in-another-clone-does-not-count", c == 2 and "/other/" not in m))
+    res.append(("odd-cwd-changes-nothing", all(at(x)[0] == 2 for x in (None, 7, "", "rel", "/nowhere"))))
+    put(top + "/main")
+    res.append(("record-at-the-first-path-named-counts-from-everywhere", at(wt)[0] == 0 and at(top + "/main")[0] == 0))
     for name, ok in res:
         print(f"{'PASS' if ok else 'FAIL'}  {name}")
     print(f"selftest: {sum(ok for _, ok in res)}/{len(res)} passed")

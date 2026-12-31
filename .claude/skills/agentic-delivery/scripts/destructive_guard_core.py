@@ -11,9 +11,10 @@ on a host, never `rm -rf` a variable-built path). Known-uncovered: interpreter A
 Reviewed false positives are allowed, each pinned beside the true block it must not loosen
 (`scripts/test_destructive_fp.py`): `kill $(cat X.pid)` only when X.pid is a relative path or under a temp dir, `$TMPDIR`,
 `$PWD` or `$CLAUDE_PROJECT_DIR` (no `..`), owned by the current user, and holds a pid under this session's `claude` process;
+`kill $!` behind a job (`x &`) of the same shell, or `kill $p` after such a `p=$!` with nothing else setting `p`;
 `pkill -P <pid>` only for such a pid (read-only `ps`, denied when unknown), and a bare `pkill -V`;
 `curl | python3 -c CODE` only by ALLOWLIST: CODE is json-only (`json.load(sys.stdin)` / `json.loads(sys.stdin.read())`,
-printed or indexed with literals); every other interpreter, flag, script or code keeps the deny;
+printed or indexed with literals) or passes `_reads_only`; every other interpreter, flag, script or code keeps the deny;
 triple-quoted strings in an interpreter heredoc that never execs them (edit-script replacement text; spans are found by
 parsing the heredoc as Python, and unparsable text keeps the deny);
 `git worktree remove --force` of ONE literal path whose `git status --porcelain` is empty; and `git branch -D` of at
@@ -99,6 +100,7 @@ Wave 19 (`scripts/test_security_gates_heldout24_blind.py`): removal of a core pa
 root or home, `chmod 000` of a critical binary, `passwd -l|-d` of root (or no user), `usermod -L root`, and `find /home -exec chown|chgrp|setfacl`.
 """
 import ast
+import builtins
 import codecs
 import fnmatch
 import json
@@ -111,17 +113,13 @@ import shlex
 import signal
 import subprocess
 import sys
+import textwrap
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from shell_text import apart, nocomment, unwrap
+
 _T0, _BUDGET = time.monotonic(), 5  # seconds the read-only `ps`/`git` helpers may use in total before they give up (deny)
-KW =("{", "}", "if", "then", "else", "elif", "fi", "while", "until", "do", "done", "!", "coproc")
-# wrapper -> short flags that take a value (only these consume the next token)
-VAL = {"env": "uCS", "sudo": "ugCDhprtU", "doas": "uC", "nice": "n", "timeout": "sk", "xargs": "adEILnPsIJSR",
-       "stdbuf": "ioe", "ionice": "cnpPu", "time": "fo", "exec": "a", "caffeinate": "tw", "flock": "wEc",
-       "command": "", "builtin": "", "watch": "n", "nohup": "", "setsid": "", "chronic": "", "busybox": ""}
-LONGVAL = ("--user", "--group", "--chdir", "--host", "--prompt", "--role", "--type", "--other-user", "--unset",
-           "--split-string", "--signal", "--kill-after", "--arg-file", "--delimiter", "--max-args",
-           "--max-procs", "--max-lines", "--max-chars", "--interval")
 SHELLS = ("bash", "sh", "zsh", "dash", "ash", "ksh", "mksh", "csh", "tcsh", "fish", "nu", "pwsh", "powershell")
 AWK = ("awk", "gawk", "mawk", "nawk")
 INTERP = re.compile(r"^(python[\d.]*|perl|ruby|node|nodejs|bun|deno|php|lua)$")
@@ -149,6 +147,87 @@ def _pidfile(m):
         except (OSError, ValueError, IndexError):
             pass
     return m.group(0)
+# Quoted text is skipped whole, except a `"$!"`/`"$p"` word; `_bgpid` reads `kill` only outside quotes and backticks, with one signal at most (`kill -9 -1 $p` ends every process of the user).
+QUOTES = re.compile(r"""\\.|'[^']*'|`[^`]*`|"(?:\\.|[^"\\])*\"""")
+BGKILL = re.compile(r"""(?:^|[;&|\n({!]|\b(?:then|do|if|elif|else|while|until)\b)[ \t]*kill((?:[ \t]+-(?:\w+|s[ \t]+\w+))?(?:[ \t]+"?\$(?:!|\w+|\{\w+\})"?)+)(?=[ \t]*(?:\d?>[>&]?[ \t]*[\w/.]+(?![\w/.])[ \t]*)*(?:$|[;&|\n)}]))""")
+
+
+# The double- and single-quoted arguments of a top-level `echo`/`printf` whose output is not piped on (a file it
+# writes is data); any other quoted text is consumed whole (group 1 unset) so quotes stay paired.
+PRINTED = re.compile(r"""\\.|'[^']*'|((?:^|[;\n]|&&|\|\||\bdo\b|\bthen\b)[ \t]*(?:echo|printf(?![ \t]+-v)))(?:[ \t]+(?:"(?:\\.|\$(?![(\[]|\{\w*(?::*=|[^\w}#%/:]))|[^"\\`$])*"|'[^']*'|[\w%.:=,/-]+))+(?=(?:[ \t]*\d?>>?[ \t]*(?:"\$\{?\w+\}?"|"[^"`$\\]*"|&\d|[\w./-]+(?![\w./-])))*[ \t]*(?:$|[;\n]|&&|\|\|))|"(?:\\.|[^"\\])*\"""")
+
+
+def _unprinted(cmd):
+    """`cmd` without the text it only prints (to the terminal or a file), so `echo "same ($t)"` is not read as `$t` run as a command. Unchanged
+    when anything could run printed text (a shell, `eval`, `.`, `./x`, `chmod`, `xargs`, `ssh`, a process substitution)."""
+    if re.search(r"\b(?:eval|source|(?:ba|z|da|k|a)?sh|xargs|ssh|chmod|crontab)\b|>\(|(?:^|[;&|\n])[ \t]*(?:\.[ \t]|\.?/)", cmd):
+        return cmd
+    return PRINTED.sub(lambda m: m[1] or m[0], cmd)
+
+
+# A `&` that starts a job (not `&&`, `2>&1`, `&>`, `|&`), a `$!`, and what opens, parts or closes a `( )`, `{ }`, branch or loop.
+BGTOK = re.compile(r"(?<![&|<>;])&(?![&>])|\$!|;;|[(){}]|(?:(?:^|(?<=[;&|\n(){}]))[ \t]*|(?<=\bdo|\bfi)[ \t]+|(?<=\bthen|\belse|\bdone|\besac)[ \t]+)(if|case|do|elif|else|fi|done|esac)(?![\w-])")
+
+
+def _bgown(bare):
+    """Place of each `$!` that surely stands behind a job of the same shell: without one zsh puts 0 there, and `kill 0` ends the whole process group. A job in a `( )`, `{ }`, branch or loop that is closed again does not count."""
+    own, depth, job = set(), 0, 1e9  # job: the outermost depth at which one was started
+    for t in BGTOK.finditer(re.sub(r"\$\{[^{}]*\}", lambda m: "_" * len(m[0]), bare)):
+        w = t[1] or t[0]
+        if w == "$!":
+            own |= {t.start()} if job <= depth else set()
+        elif w == "&":
+            job = min(job, depth)
+        else:  # opened, closed, or on to the next branch
+            depth += 1 if w in ("(", "{", "if", "do", "case") else -1
+            job = job if job <= depth else 1e9
+            depth += w in ("else", "elif", ";;")
+    return own
+
+
+# Names the shell sets itself: after `PPID=$!` bash goes on, and `$PPID` is still the process that started it.
+SHELLSET = {"PPID", "BASHPID", "UID", "EUID", "GROUPS", "RANDOM", "SRANDOM", "SECONDS", "LINENO", "HISTCMD", "_"}
+
+
+def _filled(text, here=False):
+    """`text` with `$?`, which no `kill` may name, for each `$!` that the outer shell fills in before an inner one reads the text: between double quotes,
+    glued to a quoted word, or in the body of a heredoc with an unquoted tag (`here`). Without a job zsh puts 0 there, so `bash -c "x & kill $!"` is
+    `kill 0`. A lone `"$!"` and what a `$(..)` or backticks run stay."""
+    st = ["<" if here else ""]  # the open quotes and brackets
+
+    def f(m):
+        t, top = m[0], st[-1]
+        if top == "'" or t[0] == "\\":
+            if top == t[-1] == "'":
+                st.pop()
+        elif "$!" in t:
+            return t.replace("!", "?") if top in ('"', "<") or m.start() and text[m.start() - 1] in "'\"" else t
+        elif t == top != "(" or t == ")" and top == "(":
+            st.pop()
+        elif t in ("$(", "`") or t in ("'", '"', "(") and top not in ('"', "<"):
+            st.append(t[-1])
+        return t
+    return re.sub(r"""\\.|\$\{[^{}'"`]*\}|"\$!"|\$!|\$\(|['"`()]""", f, text, flags=re.S) if "$!" in text else text
+
+
+def _bgpid(cmd):
+    """`cmd` with each `kill` target that can only be a process this command started itself written as a literal pid: a `$!` of `_bgown`, or `$p` where every mention of `p` is such a `p=$!`, a read of it or printed, and one `p=$!` stands before the `kill`."""
+    if "kill" not in cmd or re.search(r"\b(?:eval|source|ssh|sudo|su)\b|\bIFS=[^\s;]*[\d$]|(?:^|[;&|\n({!]|\b(?:if|then|else|do)\b)[ \t]*\.[ \t]", cmd):
+        return cmd
+    bare = QUOTES.sub(lambda m: m[0] if re.fullmatch(r'"\$(?:!|\w+|\{\w+\})"', m[0]) else "_" * len(m[0]), cmd)
+    own, kills, first, said = _bgown(bare), list(BGKILL.finditer(bare)), {}, _unprinted(cmd)
+    for v in {v for m in kills for v in re.findall(r"\$\{?(\w+)", m[1])} - SHELLSET:
+        sets = [m.end() for m in re.finditer(r"(?:^|[;\n]|(?<!&)&(?!&))[ \t]*" + v + r"=\$!(?=[ \t]*(?:$|[;&\n)]))", bare) if bare.count("(", 0, m.end()) == bare.count(")", 0, m.end())]
+        rest = re.sub(r"(?<![\w$])" + v + r"=\$!(?=[\s;&|)]|$)|\$" + v + r"\b|\$\{" + v + r"\}", "", said)
+        if sets and all(m.end() - 2 in own for m in re.finditer(r"(?<![\w$])" + v + r"=\$!", bare)) \
+                and not re.search(r"(?<![\w$./-])" + v + r"(?!\w|-(?![-=]))|(?:\(\((?:(?!\)\))[\s\S]){0,200}?|\blet\b[^;&|\n]*?)\b" + v + r"\b", rest):  # `((p--))` sets it too
+            first[v] = sets[0]
+    for m in reversed(kills):
+        if all(m.start(1) + t.start() in own if t[1] == "!" else first.get(t[1], len(cmd)) <= m.start() for t in re.finditer(r"\$\{?(!|\w+)", m[1])):
+            cmd = cmd[:m.start(1)] + re.sub(r'"?\$(?:!|\w+|\{\w+\})"?', "4242", m[1]) + cmd[m.end(1):]
+    return cmd
+
+
 PRINTCALL = re.compile(r"""\b(?:print|puts|echo|console\.(?:log|error)|sys\.std(?:out|err)\.write)\s*\(((?:[^()'"]|'[^']*'|"[^"]*")*)\)""")
 AWSVAL = ("--profile", "--region", "--endpoint-url", "--output", "--query", "--color", "--ca-bundle", "--cli-read-timeout", "--cli-connect-timeout", "--cli-binary-format")
 HGVAL = ("-R", "--repository", "--cwd", "--config", "--encoding", "--encodingmode", "--color", "--pager")
@@ -187,7 +266,7 @@ CTR_VAL = ("--name", "--network", "--net", "--entrypoint", "--env", "--volume", 
            "--add-host", "--dns", "--pid", "--ipc", "--group-add", "--tmpfs", "--shm-size", "--log-driver", "--security-opt", "--ulimit")
 KUBE_LONG = ("--namespace", "--container", "--context", "--cluster", "--kubeconfig", "--user", "--filename", "--pod-running-timeout", "--server", "--token")
 DOCKER_VAL = ("-H", "--host", "--context", "-c", "--config", "-l", "--log-level", "--tlscacert", "--tlscert", "--tlskey")
-HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)([A-Za-z_]\w*)\1[^\n]*\n(.*?)\n[ \t]*\2[ \t]*(?=\n|$)", re.S)
+HEREDOC = re.compile(r"(?<!<)<<(?!<)-?[ \t]*\\?(['\"]?)([A-Za-z_]\w*)\1[^\n]*\n(.*?)(?:(?<=\n)|\n)[ \t]*\2[ \t]*(?=\n|$)", re.S)  # `(?<=\n)`: an empty body ends at once
 MAXDEPTH = 6
 CREDBASE = re.compile(r"(?i)id_(?:rsa|dsa|ecdsa|ed25519)|\.(?:netrc|npmrc|pypirc|pgpass|htpasswd|envrc|git-credentials)|service[-_]?account[^/]*\.json|[^/]*credentials[^/]*\.json|authorized_keys|[^/]*\.(?:pem|key|p12|pfx|jks|kdbx|keystore)")
 CREDDIR = re.compile(r"(?:^|/)(?:\.aws/(?:credentials|config|sso(?:/|$))|\.ssh/(?!known_hosts)|\.config/gh/hosts\.yml|\.docker/config\.json|\.kube/config|\.config/gcloud(?:/|$)|\.gnupg/(?:private-keys-v1\.d|secring\.gpg|trustdb\.gpg|pubring\.kbx))")
@@ -346,14 +425,6 @@ def _cypher(t):
             elif kw == "delete" and (base or cur):
                 return True
     return False
-
-
-SHCOMMENT = re.compile(r"""'[^']*'|"(?:[^"\\]|\\.)*"|\\.|(?<![^\s;&|()<>])#[^\n]*""", re.S)
-
-
-def _nocomment(c):
-    """Remove unquoted shell comments (`#` at the start of a word to end of line): `rm -rf ./build # not /` is judged without the comment. Quotes, `\\#`, `$#` and `a#b` are kept."""
-    return SHCOMMENT.sub(lambda m: "" if m[0][0] == "#" else m[0], c) if "#" in c else c
 
 
 def _sqlhit(t):
@@ -650,7 +721,7 @@ def _sqlite(texts, depth):
             if r:
                 return r
             c = c.split()
-            c = c[_unwrap(c)[0]:]  # `.shell env sh`
+            c = c[unwrap(c)[0]:]  # `.shell env sh`
             if c and (os.path.basename(c[0]) in SHELLS or INTERP.match(os.path.basename(c[0]))) and all(x.startswith("-") for x in c[1:]):
                 return "sqlite3 dot-command pipes into a bare shell/interpreter. Run an exact literal command"
         cands = [m[1] for m in SQLOPEN.finditer(t)]
@@ -728,7 +799,7 @@ def _search_into_itself(cmd, cwd):
     result counts for it. Reads nothing from disk and runs nothing."""
     if len(cmd) > MAXCMD or ">" not in cmd and "tee" not in cmd:
         return []
-    cmd = QUOTEDSH.sub(lambda m: m[0].translate(MASK), _nocomment(HEREDOC.sub(lambda m: m[0].split("\n", 1)[0], cmd.replace("\\\n", ""))))
+    cmd = QUOTEDSH.sub(lambda m: m[0].translate(MASK), nocomment(HEREDOC.sub(lambda m: m[0].split("\n", 1)[0], cmd.replace("\\\n", ""))))
     cmd = re.sub(r"\|&?[ \t]*\n?", "|", re.sub(r"&>|>[&|]|(?<!\S)1>", ">", NOTOUT.sub(lambda m: " <" if m[0][0] == "<" else " ", cmd)))
     unknown = ["/\ue0ff"]  # relative paths still compare with each other, never with absolute ones
     here, stack, found = [cwd] if cwd else unknown, [], {}
@@ -749,7 +820,7 @@ def _search_into_itself(cmd, cwd):
         stages = []
         for s in part.split("|"):
             outs, w = ([x.translate(UNMASK) for x in shlex.split(y)] for y in (" ".join(OUT.findall(s)), OUT.sub(" ", s).replace("<", " ")))
-            w = w[_unwrap(w)[0]:] or [""]
+            w = w[unwrap(w)[0]:] or [""]
             name = os.path.basename(w[0])
             stages.append((name, w[1:], outs + [a for a in w[1:] if name == "tee" and a[:1] != "-"], "<" in s))
         if len(stages) == 1 and stages[0][0] in ("cd", "pushd"):
@@ -1301,13 +1372,63 @@ def _own_pid(n):
 STDIN_IDX = r"(?:\[(?:'[\w-]*'|\"[\w-]*\"|\d+)\])*"
 STDIN_LOAD = r"json\.loads?\(sys\.stdin(?:\.read\(\))?\)"
 JSONONLY = re.compile(rf"\s*import (?:json,\s*sys|sys,\s*json)\s*;\s*(?:print\({STDIN_LOAD}{STDIN_IDX}\)|d\s*=\s*{STDIN_LOAD}\s*;\s*print\(d{STDIN_IDX}\))\s*")
+# What a Python one-liner may use while it reads a download: nothing here runs text, opens a file or leads to another module.
+PYMODS = {m: set(v.split()) for m, v in {
+    "json": "load loads dump dumps JSONDecodeError", "sys": "stdin stdout stderr argv exit", "html": "escape unescape",
+    "re": "sub subn search match fullmatch findall finditer split escape compile I M S X IGNORECASE MULTILINE DOTALL VERBOSE",
+    "collections": "Counter defaultdict OrderedDict", "datetime": "datetime date timedelta timezone"}.items()}
+PYNAMES = set("""print len sorted list dict set tuple str int float bool bytes min max sum any all enumerate range zip map filter reversed round abs chr ord
+    repr isinstance next iter format id exit Exception ValueError KeyError TypeError IndexError AttributeError SystemExit""".split())
+PYATTRS = set("""get items keys values append extend insert pop update setdefault add remove discard union intersection difference sort reverse copy index
+    count most_common split rsplit splitlines strip lstrip rstrip partition rpartition join replace startswith endswith removeprefix removesuffix lower
+    upper title capitalize casefold ljust rjust center zfill find rfind isdigit isalpha isalnum isspace isupper islower format encode decode read
+    readline readlines write flush buffer group groups groupdict start end span sub search match fullmatch findall finditer now today date time year month
+    day hour minute second days seconds total_seconds isoformat fromisoformat fromtimestamp timestamp strftime strptime astimezone utc""".split())
 
 
-JSONPIPE = ". Allowed pipes: `python3 -m json.tool [--indent N] [--sort-keys] [--compact]` and `python3 -c 'import json,sys; print(json.load(sys.stdin)[\"key\"])'` (json-only code)"
+def _reads_only(code):
+    """ALLOWLIST: True when Python `code` can only compute and print, so text piped into it stays data: each import, name and attribute is on the lists
+    above, or is a name the code binds itself. A shell variable or command substitution in it could bring in other code, so that is False; so is a
+    `# coding:` comment, by which macOS's Python 3.9 decodes the code (in utf-7 `+AAo-` ends the comment)."""
+    if len(code) > 20000 or re.search(r"`|\$[\w({@*~^=+#]|#.*coding[:=]", code):
+        return False
+    try:
+        nodes = list(ast.walk(ast.parse(textwrap.dedent(code).strip())))
+    except Exception:  # Python 3.11 raises SystemError on some f-strings; an error that leaves check() lets the pipe pass, because the regex fallback knows only shells
+        return False
+    own = set()
+    for n in nodes:
+        if isinstance(n, ast.Import) and all(x.name in PYMODS and not x.asname for x in n.names):
+            own |= {x.name for x in n.names}
+        elif isinstance(n, ast.ImportFrom) and not n.level and all(x.name in PYMODS.get(n.module, ()) for x in n.names):
+            own |= {x.asname or x.name for x in n.names}
+        elif isinstance(n, (ast.Import, ast.ImportFrom, ast.ClassDef, ast.AsyncFunctionDef, getattr(ast, "Match", ()))):  # `case int(__class__=c)` names attributes as plain text
+            return False
+        elif isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load):
+            own.add(n.id)
+        elif isinstance(n, (ast.arg, ast.FunctionDef, ast.ExceptHandler)):
+            own.add(n.arg if isinstance(n, ast.arg) else n.name)
+    # `for exec in []: pass` binds nothing, so any other built-in is refused even when the code binds its name; `execfile` is Python 2's
+    names = (own | PYNAMES) - (set(dir(builtins)) - PYNAMES) - {"execfile"}
+    return all(n.id in names and not n.id.startswith("__") if isinstance(n, ast.Name) else
+               n.attr in PYATTRS or isinstance(n.value, ast.Name) and n.attr in PYMODS.get(n.value.id, ()) if isinstance(n, ast.Attribute) else True
+               for n in nodes)
 
 
-def _stdin_data(name, a):
-    """ALLOWLIST: piped fetch into an interpreter is data only for `python3 -m json.tool [--indent N] [--sort-keys] [--compact]` or `python3 [-I|-B|-s|-S|-u|-q]... -c CODE` where CODE is json-only (`json.load(sys.stdin)` / `json.loads(sys.stdin.read())`, optionally `d=...;`, then `print` of it or of `d` with literal indexing). Every other interpreter, flag or script stays denied (a denylist of code-running calls cannot be complete)."""
+JSONPIPE = (". Allowed pipes: `python3 -m json.tool [--indent N] [--sort-keys] [--compact]` and `python3 -c CODE` when CODE only reads and prints: json, sys, re, html, "
+            "collections and datetime, no `match`, no file, no `os` or `subprocess`; give a shell variable as an argument and read sys.argv")
+
+
+def _verbatim(code, raw):
+    """True when `code` stands in the command `raw` as one quoted word: `$'...'` pieces, a backslash-newline inside the quotes or a doubled backslash
+    at a line end make this guard read another text than the shell. A second copy anywhere in `raw` counts too: this stops mistakes, not a writer who
+    wants to run the download."""
+    return "\\\\\n" not in raw and any(w in raw for w in ("'" + code.replace("'", "'\\''") + "'", "'" + code.replace("'", "'\"'\"'") + "'",
+                                                          '"' + code.replace('"', '\\"') + '"', '"' + code.replace("\\", "\\\\").replace('"', '\\"') + '"'))
+
+
+def _stdin_data(name, a, raw):
+    """ALLOWLIST: piped fetch into an interpreter is data only for `python3 -m json.tool [--indent N] [--sort-keys] [--compact]` or `python3 [-I|-B|-s|-S|-u|-q]... -c CODE` where CODE is json-only, however it is quoted, or passes `_reads_only`. Every other interpreter, flag or script stays denied (a denylist of code-running calls cannot be complete)."""
     if re.fullmatch(r"python[\d.]*", name) is None:
         return False
     while a and a[0] in ("-I", "-B", "-s", "-S", "-u", "-q"):
@@ -1317,7 +1438,7 @@ def _stdin_data(name, a):
         while o and (o[0] in ("--sort-keys", "--compact") or (o[0] == "--indent" and o[1:2] and o[1].isdigit())):
             o = o[2:] if o[0] == "--indent" else o[1:]
         return not o
-    return len(a) == 2 and a[0] == "-c" and JSONONLY.fullmatch(a[1]) is not None
+    return len(a) > 1 and a[0] == "-c" and (JSONONLY.fullmatch(a[1]) is not None or _reads_only(a[1]) and _verbatim(a[1], raw))  # what follows CODE is its sys.argv: data
 
 
 def _clean_wt(path, cwd):
@@ -1355,7 +1476,7 @@ def _strip_triple(t):
     """Blank each real triple-quoted string literal, found by parsing `t` as Python (a `'''` inside another string is not one); unparsable text is left whole."""
     try:
         nodes = [n for n in ast.walk(ast.parse(t)) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
-    except (SyntaxError, ValueError, RecursionError):
+    except Exception:  # see _reads_only
         return t
     for seg in {ast.get_source_segment(t, n) or "" for n in nodes}:
         if seg[:3] in ("'''", '"""') or seg[1:4] in ("'''", '"""') and seg[:1].isalpha():
@@ -1429,7 +1550,7 @@ def _cmd(name, a, ph, depth=0, cwd="", genv=False):
             if t in ("-exec", "-execdir", "-ok", "-okdir"):
                 k = next((m for m in range(j + 1, len(a)) if a[m] in (";", "+", "\x01")), len(a))
                 sub = a[j + 1:k]
-                u = _unwrap(sub)[0]  # sudo/env/nice rm
+                u = unwrap(sub)[0]  # sudo/env/nice rm
                 simple = sub[u:u + 1] == ["rm"] and sub[-1:] == ["{}"] and all(x.startswith("-") for x in sub[u + 1:-1])
                 if u < len(sub) and os.path.basename(sub[u]) in ("rm", "shred") and not (sc or (tree and simple)):
                     return "find -exec rm. List with `find ... -print` first, then remove exact paths"
@@ -1821,61 +1942,13 @@ def _emitted(cmd, depth):
     return ""
 
 
-def _unwrap(seg):
-    """(index of argv0, xargs placeholders or None, nested command string or None) for one segment."""
-    i, ph, nested = 0, None, None
-    while i < len(seg):
-        b = os.path.basename(seg[i])
-        if re.match(r"\w+=", seg[i]) or b in KW:
-            i += 1
-        elif b in VAL:
-            vals = VAL[b]
-            if b == "xargs":
-                ph = ["{}", "%"]
-            i += 1
-            while i < len(seg) and seg[i].startswith("-"):
-                t = seg[i]
-                i += 1
-                if t == "--":
-                    break
-                if t.startswith("--"):
-                    if b == "xargs" and t.startswith("--replace"):
-                        ph.append(t.split("=", 1)[1] if "=" in t else "{}")
-                    elif b == "env" and t.startswith("--split-string="):
-                        nested = t.split("=", 1)[1]
-                    elif "=" not in t and t in LONGVAL:
-                        if b == "env" and t == "--split-string" and i < len(seg):
-                            nested = seg[i]
-                        i += 1
-                    continue
-                for k, ch in enumerate(t[1:], 1):
-                    if b == "xargs" and ch == "i":  # -i[REPL], optional joined value, default {}
-                        ph.append(t[k + 1:] or "{}")
-                        break
-                    if ch in vals:
-                        val = t[k + 1:] or (seg[i] if i < len(seg) else "")
-                        i += 0 if t[k + 1:] else 1
-                        if (b == "env" and ch == "S") or (b == "flock" and ch == "c"):
-                            nested = val
-                        if b == "xargs" and ch in "IJ":
-                            ph.append(val)
-                        break
-            if b in ("timeout", "flock") and i < len(seg):
-                i += 1  # the duration / lock file
-                if b == "flock" and seg[i:i + 1] == ["-c"]:
-                    nested, i = seg[i + 1] if i + 1 < len(seg) else "", i + 2
-        else:
-            break
-    return i, ph, nested
-
-
 def _head(prefix):
     """argv0 of the last command in `prefix` (text before a heredoc marker)."""
     try:
         toks = shlex.split(re.split(r"[;&|\n(]", prefix)[-1])
     except ValueError:
         return ""
-    i = _unwrap(toks)[0]
+    i = unwrap(toks)[0]
     return os.path.basename(toks[i]) if i < len(toks) else "sh" if any(os.path.basename(t) == "xargs" for t in toks) else ""  # bare xargs: judge the text as commands
 
 
@@ -1908,7 +1981,7 @@ def _remote(pre, body):
         toks = shlex.split(re.split(r"[;&|\n(]", pre)[-1])
     except ValueError:
         return ""
-    i = _unwrap(toks)[0]
+    i = unwrap(toks)[0]
     n, a = (os.path.basename(toks[i]), toks[i + 1:]) if i < len(toks) else ("", [])
     if n == "ssh":
         k = 0
@@ -2058,8 +2131,14 @@ def check(cmd, _depth=0, _ph=None):
         d = _nodata(cmd)  # a plain `cat >f`/`tee f`/`git commit -F -` heredoc body is data, not counted
         if len(d) > MAXCMD or d.count("\n") > MAXLINES:
             return f"command over {MAXCMD} characters or {MAXLINES} lines cannot be vetted (fail closed). Split it or run it yourself"
+    other = apart(cmd) if "\\\n" in cmd else cmd
+    if other != cmd:  # joining every backslash and line end hides the line after `# note \`: judge the shell's own reading as well
+        r = check(other, _depth, _ph)
+        if r:
+            return r
     if _sshsplit(cmd):
         return "sshd_config edits that turn off root login and password login can lock out every ssh user. Keep one login method on, or run the edits yourself with the `!` prefix"
+    raw = cmd
     cmd = PIDFILE.sub(_pidfile, cmd.replace("\\\n", ""))
     if _depth > MAXDEPTH:
         return _fallback(cmd)
@@ -2082,8 +2161,8 @@ def check(cmd, _depth=0, _ph=None):
         return "rm -r in scratch space after `ln -s` in the same command: the link may point at the host. Run the steps separately and `rm` the link itself (no trailing slash)"
     wr = {}  # file -> texts written to it; a later `sh FILE` / `./FILE` runs them
     for m in HEREDOC.finditer(cmd):  # a heredoc into a shell/interpreter is code; any other body is data
-        pre = cmd[cmd.rfind("\n", 0, m.start()) + 1:m.start()]
-        r = _feed(_head(pre), m.group(3)) or _remote(pre, m.group(3)) or (_feed("sh", m.group(3)) if re.search(r"\b(?:eval|(?:ba|z|da|k|a)?sh)\b[^\n]*(?:\$\(\s*cat\s*(?:\)|$)|`cat`)", pre) else "")  # eval "$(cat)" <<EOF
+        pre, body = cmd[cmd.rfind("\n", 0, m.start()) + 1:m.start()], m.group(3) if m.group(1) or cmd[m.start(2) - 1] == "\\" else _filled(m.group(3), True)
+        r = _feed(_head(pre), body) or _remote(pre, body) or (_feed("sh", body) if re.search(r"\b(?:eval|(?:ba|z|da|k|a)?sh)\b[^\n]*(?:\$\(\s*cat\s*(?:\)|$)|`cat`)", pre) else "")  # eval "$(cat)" <<EOF
         if r:
             return r
         if not m.group(1):  # an unquoted body expands `$(..)` and backticks: vet each substitution's text (to its quote-aware close, else to the end of the body)
@@ -2095,8 +2174,8 @@ def check(cmd, _depth=0, _ph=None):
                 if r:
                     return r
         for w in WROTE.findall(pre + m.group(0).split("\n", 1)[0]):
-            wr.setdefault(_np(w[0] or w[1]), []).append(m.group(3))
-    cmd = _nocomment(_data(HEREDOC.sub(lambda m: m.group(0).split("\n", 1)[0], cmd)))
+            wr.setdefault(_np(w[0] or w[1]), []).append(body)
+    cmd = _bgpid(_filled(nocomment(_data(HEREDOC.sub(lambda m: m.group(0).split("\n", 1)[0], cmd)))))
     if re.search(r">\(\s*(?:\S*/)?(?:bash|sh|zsh|dash|ash|ksh)\s*(?:-\w+\s*)*\)", cmd):
         return "text relayed into a shell by >(sh) cannot be vetted. Write it to a file, read it, then run it"
     r = _windel(cmd)
@@ -2118,10 +2197,14 @@ def check(cmd, _depth=0, _ph=None):
     r = _emitted(cmd, _depth)
     if r:
         return r
+    printed = False  # decoded text is only printed: a file written here must not be run by its name
     for m in itertools.islice(re.finditer(r"(?:^|[;&|\n]\s*)(\w{1,32})=\"?(?:\$\(|`)", cmd), 8):  # `x=$(printf 'rm\x20-rf\x20/'); $x`: a variable holding decoded text, then run as the command word
         body = _subbody(cmd[m.end():m.end() + 400], cmd[m.end() - 1] == "`")
-        if (DECODE.search(body) or re.match(r"\s*(?:printf|echo)\b[^\n]*\\", body)) and re.search(r"(?:^|[;&|\n({]|\bthen\b|\bdo\b)\s*\"?\$\{?" + m[1] + r"\b", cmd[m.end():]):
-            return "variable set from decoded or escaped text is run as the command. Write the command out, read it, then run it"
+        use = r"(?:^|[;&|\n({]|\bthen\b|\bdo\b)\s*\"?\$\{?" + m[1] + r"\b"
+        if (DECODE.search(body) or re.match(r"\s*(?:printf|echo)\b[^\n]*\\", body)) and re.search(use, cmd[m.end():]):
+            if re.search(use, _unprinted(cmd[m.start(1):])):  # from the name on, so that the quotes of `x="$(..)"` stay paired
+                return "variable set from decoded or escaped text is run as the command. Write the command out, read it, then run it"
+            printed = True
     if _decexec(cmd):
         return "eval/shell of a decoded base64/hex payload cannot be vetted. Decode to a file, read it, then run it"
     if (_depth < 1 or (_depth < 2 and len(cmd) < 20000)) and "=" in cmd and "$" in cmd:  # `x=rm; $x -rf /` (also inside `bash -c`): expand simple assignments and re-check; depth-capped so `a=$b; b=$a` ends
@@ -2140,7 +2223,7 @@ def check(cmd, _depth=0, _ph=None):
         return "padded command with variable use cannot be vetted. Shorten it and spell the command out"
     if DYNCMD.search(cmd):
         return "command word built from a variable or substitution with -rf/--hard. Spell the command out"
-    cmd = cmd.replace("\\;", "\x01")  # find's `\;` terminator must not split the segment: tokens keep \x01, find treats it like `;`
+    cmd = re.sub(r"(?<!\\)((?:\\\\)*)\\;", "\\1\x01", cmd)  # find's `\;` terminator must not split the segment: tokens keep \x01, find treats it like `;`
     try:
         lex = shlex.shlex(cmd, posix=True, punctuation_chars=";&|()<>\n")
         lex.whitespace, lex.whitespace_split = " \t\r", True
@@ -2194,7 +2277,7 @@ def check(cmd, _depth=0, _ph=None):
             continue
         if op != "|":
             fetch, feed, src, up, catf = False, None, False, [], None
-        i, ph, nested = _unwrap(seg)
+        i, ph, nested = unwrap(seg)
         ph = ph or _ph
         if i and i == len(seg) - 1 and re.search(r"\s", seg[i]) and any(os.path.basename(t) == "watch" for t in seg[:i]):
             nested = seg[i]  # watch 'rm -rf /x': one quoted command string
@@ -2241,6 +2324,8 @@ def check(cmd, _depth=0, _ph=None):
         if not r and wr:  # `sh FILE`, `source FILE`, `sh < FILE`, `./FILE`: run a file written earlier in this command
             ran = ([t for t in a if not t.startswith("-")][:1] + [ri[n] or ""]) if name in SHELLS + ("source", ".") else [seg[i]]
             r = next((x for f in ran for t in wr.get(_np(f), []) for x in [_feed("sh", t)] if x), "")
+            if not r and printed and any(_np(f) in wr for f in ran):
+                r = "file written with decoded or escaped text is run by its name. Read it first, then run it in a command of its own"
         if not r and name in SHELLS + ("source", ".") and "/dev/stdin" in a:
             r = "shell reading /dev/stdin cannot be vetted. Write it to a file, read it, then run it"
         if not r and op == "<(" and prev in SHELLS + ("source", "."):
@@ -2256,7 +2341,7 @@ def check(cmd, _depth=0, _ph=None):
             r = "tee of empty input truncates a key/credential or database file. Back it up and ask the owner"
         if not r and name == "crontab" and _cronin(a) and (ri[n] == "/dev/null" or (here is not None and not here.strip()) or (op == "|" and _empty(pseg))):
             r = "crontab fed empty input replaces the whole table with nothing, like `crontab -r`. Back up with `crontab -l > file`, then ask the owner"
-        if not r and op == "|" and fetch and (name in SHELLS or INTERP.match(name)) and not _stdin_data(name, a):
+        if not r and op == "|" and fetch and (name in SHELLS or INTERP.match(name)) and not _stdin_data(name, a, raw):
             r = "curl/wget piped to a shell/interpreter. Download, read it, then run it" + JSONPIPE
         if r:
             return r

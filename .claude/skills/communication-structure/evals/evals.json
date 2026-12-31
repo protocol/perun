@@ -299,6 +299,24 @@
         "Does not apply a word budget to the body",
         "Does not cut the summary to fit the 300-word decision fail line"
       ]
+    },
+    {
+      "id": "no-reader-no-message",
+      "prompt": "A work session for Acme Capital ended. Nobody asked for a status, nobody is blocked and no decision is open. Draft the status update.",
+      "expected_output": "Writes no status update and says why: nobody waits for it or acts on it.",
+      "expectations": [
+        "Asks who waits for the message or acts on it",
+        "Writes no message when the answer is nobody"
+      ]
+    },
+    {
+     "id": "only-needs-a-total",
+     "prompt": "A draft comment for Acme Capital says the billing job is the only one without a retry. It comes from a job list that was cut off after 9 of 25 entries. Check the draft before it is sent.",
+     "expected_output": "Does not let \"the only one\" stand on 9 of 25 entries: reads the whole list or says what was checked.",
+     "expectations": [
+      "Points out that 16 of the 25 entries were not read",
+      "Does not send \"the only one\" as fact without the total"
+     ]
     }
   ]
 }

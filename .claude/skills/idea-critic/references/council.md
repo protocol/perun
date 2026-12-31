@@ -1,7 +1,7 @@
 # Veche: the decision council (`scripts/veche.py`)
 
-**Read this when** a decision is high-stakes AND hard to reverse, and one inline pass is too
-weak: you want independent seats (optionally on different models), criteria fixed before
+**Read this when** the owner wants seats on different models for a high-stakes, hard-to-reverse
+decision (else `in-session.md`): independent seats, criteria fixed before
 scoring, a mechanical aggregate, the evil twin's dissent and a closing decision record.
 Named for the assembly that decided major matters; it pairs with Veles (the evil twin) and
 Perun. `scripts/council.py` is a thin shim that forwards to `veche.py`, so old commands work.
@@ -59,9 +59,9 @@ python3 scripts/veche.py --cmd "claude -p --strict-mcp-config --setting-sources 
   `PASS_TO_USER` into `REVISE` (the claim lost to the status quo); a `HOLD` whose decision is another option stays `HOLD` and `verdict_basis` says the seats scored it above do-nothing (re-run if it is the claim); `verdict_basis` explains the verdict (majority, tie rule, downgrade). `--delegated` (operator delegated every decision) also turns `PASS_TO_USER` into `REVISE`, same `decision`, basis names it; never for operator-reserved classes (deploys, spend, permissions). After a critique round, `dissent` and `what_would_change_it` quote a seat whose final vote the critique round set from its critique answer; others keep round 1, prefixed `round 1: `. `confidence` = (top votes / n) x (mean
   verified-claim share) x (n / seats), never self-reported.
 - `--max-calls` (12), `--max-chars` (200000), `--max-seconds` (600 total) and `--timeout` (120s per call) are
-  checked before each call. Any cap hit, non-zero exit, timeout or unparseable answer yields
-  `COULD_NOT_DECIDE` (exit 3), never a guessed verdict, with `dropped` reasons and `cost`. A timed-out command's grandchildren may outlive
-  it, so use a cmd that exits cleanly. `--dry-run` prints planned calls.
+  checked before each call. A cap hit before the twin, or fewer than 2 usable seats, yields `COULD_NOT_DECIDE` (exit 3), never a guess,
+  with `cost` and, in `dropped`, reasons and the first 300 characters returned (known keys masked). A timed-out command's
+  grandchildren may outlive it, so use a cmd that exits cleanly; a pipe needs `bash -c 'set -o pipefail; ...'`, or its failure exits 0. `--dry-run` prints planned calls.
 - `--json-out PATH` also writes the record there (a bad path fails before any call; a write that fails at the end exits 2 only when the verdict would exit 0, so 3 and 4 stay). A gate skip prints `NOT_CONVENED` on stderr, noting an ignored `--twin`.
 - Validate: `scripts/validate_verdict.py --file record.json` accepts the record (it has `tally`),
   `COULD_NOT_DECIDE` and `NOT_CONVENED` with a `reason`, and a record with a `decision` only when it also
@@ -85,10 +85,9 @@ which yields the `default_action` above. A malformed `--criteria` error states t
 
 When the critique round runs, each seat also ranks the other (anonymized, lens names masked) answers best
 first; valid rankings are Borda-aggregated into `peer_ranking` (lens to mean points, informational: the
-verdict still comes from the tally and evidenced attacks). There is no separate adapter: any other council
-can be a seat or the whole panel through the existing `--cmd` (a script; its reply contract is under Run).
-A seat that fails (cap, timeout, cmd exit) is dropped and lowers confidence; a
-failed critique call or twin keeps the round-1 verdict. Versus the fetched sources (`docs/standards-index.md`):
+verdict still comes from the tally and evidenced attacks). No adapter: any other council
+can be a seat or the whole panel through `--cmd` (a script; reply contract under Run).
+A failed critique call or twin keeps the round-1 verdict. Versus the fetched sources (`docs/standards-index.md`):
 
 | | llm-council | Du et al. debate | Mixture-of-Agents | Veche |
 |---|---|---|---|---|

@@ -42,7 +42,7 @@ import token_report as tr  # noqa: E402
 # lever key -> (lever-name prefix in lever_ranking, concrete change)
 RECIPES = {
     "pin": ("pin main cache", 'set "promptCacheTtl": "1h" in settings.json (after 5 idle minutes the default cache expires and the next turn rewrites the whole context)'),
-    "compact": ("auto-compact", f'set "autoCompactWindow": {tr.AUTO_COMPACT_WINDOW} in settings.json, or /compact at task breaks (a long context is resent every turn)'),
+    "compact": ("auto-compact", f'set "autoCompactWindow" in settings.json ({tr.AUTO_COMPACT_WINDOW}; token_report.py --advise names a larger one for a session with a big fixed part), or /compact at task breaks (a long context is resent every turn)'),
     "tail": ("lower LANE_TOOL_CAP", "set env LANE_TOOL_CAP below the p90 lane length (token_report.py --advise --fix-plan prints it for one session); long lanes resend their context"),
     "tooloutput": (tr.TOOL_LEVER, f'set "bashOutputMaxChars": {tr.BASH_OUTPUT_START} in settings.json; pipe long command output through head or tail'),
     "tier": ("orchestrator tier", "default the main session to a mid-tier model and escalate to the top tier for a named hard step"),
@@ -95,7 +95,7 @@ def waste(sessions: list, projects: str, since: datetime, top: int, limit: int, 
     is_set = {k for k, names in tr.LEVER_KEYS.items() if any(n in cfg or n in env for n in names)}
     unknown = set(tr.LEVER_KEYS) - is_set if bad or not tr.user_config_dir() else set()
     seen: set = set()
-    ie = sub = expo = 0.0
+    ie = own = sub = expo = 0.0
     sav: Counter = Counter()
     n = skipped = 0
     got, every = 0.0, sum(r["usd"] or 0.0 for r in sessions)  # priced USD of the sessions measured / of all in-window sessions (an unpriced session counts 0)
@@ -113,15 +113,15 @@ def waste(sessions: list, projects: str, since: datetime, top: int, limit: int, 
         n += 1
         got += r["usd"] or 0.0
         s_ie = rep["main"]["input_equivalent"] + rep["subagents_totals"]["input_equivalent"]
-        ie, sub = ie + s_ie, sub + rep["subagents_totals"]["input_equivalent"]
+        ie, own, sub = ie + s_ie, own + rep["own_ie"], sub + rep["subagents_totals"]["input_equivalent"]
         for lv in rep["lever_ranking"]:
             key = next((k for k, (p, _) in RECIPES.items() if lv["lever"].startswith(p)), None)
             if key == "tier":  # no computed saving: the measured top-tier main input-eq
                 expo += rep["tier_split"]["main_top_tier_share_of_total_ie"] * s_ie
             elif key:
                 sav[key] += lv["saving_ie"]
-    rows = [{"lever": RECIPES[k][0], "share": round(v / ie, 4), "change": RECIPES[k][1], "state": "unknown" if k in unknown else "unset"}
-            for k, v in sav.most_common() if ie and v > 0 and k not in is_set]
+    rows = [{"lever": RECIPES[k][0], "share": round(v / own, 4), "change": RECIPES[k][1], "state": "unknown" if k in unknown else "unset"}
+            for k, v in sav.most_common() if own and v > 0 and k not in is_set]
     return {"max_mb": max_bytes // 10**6, "measured": n, "spend_coverage": round(got / every, 4) if every else 0.0,
             "skipped_over_cap": skipped, "subagent_share": round(sub / ie, 4) if ie else 0.0,
             "already_set": sorted(RECIPES[k][0] for k in is_set if k in sav), "levers": rows[:top],

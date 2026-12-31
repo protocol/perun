@@ -74,9 +74,9 @@ above, because a plugin install keeps these files in its own folder. Rows marked
 | Audit a whole repository | `run a deep code review FULL` | A ranked report that also names what was not checked |
 | Audit the security of a whole repository | `run a deep code review: security audit of this whole project (FULL scope)` | Findings, every route, and a table of what was checked and what was not. In a blind test on six small practice projects Perun found [150 of 156 planted flaws](bench/g6-data-api/ledger.jsonl); no plain prompt ran beside it. With only Perun's entry text loaded, another test found [no more flaws](perun-vs-rivals.md#h16-whole-repository-security-audit-blind-2026-12-23-exploratory-not-preregistered-not-a-win) than a plain review |
 | Review every pull request on GitHub | [set up the workflow](for-fleets.md#what---with-gates-writes) | One plain Claude review comment per pull request (the skill's checks are not loaded); it never blocks a merge |
-| Run the scanners without an agent | `bash .claude/skills/deep-code-review/scripts/review_checks.sh --repo . --full` | Findings of every installed scanner; missing scanners are named. Perun's own unchanged skill files are left out and counted in one `own-files` row. Without that row (a copy that came with a clone or a worktree has no install record), rows under `.claude/skills/` can be about Perun's own files too. Looks up dependency names online unless `REVIEW_OFFLINE=1` is set |
+| Run the scanners without an agent | `bash .claude/skills/deep-code-review/scripts/review_checks.sh --repo . --full` | Findings of every installed scanner; missing scanners are named. One `review-scope` row names code that was left out (folders such as `build/`, the scripts in `.vue`, `.svelte` and `.astro` files, submodules), where findings may be missing. Perun's own unchanged skill files are left out and counted in one `own-files` row. Without that row (a copy that came with a clone or a worktree has no install record), rows under `.claude/skills/` can be about Perun's own files too. Looks up dependency names online unless `REVIEW_OFFLINE=1` is set |
 | Check dependencies for known holes | `bash .claude/skills/deep-code-review/scripts/supply_chain_check.sh --online .` | One result per check; a missing tool counts as incomplete. `--online` sends package names and versions to api.osv.dev |
-| See which routes have no sign-in check | `python3 -I .claude/skills/deep-code-review/scripts/route_auth_map.py .` | One line per route with the check it found; routes that rest on one middleware, wrapper or guard share a line (`--each` lists them one by one) |
+| See which routes have no sign-in check | `python3 -I .claude/skills/deep-code-review/scripts/route_auth_map.py .` | One line per route with the check it found; routes that rest on one middleware, wrapper or guard share a line (`--each` lists them one by one). A guard of your own that the check does not know: read it, then import it as `requireAuth` (`import { apiGuard as requireAuth }`); the row goes, and this command shows it again when the call is removed (a recurring sweep that named it before can stay silent). The check sees the call, not its answer: a handler that drops the answer, or asks after the write, gets no row. A `route-auth-ok` comment on the route's line or the line above hides the row for good, even after the guard is gone |
 | Check a GitHub repository's settings | `python3 .claude/skills/agentic-delivery/scripts/repo_settings_audit.py OWNER/NAME` (delivery) | One row per weak setting; some need an administrator's token |
 | Attack a plan before you decide | `/perun:critic "<plan>"` (plugin) | HOLD, REVISE or pass, with reasons |
 | Build a change with the checks included | `/perun:deliver "<change>"` (plugin) | A tested, reviewed change; push and merge wait for your approval |
@@ -110,6 +110,20 @@ a `code-review/` folder. To compare a later run with this one, save the report a
 add to the next request: `say for each finding in <saved report> whether it is
 fixed, still open or not checked again`. A worked example:
 [`example-review-report.md`](example-review-report.md).
+
+**When it matters, audit twice.** One audit does not name every fault. At the end
+of the first audit, ask it to save the full report outside the repository, for
+example as `~/audits/report-1.md`. Keep it out of `code-review/`: an audit loads
+the report it finds there, so the second one would not be independent. Run the
+second audit in a new session, ask it to save `~/audits/report-2.md`, then ask:
+`join the findings of ~/audits/report-1.md and ~/audits/report-2.md: one row per
+fault, the higher rating, and check each row again in the code`.
+
+We recorded 24 audits of six public projects, four for each project. Of every 100
+faults that the four named together, one audit named 89, two named 95 and three
+named 98, at any rating, even as a lead. Named as Medium or higher: 73, 88 and
+95. Faults that all four missed are not in this count. Wrong findings add up as well, which is why
+each row is checked again, and the second audit costs as much as the first.
 
 **Audit many repositories:** start with the [org repo inventory](../.claude/skills/deep-code-review/references/tool-hub.md#org-repo-inventory-own-script-not-run-by-review_checkssh);
 the batch audit is described in the same section. For private repositories it reads
@@ -163,17 +177,17 @@ steps live; the README links here):
    the home directory first (`~`, for a user-global install), then the project root.
    It replays the install flags recorded for that target. Open sessions pick up the
    new skills and hooks without a restart; only a model change waits for the next session.
-3. Plugin install: `claude plugin update perun@perun`; a new session loads the updated plugin.
+3. Plugin install: `claude plugin update perun@perun`; a new session loads the updated plugin. Nothing updates the plugin by itself until you turn auto-update on for the `perun` marketplace in `/plugin`.
 
 <details>
 <summary>How automatic updates work: cooldown, when they cannot reach an install, one copy per install</summary>
 
-**Update:** with the operating layer (the default for `--with-delivery` and
+**Update (script installs):** with the operating layer (the default for `--with-delivery` and
 `--full`), updates are automatic. A SessionStart/UserPromptSubmit hook checks the
 newest `vX.Y.Z` tag on the remote you installed from, at most once every 6 hours (a user-global install is checked too, see below),
 in the background, and re-applies your recorded install flags from it with
 `scripts/update-installed.sh`. Your existing settings win and backups are written.
-It skips while a merge or train lock exists or you edited a Perun-managed file,
+It skips while a merge or train lock exists or you edited one of Perun's skill files,
 and appends one line per run to `~/.cache/perun/auto-update.log`. Open sessions
 pick up the new skills and hooks without a restart; only a model change waits for
 the next session. Turn it off with `"auto_update": "off"` in `.perun/policy.json`
@@ -192,7 +206,7 @@ at or above the target; a global install reads `~/.perun/policy.json`); `0` appl
 **When auto-update cannot reach an install.** Two cases need you, and
 `python3 scripts/perun_doctor.py` reports both. (1) A user-global install at
 `~/.claude/skills` auto-updates after the cooldown unless auto_update is off in the opened project's policy or in `~/.perun/policy.json`
-(default on), and only when `~/.claude` has the install marker `.perun-install.json`; without it, it stays manual. The doctor's
+(default on), and only when `~/.claude` has the install marker `.perun-install.json`; without it, it stays manual. It is checked only when a session starts in the home folder or in a project with its own Perun install that has not turned updates off, so if you work only in projects without one, update it by hand. The doctor's
 "global copy" and "newest release" rows print the command to run, and the latter shows
 the updater's last log line (its skip reason). Global and non-git targets skip the git and
 repo checks. (2) If the permission classifier denies the updater ("Code from External"),

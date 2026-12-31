@@ -193,13 +193,15 @@ class AutoUpdatePrTests(unittest.TestCase):
 
     def test_pr_step_logs_and_never_raises(self):
         sh("git", "remote", "remove", "origin", cwd=self.proj)
+        (self.proj / ".perun").mkdir()
+        (self.proj / ".perun/policy.json").write_text('{"auto_update_pr": "on"}')
         au.pr_step(self.proj)
         self.assertIn("pr skip: fetch origin failed", (au.cache() / "auto-update.log").read_text())
 
     def test_warn_when_committed_behind(self):
         w = au.behind_warn(self.proj)
-        self.assertEqual(w, "WARN: committed Perun v1.0.0 < installed v1.1.0: lanes in other worktrees run old skills; "
-                            "open/merge the perun/update PR")
+        self.assertEqual(w, "WARN: committed Perun v1.0.0 < installed v1.1.0: lanes in other worktrees run old skills (tell "
+                            'the user: they can commit the updated files, or set "auto_update_pr" to "on" in .perun/policy.json; do not commit, push or open a pull request for it unless they ask)')
         self.assertEqual(session_brief.committed_line(self.proj), w)
         out = subprocess.run([sys.executable, str(AD / "operating_selfcheck.py"), "--project", str(self.proj),
                               "--settings", str(self.proj / "none.json")], capture_output=True, text=True).stdout

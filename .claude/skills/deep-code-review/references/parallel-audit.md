@@ -20,7 +20,7 @@ SHA). Resolve the **full object ID before fan-out**. A missing or mistyped reque
 SHA is a hard scope failure: do not silently substitute the checked-out commit or
 a unique-looking prefix and call the result exact. Correct the packet and rerun
 the exact-scope unit; use abbreviated SHAs only for display after pinning the full
-ID. Units read via `git show $START_SHA:path` / files in that worktree — never
+ID. Units use `git show "${START_SHA}:path"` / files in that worktree — never
 "whatever is checked out now." A live tree another agent is editing will otherwise
 produce disagreeing `file:line` citations and findings about code that does not
 exist on the reviewed ref. If the harness cannot isolate a worktree, the lead

@@ -740,8 +740,10 @@ def fetch_bundle(repo, bundle, n_runs, workflow=None, token=None, opener=None):
     except RateLimited as e:
         bundle["limits"].append("GitHub API rate limit exhausted; refills at epoch %s. Re-run with the same --data "
                                 "file to resume (set GH_TOKEN to lift the limit)." % e.reset)
-    except (urllib.error.URLError, OSError, ValueError) as e:
-        bundle["limits"].append("GitHub API unreachable or cut short: %s. Re-run with the same --data file to resume." % e)
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as e:
+        why = getattr(e, "reason", e.__cause__)  # the class only: the words can quote the token or a proxy with its sign-in
+        why = "HTTP %s" % e.code if isinstance(e, urllib.error.HTTPError) else (re.match(r"Tunnel connection failed: \d+", str(why)) or [type(why if isinstance(why, Exception) else e).__name__])[0]
+        bundle["limits"].append("GitHub API unreachable or cut short: %s. Re-run with the same --data file to resume." % why)
     return bundle
 
 
@@ -1563,7 +1565,7 @@ def cmd_profile(args):
             die("pipeline_profile: unreadable bundle %s" % args.data)
     if repo and not args.offline:
         bundle = fetch_bundle(repo, bundle, args.runs, args.workflow,
-                              os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"))
+                              (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip())
         if args.data:
             save_json(args.data, bundle)
     elif not bundle:

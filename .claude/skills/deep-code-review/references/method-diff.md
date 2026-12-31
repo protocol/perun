@@ -1,4 +1,4 @@
-Read this when the review scope is a `DIFF` or `FILE` (a large or blast-radius-flagged DIFF, a fix that is itself the review target). Split verbatim from `method.md` Phase 2 and Phase 4; the phases every review runs stay there.
+Read this when the review scope is a `DIFF` or `FILE` (a large or blast-radius-flagged DIFF, a fix that is itself the review target).
 
 # Review method: DIFF and fix lenses
 
@@ -35,6 +35,7 @@ the number claimed; a delta of **zero on an "add"** means the new text was splic
 existing item and silently **replaced** it (two items fused into one), and the mirror case
 falsifies a claimed removal. The bytes stay valid, so lint, format, and checksums pass over the
 fusion — only the count delta or a human read catches it (this review's own worked near-miss).
+A PR text says "once" or "at start"? Name the line that ensures it, or call it unproven.
 
 **Sweep-scope issue → enumerate the target set, diff it against the files touched.** When an issue's
 scope is a sweep ("every page", "all mentions", "each handler"), do not accept "closes #N" on the

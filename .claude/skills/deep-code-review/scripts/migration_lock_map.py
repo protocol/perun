@@ -9,7 +9,7 @@ Rows are `file<TAB>line<TAB>rule<TAB>message`; stderr gets one summary line. Rul
 - `sql-constraint-validating`: `ADD [CONSTRAINT n] FOREIGN KEY|CHECK` without `NOT VALID`;
 - `sql-set-not-null`: `ALTER COLUMN c SET NOT NULL`;
 - `sql-alter-column-type`: `ALTER COLUMN c [SET DATA] TYPE`.
-Only `.sql` files whose path contains `migrat` are read; `down`/`rollback`/`revert` files are skipped. A file that sets `lock_timeout` is skipped (the lock wait is already bounded by design). A row is a lead, never a finding: a small table makes the lock brief, and a runner that cannot split a file may make the fix a larger change. SILENCE IS NOT PROOF of a safe migration.
+Only `.sql` files whose path contains `migrat` are read; `down`/`rollback`/`revert` files are skipped. Files under a folder named `mysql`, `mariadb`, `sqlite` or `sqlite3` (whole name, any case, inside DIR) are left out and counted in the summary line; known miss: PostgreSQL files kept in a folder called `mysql`. A file that sets `lock_timeout` is skipped (the lock wait is already bounded by design). A row is a lead, never a finding: a small table makes the lock brief, and a runner that cannot split a file may make the fix a larger change. SILENCE IS NOT PROOF of a safe migration.
 --collapse-old (the hub's --full): when more than 3 rows sit in files that no commit dated in the last 90 days touches, they become one
 `sql-old-migration-summary` row with the count and that date (REVIEW_FIXTURE_ROWS=all keeps every row). A shallow copy, no git,
 a git error, an unreadable commit date, an untracked file or an uncommitted edit keeps the rows.
@@ -30,6 +30,7 @@ CONSTRAINT = re.compile(r"\bADD\s+(?:CONSTRAINT\s+\S+\s+)?(?:FOREIGN\s+KEY|CHECK
 NOTNULL = re.compile(r"\bALTER\s+(?:COLUMN\s+)?\S+\s+SET\s+NOT\s+NULL\b", re.I)
 RETYPE = re.compile(r"\bALTER\s+(?:COLUMN\s+)?\S+\s+(?:SET\s+DATA\s+)?TYPE\b", re.I)
 SKIPFILE = re.compile(r"(?:^|[/_.-])(?:down|rollback|revert)(?:[/_.-]|$)", re.I)
+OTHER_DB = {"mysql", "mariadb", "sqlite", "sqlite3"}
 
 
 def blank(t):
@@ -39,7 +40,8 @@ def blank(t):
 
 
 def files(root):
-    out = []
+    """(sorted paths of the migration files to read, number left out because a folder in the path is named for another database)."""
+    out, left = [], []
     for dp, dn, fn in os.walk(root):
         dn[:] = [d for d in dn if d not in PRUNE]
         d = os.path.relpath(dp, root).replace(os.sep, "/")
@@ -48,8 +50,10 @@ def files(root):
             if not f.endswith(".sql") or "migrat" not in rel.lower() or SKIPFILE.search(rel): continue
             try: st = os.lstat(os.path.join(dp, f))
             except OSError: continue
-            if stat.S_ISREG(st.st_mode) and st.st_size <= MAX_BYTES: out.append(rel)
-    return sorted(out)
+            if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_BYTES: continue
+            if OTHER_DB.intersection(rel.lower().split("/")[:-1]): left.append(rel)
+            else: out.append(rel)
+    return sorted(out), left
 
 
 def scan(docs):
@@ -116,14 +120,18 @@ def main(argv):
     if len(argv) != 2 or not os.path.isdir(argv[1]):
         print("usage: migration_lock_map.py [--collapse-old] DIR", file=sys.stderr); return 2
     root, docs = argv[1], []
-    for rel in files(root):
+    names, left = files(root)
+    for rel in names:
         t = read(root, rel)
         if t is not None: docs.append((rel, t))
     rows = scan(docs)
     shown = collapse(rows, old_files(root)) if old and rows and os.environ.get("REVIEW_FIXTURE_ROWS", "").lower() not in ("all", "1", "true") else rows
+    homes = [re.match(r"(?i)(?:[^/]+/)*?(?:%s)(?=/)" % "|".join(OTHER_DB), p).group() for p in left]  # the folder that carries the name
+    shown = shown + [(d, 0, "not-checked", "%d migration file(s) not read: in a folder named for MySQL or SQLite" % homes.count(d)) for d in sorted(set(homes))]
     shown = [(a if a == "." else relpath(os.path.join(root, a), root), b, c, d) for a, b, c, d in shown]
     for r in shown: print("%s\t%d\t%s\t%s" % r)
-    print("migration-lock: %d files, %d leads; silence is not proof of a safe migration" % (len(docs), len(rows)) if docs else "migration-lock: no migration files", file=sys.stderr)
+    out = ", %d files left out (MySQL or SQLite folder)" % len(left) if left else ""
+    print("migration-lock: %d files, %d leads%s; silence is not proof of a safe migration" % (len(docs), len(rows), out) if docs or left else "migration-lock: no migration files", file=sys.stderr)
     return 0
 
 

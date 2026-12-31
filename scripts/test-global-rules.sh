@@ -8,6 +8,7 @@ SC="$ROOT/.claude/skills/agentic-delivery/scripts"
 TPL="$ROOT/.claude/skills/agentic-delivery/templates"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/dcr-test-global-rules.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
+unset CLAUDE_CONFIG_DIR  # install.sh writes into it: never the machine's real one
 pass=0 total=0
 ok() { total=$((total + 1)); if [ "$1" -eq 0 ]; then pass=$((pass + 1)); echo "PASS  $2"; else echo "FAIL  $2"; fi; }
 
@@ -61,6 +62,50 @@ rm -f "$S"
 printf 'not json' > "$S"
 HOME="$H" bash "$ROOT/install.sh" --global-rules >/dev/null 2>&1; rc=$?
 [ "$rc" -ne 0 ] && [ "$(cat "$S")" = "not json" ]; ok $? "unparseable settings: fails, file untouched"
+
+# --global-guards: three hooks that run from the home install, in any project
+G="$WORK/guards"; GS="$G/.claude/settings.json"; GH="$G/.claude/skills/agentic-delivery/scripts"; mkdir -p "$GH"
+printf '{"model":"sonnet","hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"echo mine"}]}]}}\n' > "$GS"; mine="$(cat "$GS")"
+out="$(HOME="$G" bash "$ROOT/install.sh" --global-guards 2>&1)"; [ $? -eq 1 ] && [ "$(cat "$GS")" = "$mine" ] && [[ "$out" == *"--with-delivery ~"* ]]; ok $? "global guards: without a home install refused, settings untouched"
+cp "$SC"/{destructive_guard,destructive_guard_core,shell_text,bypass_guard,privacy_guard,comms_guard}.py "$GH/"
+echo '# older' >> "$GH/bypass_guard.py"
+HOME="$G" bash "$ROOT/install.sh" --global-guards >/dev/null 2>&1; [ $? -eq 1 ] && [ "$(cat "$GS")" = "$mine" ]; ok $? "global guards: another version in the home folder is refused"
+cp "$SC/bypass_guard.py" "$GH/"
+for o in --dry-run --recommend; do HOME="$G" bash "$ROOT/install.sh" "$o" --global-guards --global-rules >/dev/null 2>&1; done
+[ "$(cat "$GS")" = "$mine" ] && [ ! -e "$G/.claude/perun-rules" ]; ok $? "global guards and rules: --dry-run and --recommend write nothing"
+HOME="$G" bash "$ROOT/install.sh" --global-guards --global-rules >/dev/null 2>&1; ok $? "global guards and rules together: exit 0"
+jq -e '.model == "sonnet" and ([.hooks.PreToolUse[].hooks[].command] | (map(select(endswith("for every project"))) | length == 3) and any(. == "echo mine"))' "$GS" >/dev/null; ok $? "global guards: three hooks added, the user's own kept"
+[ "$(cat "$GS".bak.* | head -1)" = "$mine" ]; ok $? "global guards: the oldest backup is the user's file"
+before="$(cat "$GS")"; HOME="$G" bash "$ROOT/install.sh" --global-guards >/dev/null 2>&1; [ "$(cat "$GS")" = "$before" ]; ok $? "global guards: a second run changes nothing"
+# run the three lines as the host does, in a project without Perun; the commands are only text
+mkdir -p "$WORK/shop"; hooks() { local c rc=0; while IFS= read -r c; do jq -cn --arg c "$1" --arg d "$WORK/shop" '{tool_name:"Bash",cwd:$d,tool_input:{command:$c}}' | (cd "$WORK/shop" && HOME="$G" CLAUDE_PROJECT_DIR="$WORK/shop" sh -c "$c" >/dev/null 2>&1) || rc=$?; done < <(jq -r '.hooks.PreToolUse[].hooks[].command | select(endswith("for every project"))' "$GS"); return $rc; }
+hooks 'git commit --no-verify -m x'; [ $? -eq 2 ]; ok $? "global guards: a skipped git hook is refused in a project without Perun"
+hooks 'rm -rf ~'; [ $? -eq 2 ]; ok $? "global guards: a deletion of the home folder is refused there"
+hooks 'git add src/approvals/index.ts && npm test' && [ -z "$(ls -A "$WORK/shop")" ]; ok $? "global guards: everyday work passes and nothing is written into the project"
+git -C "$WORK/shop" init -q; echo 'Acme Capital' > "$WORK/shop/.banlist.txt"; hooks 'gh issue comment 1 --body "Call Acme Capital today"'; [ $? -eq 2 ]; ok $? "global guards: a GitHub text on the project's banlist is refused"
+CC="$WORK/cc"; HOME="$G" CLAUDE_CONFIG_DIR="$CC" bash "$ROOT/install.sh" --global-guards >/dev/null 2>&1; jq -e '.hooks.PreToolUse | length == 3' "$CC/settings.json" >/dev/null; ok $? "global guards: with CLAUDE_CONFIG_DIR they go to the settings that Claude Code reads"
+printf '{ broken' > "$CC/settings.json"; ! HOME="$G" CLAUDE_CONFIG_DIR="$CC" bash "$ROOT/install.sh" --global-guards >/dev/null 2>&1 && [ "$(cat "$CC/settings.json")" = "{ broken" ]; ok $? "global guards: a settings file that is not JSON is left as it is"
+# undo: an edited guard file that stays would refuse every command, and the next home install would switch the three hooks on again
+U="$WORK/undo"; US="$U/.claude/settings.json"; mkdir -p "$U/.claude"; un() { HOME="$U" python3 "$ROOT/scripts/perun_uninstall.py" "$U" "$@" 2>&1; }
+printf '{"model":"opus","hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"echo \\u017c"}]}]}}\n' > "$US"; chmod 600 "$US"; want="$(jq -S . "$US")"
+HOME="$U" DCR_NO_PROBE=1 bash "$ROOT/install.sh" --with-delivery "$U" >/dev/null 2>&1; HOME="$U" bash "$ROOT/install.sh" --global-guards >/dev/null 2>&1; n="$(grep -c 'for every project"$' "$US")"
+echo '# my note' >> "$U/.claude/skills/agentic-delivery/scripts/destructive_guard.py"
+mv "$US" "$WORK/dot.json"; ln -s "$WORK/dot.json" "$US"; [[ "$n" = 3 && "$(un)" == *'settings.json: kept: symlink in path'* ]]; ok $? "global guards: the uninstaller leaves a linked settings file alone and says so"
+mv "$WORK/dot.json" "$US"; un --apply >/dev/null; [ "$n" = 3 ] && [ "$(jq -S . "$US")" = "$want" ] && [[ "$(ls -l "$US")" == -rw-------* ]]; ok $? "global guards: the uninstaller takes the three hooks out, keeps the user's own and the file mode"
+OW="$WORK/own"; mkdir -p "$OW"; printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"python3 \\"$CLAUDE_PROJECT_DIR/destructive_guard.py\\""}]}]}}\n' > "$OW/settings.json"
+HOME="$G" CLAUDE_CONFIG_DIR="$OW" bash "$ROOT/install.sh" --global-guards >/dev/null 2>&1; jq -e '[.hooks.PreToolUse[].hooks[].command | select(endswith("for every project"))] | length == 3' "$OW/settings.json" >/dev/null; ok $? "global guards: a user line for one project does not replace the guard for every project"
+jq -r '.hooks.PreToolUse[].hooks[].command | select(contains("bypass_guard"))' "$GS" > "$WORK/bp"
+said="$(jq -cn '{tool_name:"Bash",tool_input:{command:"git commit --no-verify -m x"}}' | HOME="$G" sh "$WORK/bp" 2>&1)"; [[ "$said" == *"Perun guards for every project. An agent must not switch them off."*"$G/.claude/settings.json"* ]]; ok $? "global guards: a refusal says where it comes from, and only the person is told how to switch it off"
+D="$WORK/doc"; mkdir -p "$D/.claude"; cp -R "$G/.claude/skills" "$D/.claude/"; HOME="$D" bash "$ROOT/install.sh" --global-guards >/dev/null 2>&1
+[[ "$(HOME="$D" DCR_NO_PROBE=1 python3 "$ROOT/scripts/perun_doctor.py" "$D" 2>/dev/null)" == *"OK    hook files exist"* ]]; ok $? "global guards: the doctor finds every file that the three hooks name"
+printf ' \n' > "$CC/settings.json"; HOME="$G" CLAUDE_CONFIG_DIR="$CC" bash "$ROOT/install.sh" --global-guards >/dev/null 2>&1; jq -e '.hooks.PreToolUse | length == 3' "$CC/settings.json" >/dev/null; ok $? "global guards: a settings file with only a blank line gets the hooks"
+out="$(HOME="$G" CLAUDE_CONFIG_DIR="$CC" bash "$ROOT/install.sh" --global-guards 2>&1)"; [[ "$out" == *"already installed"*"destructive_guard.py (lost files"* && "$out" != *"The backup is"* ]]; ok $? "global guards: a second run speaks of no backup"
+# a disk that fills while the settings are written: cat stops after 100 bytes
+mkdir -p "$WORK/bin"; printf '#!/bin/sh\ncase "$1" in *perun-gr*) head -c 100 "$1"; exit 1;; esac\nexec /bin/cat "$@"\n' > "$WORK/bin/cat"; chmod +x "$WORK/bin/cat"
+printf '%s\n' "$mine" > "$CC/settings.json"; out="$(HOME="$G" CLAUDE_CONFIG_DIR="$CC" PATH="$WORK/bin:$PATH" bash "$ROOT/install.sh" --global-guards 2>&1)"; [ $? -eq 1 ] && [ "$(/bin/cat "$CC/settings.json")" = "$mine" ] && [[ "$out" == *"left unchanged"* && "$(ls "$CC")" != *settings.json.[0-9]* ]]; ok $? "global guards: a write that breaks off leaves the settings whole"
+# a project cannot put its own module into the guards: an empty entry in PYTHONPATH is the current folder
+echo 'raise SystemExit(1)' > "$WORK/shop/shlex.py"; (export PYTHONPATH=":lib"; hooks 'ls') && ! (export PYTHONPATH=":lib"; hooks 'git commit --no-verify -m x'); ok $? "global guards: PYTHONPATH and a file of the project do not change them"
+mv "$GH" "$GH.gone"; hooks 'git commit --no-verify -m x'; ok $? "global guards: without the home install the hooks step aside"
 
 echo "Tests: $pass/$total"
 [ "$pass" -eq "$total" ]

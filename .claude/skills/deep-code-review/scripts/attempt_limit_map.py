@@ -206,10 +206,10 @@ def declend(lines, ln, py):
     return len(lines)
 
 
-def units(root, texts, innermost=False):
+def units(root, texts, innermost=False, scanned=None):
     """{file: [(line, end, methods, route)]} of every handler under root, sorted by line: the route_auth_map inventory (JS/TS, Python, Go, Spring, Django, PHP), where a Go registration, a Django
     `path(route, view)` and a Next `export const GET = handler` re-export are followed to the function they name (the unit is that function's first line), and `end` is the last line of
-    the handler. texts is filled with the masked text of every file read (comments blanked, strings kept). A Go registration `HandleFunc(p, wrap(h))` follows `wrap`'s definition unless innermost is set, which follows `h`."""
+    the handler. texts is filled with the masked text of every file read (comments blanked, strings kept). A Go registration `HandleFunc(p, wrap(h))` follows `wrap`'s definition unless innermost is set, which follows `h`. scanned: a route_auth_map scan(root) result the caller already has."""
     def T(rel):
         if rel not in texts:
             raw = read(root, rel)
@@ -219,11 +219,19 @@ def units(root, texts, innermost=False):
     for dp, dn, fn in os.walk(root):
         dn[:] = [d for d in dn if d not in PRUNE]
         files += [os.path.relpath(os.path.join(dp, f), root).replace(os.sep, "/") for f in fn if f.endswith((".go", ".java", ".kt", ".php")) and not NOTSRC.search(f)]
-    def find(rx, near):
-        """(file, 1-based line) of the first line matching rx in a file of the same kind, files beside `near` first."""
-        for f in sorted((f for f in files if f.endswith(".go" if near.endswith(".go") else ".py")), key=lambda f: f.rpartition("/")[0] != near.rpartition("/")[0]):
+    order = {}  # (kind, folder) -> the files of that kind, those in the folder first
+    decls = {}  # file -> names it declares: most files lack the name, and a `^` pattern over each of them for every handler is slow
+    def declared(f, t):
+        if f not in decls:
+            decls[f] = set(re.findall(r"^func\s+(?:\([^)]*\)\s*)?(\w+)\s*\(" if f.endswith(".go") else r"^[ \t]*(?:async\s+)?(?:def|class)\s+(\w+)", t, re.M))
+        return decls[f]
+    def find(rx, near, name):
+        """(file, 1-based line) of the first line matching rx in a file of the same kind, files beside `near` first. name: what rx declares; a file that declares no such name is not searched."""
+        kind, beside = ".go" if near.endswith(".go") else ".py", near.rpartition("/")[0]
+        if (kind, beside) not in order: order[kind, beside] = sorted((f for f in files if f.endswith(kind)), key=lambda f: f.rpartition("/")[0] != beside)
+        for f in order[kind, beside]:
             t = T(f)
-            x = t and re.search(rx, t, re.M)
+            x = t and (not name or name in declared(f, t)) and re.search(rx, t, re.M)
             if x:
                 ln, lines = t.count("\n", 0, x.start()) + 1, t.split("\n")
                 while ln > 1 and lines[ln - 2].startswith("@"): ln -= 1  # the decorators belong to the view
@@ -231,7 +239,7 @@ def units(root, texts, innermost=False):
     for f in files:
         if f.endswith((".go", ".java", ".kt", ".php")): T(f)  # the limiter search below reads every native file
     got = {}
-    for m, route, rel, ln in inventory(root):
+    for m, route, rel, ln in inventory(root, scanned):
         t = T(rel)
         if t is None: continue
         line = t.split("\n")[ln - 1]
@@ -239,12 +247,14 @@ def units(root, texts, innermost=False):
         d = None
         if rel.endswith(".go") and tail:
             for n in (lambda ns: ns[::-1] if innermost else ns)(re.findall(r"[\w.]+", tail[1])):
-                d = find(r"^func\s+(?:\([^)]*\)\s*)?%s\s*\(" % re.escape(n.rpartition(".")[2]), rel)
+                name = n.rpartition(".")[2]
+                d = find(r"^func\s+(?:\([^)]*\)\s*)?%s\s*\(" % re.escape(name), rel, name)
                 if d: break
         elif rel.endswith(".py") and re.search(r"(?:^|[\s\[,(])(?:re_)?path\(|(?:^|[\s\[,(])url\(", line) and tail:
             lit = [x for x in re.finditer(r"""["']([^"']*)["']\s*,\s*""", line) if x[1].strip("/") == (route or "").strip("/")]  # the tail after THIS route's string, not the line's first
             v = re.match(r"[\w.]+", line[lit[0].end():] if lit else tail[1])
-            d = v and find(r"^[ \t]*(?:async\s+)?(?:def|class)\s+%s\b" % re.escape(v[0].replace(".as_view", "").rpartition(".")[2]), rel)
+            name = v and v[0].replace(".as_view", "").rpartition(".")[2]
+            d = v and find(r"^[ \t]*(?:async\s+)?(?:def|class)\s+%s\b" % re.escape(name), rel, name)
         else:
             im = re.match(r"\s*export\s+const\s+\w+\s*=\s*(\w+)\s*;?\s*$", line)  # `export const POST = handler;`, handler imported by name
             sp = im and re.search(r"import\s*\{[^}]*\b%s\b[^}]*\}\s*from\s*[\"']([^\"']+)" % im[1], t)
@@ -374,7 +384,8 @@ def analyze(root):
     files, pkgs = walk(root)
     known, kw, texts, memo, rows = set(files), {}, {}, {}, []
     tier, far, provided = [], {}, {}  # files cleared by the package tier; package root -> handlers that rest only on limit code in another file, and -> has a provider call
-    for r in scan(root)[0]:  # sorted, so the first row of a file is its smallest line
+    scanned = scan(root)
+    for r in scanned[0]:  # sorted, so the first row of a file is its smallest line
         if r[0] in known and keyword(r): kw.setdefault(r[0], r)
     for rel in files:
         raw, py = read(root, rel), rel.endswith(".py")
@@ -409,7 +420,7 @@ def analyze(root):
         out = shown(root, rel)
         rows.append((out, line, "attempt-limit-evidence", found) if found else (out, line, "missing-attempt-limit", MISSING % what))
     ut = {}
-    us = units(root, ut)  # sign-in handlers of any language, judged one by one: a limiter on another route, or a helper only another route calls, is no evidence for this one
+    us = units(root, ut, scanned=scanned)  # sign-in handlers of any language, judged one by one: a limiter on another route, or a helper only another route calls, is no evidence for this one
     allt = {**texts, **{f: t for f, t in ut.items() if t is not None}}
     sps = {f: spans(allt[f], us.get(f, [])) for f in allt}
     sks = regskips(allt, us)

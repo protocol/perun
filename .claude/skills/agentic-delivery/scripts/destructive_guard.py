@@ -16,18 +16,25 @@ import sys
 _script = __name__ == "__main__"
 try:
     from importlib.machinery import SourceFileLoader
-    _code = SourceFileLoader("destructive_guard_core", os.path.join(os.path.dirname(os.path.abspath(__file__)), "destructive_guard_core.py")).get_code("destructive_guard_core")
+    _core = SourceFileLoader("destructive_guard_core", os.path.join(os.path.dirname(os.path.abspath(__file__)), "destructive_guard_core.py"))
     if _script:
         __name__ = "destructive_guard_core"  # the core's own `__main__` block must not run here: this stub runs main() below
     try:
-        exec(_code, globals())
+        try:
+            exec(_core.get_code(_core.name), globals())
+        except (EOFError, ValueError, TypeError):  # half a cache file (of the core or of shell_text.py), left by a full disk (Python 3.11 and older), would refuse every command from now on
+            from importlib.util import cache_from_source
+            for _p in (_core.path, os.path.join(os.path.dirname(_core.path), "shell_text.py")):
+                if os.path.exists(cache_from_source(_p)):
+                    os.truncate(cache_from_source(_p), 0)  # Python takes an empty cache as missing and writes it again
+            exec(_core.get_code(_core.name), globals())
     finally:
         if _script:
             __name__ = "__main__"
 except BaseException as e:
     if not _script:
         raise
-    print(f"Blocked: destructive guard could not load ({type(e).__name__}), so the command was not vetted.", file=sys.stderr)
+    print(f"Blocked: destructive guard could not load ({type(e).__name__}), so the command was not vetted. It needs destructive_guard_core.py and shell_text.py beside it ({e}): if this comes again, re-run Perun's install.sh in a terminal.", file=sys.stderr)
     sys.exit(2)
 
 if _script:

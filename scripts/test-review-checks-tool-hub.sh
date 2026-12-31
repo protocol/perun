@@ -93,7 +93,7 @@ jq -e 'any(.[]; .rule=="B105")' "$T/out" >/dev/null && ! grep -q canary-7f3a "$T
 # gosec: load errors with -no-fail leave Issues empty/null; must be not-checked. GOPROXY=off always.
 for g in '{"Issues":null,"Golang errors":{"main.go":[{"line":1,"column":1,"error":"x"}]}}' '{"Issues":[],"Golang errors":{"p":[{"error":"x"}]}}'; do
   HUB_JSON=$g run gosec
-  jq -e 'any(.[]; .tool=="gosec" and .rule!="not-checked")|not' "$T/out" >/dev/null && grep -q "not run: gosec (unparseable" "$T/err" && nck gosec "Golang errors" || bad "gosec Golang errors"
+  jq -e 'any(.[]; .tool=="gosec" and .rule!="not-checked")|not' "$T/out" >/dev/null && grep -q "not run: gosec (could not read files" "$T/err" && nck gosec "Golang errors" || bad "gosec Golang errors"
 done
 HUB_JSON='{"Issues":null}' run gosec; grep -q "not run: gosec" "$T/err" && bad "gosec Issues:null w/o errors is clean" || ok "gosec Issues:null w/o errors is clean"
 : >"$HUB_LOG"; HUB_JSON=$(gjson clean gosec) run gosec; grep -q 'gosec GOPROXY=off ' "$HUB_LOG" && ok "gosec runs with GOPROXY=off" || bad "gosec GOPROXY=off"

@@ -11,11 +11,11 @@ class TwinStopReason(unittest.TestCase):
     def test_failed_twin_call_reports_its_exit_code(self):
         rc, rec, _ = council({**SEATS, "evil-twin": None}, "--twin")
         self.assertEqual(rc, 0)
-        self.assertEqual(rec["dropped"][-1], ["evil-twin", "cmd exit 2"])
+        self.assertEqual(rec["dropped"][-1], ["evil-twin", "cmd exit 2; raw: (empty); stderr: (empty)"])
 
     def test_unparseable_twin_keeps_the_parse_reason(self):
         _, rec, _ = council({**SEATS, "evil-twin": '{"verdict": "HOLD"}'}, "--twin")
-        self.assertEqual(rec["dropped"][-1], ["evil-twin", "unparseable or empty dissent"])
+        self.assertEqual(rec["dropped"][-1], ["evil-twin", 'unparseable or empty dissent; raw: {"verdict": "HOLD"}'])
 
 
 if __name__ == "__main__":

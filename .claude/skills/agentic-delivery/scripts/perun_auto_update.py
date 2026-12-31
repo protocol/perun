@@ -24,7 +24,7 @@ the tag's commit is an ancestor of the remote's `main` and the tree's `SHA256SUM
 runs that tag's `scripts/update-installed.sh TARGET` (`DCR_NO_PULL=1`), which replays the recorded
 install flags. SHA256SUMS covers the skill files only (not install.sh or scripts/) and ships in the same tag, so it
 proves skill-file integrity (no corrupt or partial checkout), not authenticity: trust rests on the repository owner's tags and `main`. install.sh keeps existing user
-settings, writes a `.bak` and skill backups. When the policy key `auto_update_pr` is `on` (default), after a
+settings, writes a `.bak` and skill backups. When the policy key `auto_update_pr` is `on` (off by default), after a
 successful update or an up-to-date check the worker also opens a `perun/update-v<ver>` PR (see `update_pr`) so the
 Perun copy committed on the default branch catches up; it never auto-merges and never touches the checkout. Every worker run appends one line to
 `$XDG_CACHE_HOME/perun/auto-update.log`. Exit 0 always in hook mode; `--run` exits 0 on
@@ -167,7 +167,7 @@ def _newest(lock: Path) -> float:
 
 def blocker(target: Path, marker: dict) -> str:
     """Why an update must wait ('' when clear): a merge/rebase/cherry-pick/train lock in this checkout's own or
-    common git dir, a train lock under 24h old in a linked worktree (a linked worktree's own merge or rebase never blocks), a managed file edited since install, or uncommitted git changes to a managed path
+    common git dir, a train lock under 24h old in a linked worktree (a linked worktree's own merge or rebase never blocks), a skill file edited since install, or uncommitted git changes to a skill folder
     or `.claude/settings.local.json` (untracked files do not count; other settings files are never written by an
     update, so their edits do not block)."""
     gd = git("-C", str(target), "rev-parse", "--absolute-git-dir", "--git-common-dir")
@@ -186,15 +186,12 @@ def blocker(target: Path, marker: dict) -> str:
                         continue
                     return f"{lock} present in {d}"
     files = [(Path(d) / f, h) for d, fs in marker.get("skills", {}).items() for f, h in fs.items()]
-    if marker.get("agent"):
-        files.append((Path(marker["agent"]["path"]), marker["agent"]["sha"]))
-    for rel, h in files:
+    for rel, h in files:  # not the lane file: install.sh writes it only when absent, so an edited one is never at risk
         p = target / rel
         if not p.is_file() or hashlib.sha256(p.read_bytes()).hexdigest() != h:
             return f"dirty Perun-managed file {rel}"
     clean = {str(rel) for rel, _ in files}  # sha matched the marker: an install over an older commit, not a user edit
-    paths = [*marker.get("skills", {}), *([marker["agent"]["path"]] if marker.get("agent") else []),
-             ".claude/settings.local.json"]  # the one settings file an update rewrites; a team's tracked settings.json is never touched
+    paths = [*marker.get("skills", {}), ".claude/settings.local.json"]  # the one settings file an update rewrites; a team's tracked settings.json is never touched
     # --relative + -z: names relative to target and unquoted, so a subdirectory target or a path with spaces compares exactly
     st = git("-C", str(target), "diff", "--name-only", "-z", "--relative", "HEAD", "--", *paths)
     left = [l for l in st.stdout.split("\0") if l and l not in clean] if st.returncode == 0 else []
@@ -262,8 +259,8 @@ def behind_warn(target: Path) -> str | None:
     b = committed_behind(target)
     f = stamp(target).with_suffix(".skips")
     n, _, why = f.read_text().partition("\n") if f.is_file() and enabled(target) else ("0", "", "")
-    parts = [b and f"committed Perun v{b[0]} < installed v{b[1]}: lanes in other worktrees run old skills; "
-             "open/merge the perun/update PR",
+    parts = [b and f"committed Perun v{b[0]} < installed v{b[1]}: lanes in other worktrees run old skills (tell "
+             'the user: they can commit the updated files, or set "auto_update_pr" to "on" in .perun/policy.json; do not commit, push or open a pull request for it unless they ask)',
              n.isdigit() and int(n) >= SKIP_WARN_AT and f"auto-update skipped {n} runs in a row: {why}"]
     parts = [x for x in parts if x]
     return "WARN: " + "; ".join(parts) if parts else None

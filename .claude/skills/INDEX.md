@@ -21,7 +21,7 @@ Read `<skill>/SKILL.md` when its line matches. `<skill>/INDEX.md` lists its `ref
 ## Commands
 
 - /cost-retro: Report what this session spent and what would have been cheaper — [transcript path, optional]
-- /council: Convene the Veche council — <the decision, one sentence>
+- /council: Veche council on a decision — <the decision, one sentence>
 - /critic: Run the idea-critic on a claim — <claim, plan, or path to the artifact>
 - /deliver: Deliver a change via the gated flow — [--auto] [change]
 - /idea: Turn an idea into a one-pager — <the idea, in your own words>
@@ -107,7 +107,7 @@ Run `python3 <skill>/scripts/<name>` (`bash` for `.sh`). `name: purpose — argu
 - spend_report.py: Group a provider usage export (CSV or JSON file) by… — FILE [--key-field F] [--cost-field F]…
 - stage_run.py: run one train/pregate/hook stage under the machine-wide heavy… — [--name NAME] [--timeout MIN] [--wait…
 - subagent_start_inject.py: SubagentStart hook: inject the project's house… — < hook-input.json
-- teardown_lint.py: flag shell scripts that can leave work running after they exit. — [FILE.sh ...] | --selftest
+- teardown_lint.py: flag shell scripts that can leave work running after they exit. — FILE.sh ... | --selftest
 - tier_gate.py: Review-tier gate: tier-1 changes need the strongest model and… — --classify PATH...
 - tracker_check.py: flag work-tracker hygiene gaps from PRs (gh) and, optionally… — [--key ACME] [--project ID] [--days…
 - tracker_weekly_update.py: draft the weekly project update (markdown on stdout) from the… — [--key ACME] [--days 7] Env…
@@ -118,7 +118,7 @@ Run `python3 <skill>/scripts/<name>` (`bash` for `.sh`). `name: purpose — argu
 - vacuous_test_gate.py: a changed test file must really run and assert. — [REPORT] (--changed PATH... | --base…
 - vendor_drift.py: list vendored skill files in TARGET that differ from the… — TARGET [--src DIR]
 - wired_check.py: warn when a NEW script has no caller. — BASE HEAD [--root DIR]
-- No documented CLI: _clean_union.sh, _dirty_guard.sh, _lock.sh, _wt_probe.sh, admission_check.py, board_common.py, bypass_guard.py, ceo_altitude_guard.py, claim_check.py, comms_guard.py, context_nudge.py, cost_statusline.py, decision_gate.py, destructive_guard.py, destructive_guard_core.py, finding_guard.py, flake_ledger.py, freeze_hook.py, gh_rest.py, handback_cap.py, handoff_inject.py, heavy_gate.py, host_accept.py, host_installer.py, host_safety.py, landing_watchdog.py, lane_cap.py, lane_cwd_guard.py, lane_resume_nudge.py, lkg.py, outcome_claim_guard.py, peer_ack.py, perun_auto_update.py, pipe_mask_guard.py, pipeline_profile.py, plan_gate.py, post_deploy_check.py, pregate_parity.py, privacy_guard.py, red_main.py, repeat_poll_guard.py, reply_cap.py, restore_ledger.py, run_budget.py, scope_creep_check.py, session_brief.py, stall_guard.py, stamp_guard.py, subagent_brief_lint.py, surface_check.py, terse_reply_check.py
+- No documented CLI: _clean_union.sh, _dirty_guard.sh, _lock.sh, _wt_probe.sh, admission_check.py, board_common.py, bypass_guard.py, ceo_altitude_guard.py, claim_check.py, comms_guard.py, context_nudge.py, cost_statusline.py, decision_gate.py, destructive_guard.py, destructive_guard_core.py, finding_guard.py, flake_ledger.py, freeze_hook.py, gh_rest.py, handback_cap.py, handoff_inject.py, heavy_gate.py, host_accept.py, host_installer.py, host_safety.py, landing_watchdog.py, lane_cap.py, lane_cwd_guard.py, lane_resume_nudge.py, lkg.py, outcome_claim_guard.py, peer_ack.py, perun_auto_update.py, pipe_mask_guard.py, pipeline_profile.py, plan_gate.py, post_deploy_check.py, pregate_parity.py, privacy_guard.py, red_main.py, repeat_poll_guard.py, reply_cap.py, restore_ledger.py, run_budget.py, scope_creep_check.py, session_brief.py, shell_text.py, stall_guard.py, stamp_guard.py, subagent_brief_lint.py, surface_check.py, terse_reply_check.py
 
 ### business-ops
 - bizops_check.py: Deterministic arithmetic checks business-ops already states… — [input.json] (stdin when no path)
@@ -190,12 +190,13 @@ Run `python3 <skill>/scripts/<name>` (`bash` for `.sh`). `name: purpose — argu
 - sql_policy_map.py: Postgres row policies that open a table to everyone, and… — DIR
 - tenant_scope_check.py: heuristic lead-finder for cross-tenant authz holes in Prisma… — error. Reads files only; writes nothing.
 - token_differ.py: the tier-1 design<->app design-token VALUE parity gate. — --design <file> --app <file> [--map…
-- No documented CLI: app_pentest.sh, binaries_gate.py, ci_cost_lint.py, closes_lint.py, coverage_ledger.py, dep_scope.py, exploit_rank.py, identity_gate.py, invisible_chars.py, perf_compare.sh, reaper_lint.py, review_feedback.py, source_scan_tests.py, supply_chain_check.sh, validate_status_claims.py
+- No documented CLI: app_pentest.sh, binaries_gate.py, ci_cost_lint.py, closes_lint.py, coverage_ledger.py, dep_scope.py, exploit_rank.py, file_count.py, identity_gate.py, invisible_chars.py, lead_summary.py, perf_compare.sh, reaper_lint.py, review_feedback.py, source_scan_tests.py, supply_chain_check.sh, validate_status_claims.py
 
 ### growth-analytics
 - readout_check.py: deterministic pass/fail checks on a finished two-arm A/B… — READOUT.json
 
 ### idea-critic
+- council_round.py: Set up and close a council round — new <name> [--code] [--root DIR]
 - No documented CLI: council.py, validate_verdict.py, veche.py
 
 ### positioning

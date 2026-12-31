@@ -98,15 +98,26 @@ def scan(path, text):
 
 
 def main():
-    for path in (p.rstrip("\n") for p in sys.stdin if p.strip()):
+    paths = [p.rstrip("\n") for p in sys.stdin if p.strip()]
+    if not paths:
+        print("nothing checked: no paths on stdin", file=sys.stderr)
+        return 2
+    text_files = 0
+    for path in paths:
         try:
             with open(path, encoding="utf-8", errors="replace") as f:
-                rows = scan(path, f.read())
+                text = f.read()
+            text_files += "\0" not in text  # a binary file is no shell script
+            rows = scan(path, text)
         except OSError as e:
+            text_files += 1  # it gets a not-checked row below
             rows = [(path, 0, "not-checked", f"could not read: {e.strerror}")]
         for r in rows:
             print("\t".join(map(str, r)), flush=True)
+    if not text_files:
+        print("not applicable: 0 of %d files" % len(paths), file=sys.stderr)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

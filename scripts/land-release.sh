@@ -23,7 +23,8 @@
 # `publish` ends with one warning line when branches on the remote have no open pull request (never fails the run).
 # It also lists open issues without a milestone (never fails the run).
 # `land-release.sh publish` = `tag` plus a GitHub release (gh release create --verify-tag --latest) whose notes are the
-# CHANGELOG section for the version (see release_notes) plus a link to the full CHANGELOG. No-op (exit 0) unless origin/main is at this
+# CHANGELOG section for the version (see release_notes), then what versions without a page of their own ask of users
+# (see skipped_notes), plus a link to the full CHANGELOG. No-op (exit 0) unless origin/main is at this
 # checkout's version, or when policy `release_every` (.perun/policy.json, default 1) = N and the minor is not a
 # multiple of N. Idempotent: an existing release only gets its notes updated. Never moves a tag: a local or remote
 # tag on another commit is refused. Env also: GH (gh), REPO_URL (changelog link base; default from the remote).
@@ -78,6 +79,75 @@ with open(1, "w", encoding="utf-8") as out:  # closing reports a failed write (f
     out.write("\n\n".join(filter(None, blocks + last)) + "\n")
 '
 }
+# $1 = version, $2 = file with its release text, $3 = `git ls-remote --tags` lines; stdin: the CHANGELOG. Prints the
+# "Read this first" and "Security" parts of every version between the newest older release tag and $1 (those have no
+# release page), newest first. A sentence already on the page is left out, and so is a whole version that a sentence
+# of the page names together with "release page" (a hand-written bridge). Ends with the range of versions the page
+# covers, since "no page" is judged by tags only. Prints nothing without an older tag.
+skipped_notes() {
+  python3 -c '
+import re, sys
+sys.stdin.reconfigure(encoding="utf-8")
+sys.stdout.reconfigure(encoding="utf-8")
+def num(s):
+    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", s)
+    return tuple(map(int, m.groups())) if m else None
+lines_in = sys.stdin.read().split("\n")  # all of it first: an early exit would break the pipe feeding us
+ver = num(sys.argv[1])
+tags = [num(line.partition("refs/tags/v")[2]) for line in sys.argv[3].split("\n")]
+old = max((t for t in tags if t and t < ver), default=None)
+if not old:
+    sys.exit()
+wanted = ("Read this first", "Security")
+found, v, head, fence = {}, None, None, False
+for line in lines_in:
+    mark = line.lstrip().startswith(("```", "~~~"))
+    fenced, fence = fence or mark, fence != mark
+    if not fenced and line.startswith("## "):
+        m = re.match(r"## \[([^]]+)\]", line)
+        v, head = num(m[1]) if m else None, None
+    elif not fenced and line.startswith("### "):
+        head = line[4:].rstrip()
+    elif v and old < v < ver and head in wanted and not re.match(r"size-budget-raise: \S+ \d|\*\*Test on hidden cases:", line):
+        found.setdefault(v, {}).setdefault(head, []).append((line, fenced))
+def sentences(line):
+    return re.split(r"(?<=[.!?]) +", line)
+def key(s):  # short pieces ("e.g.") never count as a repeated sentence
+    s = re.sub(r"^\s*[-*+] ", "", s).strip()
+    return s if len(s) >= 20 else None
+with open(sys.argv[2], encoding="utf-8") as page:
+    own = [s for line in page.read().split("\n") for s in sentences(line)]
+seen = {key(s) for s in own} - {None}
+def bridged(v):  # the whole number: 1.9.0 is not found in 11.9.0 or 1.9.01
+    n = r"(?<![\d.])%d\.%d\.%d(?!\.?\d)" % v
+    return any("release page" in s and re.search(n, s) for s in own)
+out = []
+for v in sorted(found, reverse=True):
+    if bridged(v):
+        continue
+    own += [s for lines in found[v].values() for line, _ in lines for s in sentences(line)]  # these stand on the page now and may name an older one
+    for head in wanted:
+        lines, body = found[v].get(head, []), []
+        for i, (line, fenced) in enumerate(lines):
+            if not fenced:
+                parts = sentences(line)
+                kept = [s for s in parts if key(s) not in seen]
+                seen.update(k for k in map(key, parts) if k)
+                wraps = i + 1 < len(lines) and lines[i + 1][0].startswith(" ")
+                if len(kept) < len(parts) and (kept or not wraps):
+                    if not kept:
+                        continue
+                    bullet = re.match(r"\s*[-*+] |", line)[0]
+                    line = bullet + re.sub(r"^\s*[-*+] ", "", " ".join(kept))
+            body.append(line)
+        text = re.sub(r"\n{3,}", "\n\n", "\n".join(body).strip("\n"))
+        if text:
+            out.append("#### %d.%d.%d: %s\n\n%s" % (*v, head, text))
+if out:
+    print("\n\n".join(["### Also from versions without a release page of their own"] + out) + "\n")
+print("This page covers the versions after %d.%d.%d, up to %d.%d.%d." % (*old, *ver))
+' "$@"
+}
 if [ "$mode" = tag ] || [ "$mode" = publish ]; then
   git fetch -q "$REMOTE" "$BASE_BRANCH"
   ver=$(git show "$REMOTE/$BASE_BRANCH:.claude/skills/deep-code-review/VERSION" | tr -d '[:space:]')
@@ -131,6 +201,9 @@ if [ "$mode" = tag ] || [ "$mode" = publish ]; then
   # awk-v-ok: $ver is a validated single-line VERSION scalar
   git show "$REMOTE/$BASE_BRANCH:CHANGELOG.md" | awk -v h="## [$ver]" 'index($0,h)==1{p=1;next} p&&/^## /{p=0} p' | release_notes >"$notes"
   grep -q '[^[:space:]]' "$notes" || { echo "land-release publish: no CHANGELOG section for $ver" >&2; exit 2; }
+  tags=$(git ls-remote --tags --refs "$REMOTE" 'refs/tags/v*')
+  extra=$(git show "$REMOTE/$BASE_BRANCH:CHANGELOG.md" | skipped_notes "$ver" "$notes" "$tags")
+  [ -z "$extra" ] || printf '\n%s\n' "$extra" >>"$notes"
   # repo URL from the remote (ssh or https form, REPO_URL overrides); no link when it is not a web remote
   url=${REPO_URL:-$(git remote get-url "$REMOTE" | sed -E 's#^git@([^:]+):#https://\1/#; s#^ssh://git@([^/]+)/#https://\1/#; s#\.git$##')}
   case "$url" in https://*) printf '\nFull changelog: %s/blob/%s/CHANGELOG.md\n' "$url" "$BASE_BRANCH" >>"$notes" ;; esac

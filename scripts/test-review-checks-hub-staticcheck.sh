@@ -54,7 +54,8 @@ SC_RC=1 J_sc=$' \n\t\n' run
 grep -q 'not run: staticcheck' "$T/err" && ! ran && ok "exit 1 with whitespace-only output: not run" || bad "exit 1 whitespace"
 SC_RC=1 J_sc='{"code":"compile","severity":"error","location":{"file":"pkg/a.go","line":1,"column":1},"message":"undefined: x"}
 {"code":"SA4006","location":{"file":"pkg/b.go","line":1,"column":1},"message":"m"}' run
-grep -q 'not run: staticcheck' "$T/err" && ! ran && ok "compile diagnostic: not run, even beside real findings" || bad "compile row"
+# the diagnostic beside it is kept and the scan stays partial (it was "not run" for the whole module before)
+row pkg/b.go SA4006 && grep -q 'NOT RUN:.*staticcheck files not read' "$T/err" && ok "compile diagnostic beside a finding: row kept, staticcheck not run for a gate" || bad "compile row"
 SC_RC=1 J_sc='{"x":1}' run
 grep -q 'not run: staticcheck' "$T/err" && ! ran && ok "wrong-shape JSON: not run" || bad "wrong shape"
 SC_RC=1 J_sc='some text' run

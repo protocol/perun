@@ -189,6 +189,7 @@ Nothing else is written.
 import argparse
 import contextlib
 import datetime
+import http.client
 import io
 import json
 import os
@@ -331,9 +332,10 @@ def _fetch(url, timeout):
             raise CheckError(f"{shown} redirected ({exc.code}) to {loc}; not followed — "
                              "re-run with that URL if it is the surface the reviewer opens")
         raise CheckError(f"{shown} returned HTTP {exc.code}, not 200")
-    except (urllib.error.URLError, OSError, ValueError) as exc:
-        detail = exc.reason if isinstance(exc, urllib.error.URLError) else exc
-        raise CheckError(f"{shown} could not be fetched: {str(detail).replace(url, shown)[:200]}")
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as exc:
+        detail = getattr(exc, "reason", None)  # the class only: the words can quote a proxy or an address with its sign-in
+        why = re.match(r"Tunnel connection failed: \d+", str(detail)) or [type(detail if isinstance(detail, Exception) else exc).__name__]
+        raise CheckError(f"{shown} could not be fetched: {why[0]}")
     if status != 200:
         raise CheckError(f"{shown} returned HTTP {status}, not 200")
     return headers, body

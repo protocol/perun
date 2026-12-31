@@ -16,9 +16,14 @@ Side effects: none (read-only git subprocesses).
 """
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # `python3 -I` leaves the script folder out
+from dep_risk import redact  # noqa: E402
 
 KW = r"(?:def|function|class|fn|func|interface|type|struct|enum)"
 DEF_RE = re.compile(r"^[+-]?\s*(?:export\s+|public\s+|private\s+|static\s+|async\s+|pub(?:\([a-z]+\))?\s+)*"
@@ -70,7 +75,7 @@ def callers(sym, changed, repo, cap):
         if f in changed:
             continue
         n, _, text = rest.partition(":")
-        res.append({"file": f, "line": int(n) if n.isdigit() else 0, "text": text.strip()[:160]})
+        res.append({"file": f, "line": int(n) if n.isdigit() else 0, "text": redact(text.strip())[:160]})
     return res[: cap + 1]
 
 

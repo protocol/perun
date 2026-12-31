@@ -27,7 +27,7 @@ or `/perun:cost-retro`; every skill is also `/perun:<skill>`.
 **Updates.** Each release bumps `plugin.json`'s `version` (the only version field; the marketplace entry
 carries none), and a user receives a new copy only when that version changes. Background auto-update is off
 unless the user enables it or the managed entry sets `"autoUpdate": true` as above. Without it, run
-`/plugin marketplace update perun` or `claude plugin update perun@perun`, a new session loads the updated plugin (see [Update now](getting-started.md#update-now)).
+`claude plugin update perun@perun`; a new session loads the updated plugin (see [Update now](getting-started.md#update-now)).
 
 **Smaller clones.** `docs/bench/` holds the benchmark summaries and their frozen inputs; removed raw runs are at the tags `v1.697.0` and `v1.698.0`.
 No installer, updater or hook reads that folder at runtime, but the repository's own CI tests

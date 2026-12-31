@@ -23,6 +23,9 @@ Vendored directories (vendor, third_party, node_modules, bower_components, Pods)
 Vulnerabilities: api.osv.dev (querybatch + vuln aliases; `query` for the Go standard library); KEV: cisa.gov known_exploited_vulnerabilities.json.
 Go runtime: an exact x.y.z in an image tag, a go.mod `toolchain` line, `.tool-versions` or `mise.toml` is also asked of OSV (module `stdlib`), with or
 without an end-of-life answer. A `go` directive (a minimum), a floating `1.25` and other runtimes are not asked.
+CI files (`.github` workflows and actions): read are a plain `node-version`, `python-version` or `go-version` directly under `with:`. Not read are
+matrix lists, `env`, defaults of reusable workflows, one-line `with: { ... }`, one-item lists (`['1.25.x']`) and `go-version-file`. A CI version is
+never called outdated, and a CI file's Go version gets no advisory look-up.
 
 "LATEST" RULE (fixed per ecosystem)
 -----------------------------------
@@ -43,6 +46,8 @@ Default: TSV `file<TAB>line<TAB>rule<TAB>message`, only non-current rows, KEV fi
 unpinned, vendored or not-checked. The message carries name, current, latest, behind, vulnerable ids and the upgrade target.
 Not-checked rows that share file, ecosystem and note collapse to one row when there are more than 3 (rule not-checked, smallest line,
 message `N <eco> packages not checked in this file (first 3: a, b, c; --json lists every one): <note>`); 3 or fewer print unchanged.
+With --full (review_checks.sh passes it in a --full scan only; in a diff scan a row across files would lose files) rows whose host could not be
+reached print first, one per host and ecosystem for the whole run, and rows cut off by the time budget one per ecosystem (see unreached()).
 Outdated rows of transitive npm packages (lockfile names no sibling package.json or lock root declares directly) collapse the same way per lockfile when more than 3, into one outdated row (smallest line, first 3 names, a major-behind count).
 `--json` prints every row (also current ones) with those fields, never collapsed. Exit 0 always; the caller reads the rows.
 
@@ -112,16 +117,28 @@ FRAMEWORKS = {("pip", "django"): "django", ("npm", "react"): "react", ("npm", "n
 RT_TOOLS = {"nodejs": "nodejs", "node": "nodejs", "python": "python", "ruby": "ruby", "golang": "go", "go": "go", "rust": "rust", "php": "php", "elixir": "elixir", "erlang": "erlang"}
 
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # `python3 -I` leaves the script's folder out
+from dep_risk import redact  # noqa: E402
+
+
 class NotFound(Exception):
     """A registry answered 404: the thing does not exist (distinct from unreachable)."""
+
+
+def fault(e):
+    """What a row says about a failed request: the class of the error, or the status that a proxy answered. Never its words: they can quote the
+    token, or the address of the proxy with its sign-in."""
+    r = getattr(e, "reason", e)
+    m = re.match(r"Tunnel connection failed: \d+", str(r))
+    return m[0] if m else type(r if isinstance(r, Exception) else e).__name__
 
 
 class Net:
     """Cached, thread-safe HTTP with a per-host circuit breaker; replaceable in tests via `fetch`."""
 
     def __init__(self):
-        """Create empty cache, failure counters and lock."""
-        self.cache, self.fails, self.nxt, self.lock = {}, {}, {}, threading.Lock()
+        """Create empty cache, failure counters, refusals (the time of a host's first one, never once it has answered; the hosts that are shut) and lock."""
+        self.cache, self.fails, self.refused, self.shut, self.nxt, self.lock = {}, {}, {}, {}, {}, threading.Lock()
 
     def get(self, url, data=None, headers=None):
         """Return response text for url (POST when data is bytes); raise NotFound on 404, OSError/ValueError otherwise."""
@@ -133,12 +150,14 @@ class Net:
                     raise hit
                 return hit
         host = urllib.parse.urlsplit(url).netloc
+        if host in self.shut:
+            raise self.shut[host]
         if self.fails.get(host, 0) >= 3:
             raise OSError(f"{host} unreachable (circuit open after 3 failed connections)")
         h = dict(UA, **(headers or {}))
         if data is not None:
             h["Content-Type"] = "application/json"
-        tok = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") if host == "api.github.com" else None
+        tok = (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip() if host == "api.github.com" else None
         for attempt in range(TRIES):  # transient failures (truncated body, reset, 429, 5xx) are retried with backoff, honouring RATE and the deadline
             wait = BACKOFF * 2 ** (attempt - 1) if attempt else 0
             with self.lock:
@@ -163,17 +182,22 @@ class Net:
                 res = raw.decode("utf-8", "replace")
                 if url.endswith("maven-metadata.xml") and "</metadata>" not in res:  # silently truncated body would yield a partial version list
                     raise http.client.IncompleteRead(raw)
-                self.fails[host] = 0
+                self.fails[host], self.refused[host] = 0, float("inf")
             except ValueError as e:
-                res = OSError(str(e))
+                res = OSError(str(e) if str(e).startswith(url) else f"{host}: {fault(e)}")
             except urllib.error.HTTPError as e:
-                self.fails[host] = 0
+                self.fails[host], self.refused[host] = 0, float("inf")
                 res = NotFound(url) if e.code == 404 else OSError(f"{url}: HTTP {e.code}")
                 transient = e.code == 429 or e.code >= 500
             except http.client.HTTPException as e:  # not an OSError: IncompleteRead, BadStatusLine, ...
-                res, transient, conn = OSError(f"{host}: {type(e).__name__}: {e}"), True, True
+                res, transient, conn = OSError(f"{host}: {fault(e)}"), True, True
             except (urllib.error.URLError, socket.timeout, ConnectionError) as e:
-                res, transient, conn = OSError(f"{host}: {getattr(e, 'reason', e)}"), True, True
+                res, transient, conn = OSError(f"{host}: {fault(e)}"), True, True
+                # A proxy or a sandbox refuses a host that has not answered in this run. A refusal can pass (a limit on connections, an approval), so the host is shut for
+                # every later lookup only when it still refuses at the third try, 3 seconds later, or at once when another host is shut and none has answered.
+                if re.match(r"Tunnel connection failed: 40[137]|PermissionError", fault(e)):
+                    if time.time() - self.refused.setdefault(host, time.time()) > 2.9 * BACKOFF or self.shut and float("inf") not in self.refused.values():
+                        self.shut[host], transient = res, False
             if transient and attempt < TRIES - 1:
                 continue
             if conn:
@@ -301,12 +325,29 @@ def p_npm_lock(txt):
     return sorted(out)
 
 
+def npm_value(name, entry, packages, record):
+    """A package-lock entry as drift reads it: the version (a link's: that of the linked member), `real@version` for an alias (its "name" field). Without a version it is `for <spec>`,
+    what the lock was made for: the git or file value of a v1 entry, else the text in `record` (the importer's `packages` entry). `link:` when the lock does not say. None for a
+    bare stub that the record does not list: nothing is locked for that manifest."""
+    link = entry.get("link")
+    v = str((packages.get(entry.get("resolved")) or {} if link else entry).get("version") or "")
+    real = entry.get("name")
+    if re.match(r"\d", v):
+        return f"{real}@{v}" if real and real != name else v
+    if v.startswith("npm:"):
+        return v
+    made = v or next((b[name] for k in NPM_DEP_KEYS if name in (b := (record or {}).get(k) or {})), "")
+    if made:
+        return "for " + made
+    return None if record is not None and not link else "link:"
+
+
 def p_npm_root(txt):
-    """Return {name: version} of the top-level installs of a package-lock.json (v2/v3 `node_modules/<name>`, v1 top `dependencies`)."""
+    """Return {name: value} of the top-level installs of a package-lock.json (v2/v3 `node_modules/<name>`, v1 top `dependencies`), each value as npm_value reads it."""
     d = json.loads(txt)
-    out = {k[13:]: e["version"] for k, e in (d.get("packages") or {}).items() if k.startswith("node_modules/") and "node_modules/" not in k[13:] and re.match(r"\d", e.get("version", ""))}
-    out.update({n: e["version"] for n, e in (d.get("dependencies") or {}).items() if re.match(r"\d", str(e.get("version", "")))})
-    return out
+    pk = d.get("packages") or {}
+    top = {k[13:]: e for k, e in pk.items() if k.startswith("node_modules/") and "node_modules/" not in k[13:]} or d.get("dependencies") or {}
+    return {n: v for n, e in top.items() if (v := npm_value(n, e, pk, pk.get("")))}
 
 
 def p_yarn_lock(txt):
@@ -315,9 +356,36 @@ def p_yarn_lock(txt):
     for ln in txt.splitlines():
         if ln and not ln[0].isspace() and ln.endswith(":") and not ln.startswith("#"):
             name = None if ln.startswith("__metadata") or re.search(r"@(?!npm:)[a-z]+:", ln.split(",")[0]) else ln.split(",")[0].strip('":').rsplit("@", 1)[0].strip('"')
+            name = name and re.sub("://.*", "://", name)  # `n@git+https://user:password@host` was cut at its last `@`: the sign-in is no part of the name
         elif name and (m := re.match(r'\s+version:?\s+"?([^"\s]+)"?', ln)):
             out.add((name, m[1]))
             name = None
+    return sorted(out)
+
+
+def p_yarn_root(txt):
+    """(name, locked value) for drift, one per `name@range` of every yarn.lock block header: the value is the block's version, or `real@version` for an alias
+    (`name@npm:real@range`). A `0.0.0-use.local` block (workspace, portal, link) has no version and reads `for <range>`, one per range. A bare word after
+    `npm:` is an alias without a range, unless the block's `resolution` names another package (a tag of the key itself)."""
+    out, heads = set(), []
+    resolved = dict(re.findall(r'^(\S.*):\n(?:  .*\n)*?  resolution: "((?:@[^/@\n"]+/)?[^@\n"]+)@npm:', txt, re.M))
+    for ln in txt.splitlines():
+        if ln and not ln[0].isspace():
+            heads = []
+            for piece in ln.rstrip(":").split(", ") if ln.endswith(":") and not ln.startswith(("#", "__metadata")) else []:
+                piece = piece.strip().strip('"')
+                name, sep, spec = piece[:1] + piece[1:].partition("@")[0], "@" in piece[1:], piece[1:].partition("@")[2]
+                if not sep:
+                    continue
+                real = name
+                if spec.startswith("npm:"):
+                    real, rng = npm_wanted(name, spec)
+                    if rng == "*" and real != name:  # a bare word
+                        real = resolved.get(ln[:-1], real)
+                heads.append((name, real, spec.removeprefix("npm:")))
+        elif heads and (m := re.match(r'\s+version:?\s+"?([^"\s]+)"?', ln)):
+            out.update((n, f"for {spec}" if m[1] == "0.0.0-use.local" else m[1] if real == n else f"{real}@{m[1]}") for n, real, spec in heads)
+            heads = []
     return sorted(out)
 
 
@@ -332,19 +400,33 @@ def p_pnpm_lock(txt):
     return sorted(out)
 
 
+def pnpm_value(v):
+    """One direct install as pnpm wrote it: quotes and the peer suffix off; a plain version also loses v5's `_react@18` and any build tail."""
+    v = v.strip().strip("'\"")
+    if (m := re.match(r"\d[\w.\-]*", v)):
+        return m[0].split("_")[0]
+    if (m := re.match(r"[\w\-]+(?:\.[\w\-]+)+(?::\d+)?(/(?:@[^/]+/)?[^/@:]+/\d[\w.\-]*)", v)):  # v5 names a non-default registry: `host/name/1.0.0`
+        return m[1].split("_")[0]
+    return v.split("(")[0].strip("'\"")
+
+
 def p_pnpm_root(txt):
     """Return {importer dir: {name: version}} of the direct installs in pnpm-lock.yaml: `importers:` entries (v9, workspaces; root is ".") or the top-level
     dependency blocks (v5/v6, root "."). Drift must compare against these: the `packages:` section also lists transitive copies, one of which could
-    satisfy a range the direct install does not."""
+    satisfy a range the direct install does not.
+    Every entry is kept: a plain version loses its peer suffix,
+    an alias `name@1.2.3` stays as written, and a value without a version (`link:<path>`, `file:`, git) reads `for <specifier>` (v5: from `specifiers:`), or stays when the lock names none."""
+    made = {}  # importer -> {name: specifier}
     out, imp, key, blk, cur = {}, False, ".", False, None
-    kinds = ("dependencies", "devDependencies", "optionalDependencies")
+    kinds = ("dependencies", "devDependencies", "optionalDependencies", "specifiers")
+    spb = False  # in a v5 `specifiers:` block
     for ln in txt.splitlines():
         if not ln.strip() or ln.lstrip().startswith("#"):
             continue
         ind, body = len(ln) - len(ln.lstrip()), ln.strip()
         if ind == 0:
             imp, key, cur = body.startswith("importers:"), ".", None
-            blk = not imp and body.rstrip(":") in kinds
+            blk, spb = not imp and body.rstrip(":") in kinds, body.rstrip(":") == "specifiers"
             if blk:
                 out.setdefault(".", {})
             continue
@@ -354,17 +436,24 @@ def p_pnpm_root(txt):
             continue
         base = 4 if imp else 0
         if imp and ind == 4:
-            blk, cur = body.rstrip(":") in kinds, None
+            blk, spb, cur = body.rstrip(":") in kinds, body.rstrip(":") == "specifiers", None
             continue
         if not blk:
             continue
         d = out.setdefault(key, {})
         if ind == base + 2 and (m := re.match(r"['\"]?((?:@[^/@\s'\"]+/)?[^@\s'\"]+)['\"]?:\s*(.*)$", body)):
             cur = m[1]
-            if (v := re.match(r"\d[\w.\-]*", m[2].strip("'\""))):  # v5 inline `name: 1.2.3`
-                d[cur] = v[0].split("_")[0]  # v5 peer suffix `1.2.3_react@18`
-        elif ind == base + 4 and cur and (m := re.match(r"version:\s*['\"]?(\d[\w.\-]*)", body)):
-            d[cur] = m[1].split("_")[0]
+            if spb:
+                made.setdefault(key, {})[cur] = m[2].strip("'\"")
+            elif m[2]:  # v5 inline `name: 1.2.3` or `name: link:../app`
+                d[cur] = pnpm_value(m[2])
+        elif ind == base + 4 and cur and (m := re.match(r"(version|specifier):\s*(\S.*)$", body)):
+            if m[1] == "version":
+                d[cur] = pnpm_value(m[2])
+            else:
+                made.setdefault(key, {})[cur] = m[2].strip("'\"")
+    for key, d in out.items():
+        d.update({n: "for " + made[key][n] for n, v in d.items() if n in made.get(key, {}) and not npm_locked(n, v)})
     return out
 
 
@@ -761,8 +850,8 @@ def lts_row(r, today):
 
 def row(file, name, kind, status, cur="", latest="", bh="", target="", note="", line=0):
     """Build one finding row dict; vuln/kev are filled later by the OSV pass."""
-    return {"file": file, "line": line, "kind": kind, "name": name, "current": cur, "latest": latest, "behind": bh, "vulnerable": None,
-            "kev": [], "target": target, "status": status, "note": note}
+    return {"file": file, "line": line, "kind": kind, "name": redact(name), "current": cur, "latest": latest, "behind": bh, "vulnerable": None,
+            "kev": [], "target": target, "status": status, "note": redact(note)}
 
 
 def dep_row(f, eco, name, cur, today):
@@ -919,6 +1008,30 @@ def action_rows(f, txt):
     return out
 
 
+CI_RUNTIME = re.compile(r"""(\s+)(node|python|go)-version:[ \t]*(["']?)v?(\d+(?:\.\d+)*)(?:\.[xX])?\3[ \t]*(?:#.*)?""")
+
+
+BLOCK_HEAD = re.compile(r"([ \t]*(?:-[ \t]+)*)(?:[^#]*?:[ \t]+)?[|>][-+1-9]*[ \t]*(?:#.*)?")  # a line that opens a block scalar
+
+
+def ci_rows(f, txt):
+    """Runtime tuples for each plain `node-version`, `python-version` or `go-version` that is a direct child of `with:` in a CI file. A bare
+    major is read for Node only: Python `3` and Go `1` name no release cycle. Ranges, expressions, labels and lists give nothing.
+    Lines inside a block scalar (`run: |`, `key: >-`), everything indented deeper than its key, are text and are not read."""
+    out, ls, block = [], txt.splitlines(), None
+    for i, ln in enumerate(ls):  # blank the text of block scalars, keeping the line numbers
+        if block is not None and (not ln.strip() or len(ln) - len(ln.lstrip()) > block):
+            ls[i] = ""
+        else:
+            block = len(m[1]) if (m := BLOCK_HEAD.fullmatch(ln)) else None
+    for i, ln in enumerate(ls):
+        if (m := CI_RUNTIME.fullmatch(ln)) and (m[2] == "node" or "." in m[4]):
+            up = next((x for x in reversed(ls[:i]) if x.strip() and not x.lstrip().startswith("#") and len(x) - len(x.lstrip()) < len(m[1])), "")
+            if re.fullmatch(r"\s*(?:-\s+)?with:\s*(?:#.*)?", up):
+                out.append(("runtime", f, {"node": "nodejs"}.get(m[2], m[2]), m[4], m[2], "ci", i + 1))
+    return out
+
+
 def norm(eco, n):
     """Lock-map key: PEP 503 normalised for pip, unchanged otherwise."""
     return re.sub(r"[-_.]+", "-", n).lower() if eco == "pip" else n
@@ -930,15 +1043,73 @@ def pep_sat(spec, v):
     return sat(spec, v, composer=True) if spec else True
 
 
+NPM_LOCKED = re.compile(r"(?:(?:npm:|/)?((?:@[^/@:\s]+/)?[^/@:\s]+)[@/])?(\d[0-9A-Za-z.+\-]*)(?:[_(].*)?")  # `1.2.3`, `real@1.2.3`, `/real/1.2.3`, peer suffix
+
+
+def npm_locked(name, value):
+    """(package, version) of one locked value under manifest key `name`; None when it has no version (link, file, git)."""
+    m = NPM_LOCKED.fullmatch(value)
+    return (m[1] or name, m[2]) if m else None
+
+
+NPM_RANGE = re.compile(r"\s*(?:$|[\^~<>=*]|[xX](?:$|\.)|v?\d+(?:\.(?:\d+|[xX*]))*(?:[-+][\w.\-+]*)?(?:$|\s|\|))")  # what may follow `npm:` for the key itself
+
+
+def npm_wanted(name, spec):
+    """(package, range) a manifest entry asks for; None when the spec is no registry range (workspace:, catalog:, file:, git), so an entry is enough."""
+    if spec.startswith("npm:"):
+        at = spec.rfind("@")
+        if at > 4:
+            return spec[4:at], spec[at + 1:]
+        if spec[4:] in ("latest", "next", "beta"):  # a tag of the key itself
+            return name, "*"
+        return (name, spec[4:]) if NPM_RANGE.match(spec[4:]) else (spec[4:], "*")
+    return None if ":" in spec or "/" in spec else (name, spec)
+
+
+NPM_PRE_PIN = re.compile(r"\s*=?\s*v?(\d+\.\d+\.\d+-[0-9A-Za-z.\-]+)(?:\+[\w.\-]+)?\s*")  # an exact pin on a pre-release
+NPM_PRE_TAIL = re.compile(r"(\^|~>?|>=|<=|>|<)(\s*v?\d+\.\d+\.\d+)-[0-9A-Za-z.\-]+")  # an operator, its release numbers, the pre-release tail
+
+
+def npm_sat(spec, ver):
+    """sat() for npm with pre-releases: an exact pin on one is met only by that same version (build metadata aside). For a locked release, the tail
+    of a range bound is dropped, and since a release is above its own pre-releases `<= X-pre` reads `< X` and `> X-pre` reads `>= X`.
+    A locked pre-release against a range is left to sat()."""
+    v = ver.split("+")[0]
+    if (m := NPM_PRE_PIN.fullmatch(spec)):
+        return v == m[1]
+    if "-" not in v:
+        spec = NPM_PRE_TAIL.sub(lambda m: {"<=": "<", ">": ">="}.get(m[1], m[1]) + m[2], spec)
+    return sat(spec, ver)
+
+
 def drift_rows(f, specs, locked, eco, **kw):
-    """Rows for manifest specs that no locked version satisfies (or that the lock lacks); locked maps name -> [versions]."""
+    """Rows for manifest specs that no locked version satisfies (or that the lock lacks); locked maps name -> [versions]. For npm both sides are
+    pairs: an alias is satisfied only by a locked value of the same package in range. A value without a version carries the range it was made for (`for <spec>`) and is in step only if
+    that is the manifest's own text; a value that says neither (`link:`) is not judged."""
     out = []
     for n, s in specs:
         vs = locked.get(norm(eco, n))
         if not vs:
             out.append(row(f, n, eco, "drift", "", note=f"manifest requires {s} but the lockfile has no entry; re-lock"))
-        elif not any((pep_sat(s, v) if eco == "pip" else sat(s, v, **kw)) for v in vs):
-            out.append(row(f, n, eco, "drift", vs[0], note=f"manifest requires {s} but the lockfile pins {', '.join(vs)}; re-lock"))
+            continue
+        if eco == "npm":
+            want, pairs = npm_wanted(n, s), [npm_locked(n, v) for v in vs]
+            made = [v[4:] for v in vs if v.startswith("for ")]
+            if want is None or any(p and p[0] == want[0] and npm_sat(want[1], p[1]) for p in pairs) or s.removeprefix("npm:") in [m.removeprefix("npm:") for m in made]:
+                continue
+            if any(not p and not v.startswith("for ") for p, v in zip(pairs, vs)):  # the lock does not say what it was made for
+                continue
+            pinned = [p for p in pairs if p]
+            if not pinned:
+                out.append(row(f, n, eco, "drift", "", note=f"manifest requires {s} but the lockfile was made for {', '.join(made)}; re-lock"))
+                continue
+            cur, shown = pinned[0][1], [v if p == want[0] else f"{p}@{v}" for p, v in pinned]
+        elif any((pep_sat(s, v) if eco == "pip" else sat(s, v, **kw)) for v in vs):
+            continue
+        else:
+            cur, shown = vs[0], vs
+        out.append(row(f, n, eco, "drift", cur, note=f"manifest requires {s} but the lockfile pins {', '.join(shown)}; re-lock"))
     return out
 
 
@@ -1168,7 +1339,10 @@ def collect(root, files, today):
                 add(f, "npm", p_npm_lock(txt), p_npm_root(txt))
                 npmpk[os.path.dirname(f)] = json.loads(txt).get("packages") or {}
             elif b == "yarn.lock":
-                add(f, "npm", p_yarn_lock(txt))
+                deps.extend((f, "npm", n, v) for n, v in p_yarn_lock(txt))  # look-ups; drift needs the names the manifest uses
+                m = lockdir.setdefault((os.path.dirname(f), "npm"), {})
+                for n, v in p_yarn_root(txt):
+                    m.setdefault(n, []).append(v)
             elif b == "pnpm-lock.yaml":
                 add(f, "npm", p_pnpm_lock(txt))
                 for imp, direct in p_pnpm_root(txt).items():  # drift compares each package dir with its own direct installs
@@ -1235,6 +1409,7 @@ def collect(root, files, today):
                 rows.extend(docker_rows(f, txt, today))
             elif re.search(r"(^|/)\.github/(workflows|actions)/.*\.ya?ml$", f) or b in ("action.yml", "action.yaml"):
                 rows.extend(action_rows(f, txt))
+                rows.extend(ci_rows(f, txt))
             elif b.endswith((".yaml", ".yml")) and re.search(r"(?m)^apiVersion:", txt) and re.search(r"(?m)^kind:", txt):  # Kubernetes manifest: container images
                 rows.extend(docker_rows(f, txt, today))
             elif b in ("rust-toolchain", "rust-toolchain.toml"):
@@ -1281,8 +1456,7 @@ def collect(root, files, today):
                     if anc is not None and (ws in npmpk[anc] or any(re.fullmatch(re.escape(g.removeprefix("./").rstrip("/")).replace(r"\*\*", ".*").replace(r"\*", "[^/]*"), ws) for g in wsg or [] if isinstance(g, str))):
                         pk_ = npmpk[anc]
                         ent = {n: pk_.get(f"{ws}/node_modules/{n}") or pk_.get(f"node_modules/{n}") or {} for n, _ in specs}  # own copy first, then hoisted
-                        specs = [(n, sp) for n, sp in specs if not ent[n].get("link")]  # linked sibling workspaces have no version
-                        lk = {n: [e["version"]] for n, e in ent.items() if e.get("version")}  # a missing entry becomes a "no entry" drift row
+                        lk = {n: [v] for n, e in ent.items() if e and (v := npm_value(n, e, pk_, pk_.get(ws)))}  # a missing entry becomes a "no entry" drift row
                 if lk is not None:
                     rows.extend(drift_rows(f, specs, lk, "npm"))
                 elif not any((a, "npm") in lockdir for a in ancestors(d)):  # no lock anywhere above: an exact manifest pin is the installed version
@@ -1543,7 +1717,11 @@ def run(root, files, today, budget=45.0):
         r = fin(x, lambda note: row(f, label, "runtime", "not-checked", ver, note=note))
         if kind == ["allows"] and r["status"] == "eol":
             r["note"] = f"composer require.php allows EOL {prod} {ver}; " + r["note"]
-        if kind == ["min"]:  # a minimum names no toolchain in use: no advisories
+        if kind[:1] == ["ci"]:
+            r["line"] = kind[1]
+            if r["status"] == "eol":
+                r["note"] += "; named in a CI file: check whether this job builds or ships what runs"
+        if kind == ["min"] or kind[:1] == ["ci"]:  # a minimum or a CI version names no toolchain in use: no advisories
             if r["status"] == "outdated":
                 r.update(status="current", behind="", target="")
         else:
@@ -1563,21 +1741,68 @@ def run(root, files, today, budget=45.0):
     return sorted(uniq_rows, key=lambda r: (RANK[rule_of(r)], r["file"], r["name"]))
 
 
+# a lookup that got no whole answer, as Net.get words it: `<host>: <reason>` (also one that broke off, IncompleteRead) or the open circuit; an HTTP status or an answer that is no JSON does not match
+HOST_DOWN = re.compile(r"lookup failed \(OSError: ([\w\-]+(?:\.[\w\-]+)+(?::\d+)?)(?: unreachable \(circuit open|: (?![A-Z]\w+: ))")
+
+
+def unreached(rows):
+    """--full: (TSV lines, rows left). One line per (host, ecosystem) that could not be reached and one per ecosystem that ran out of the time
+    budget, over every file, at the first member's file and line. audit_sweep.cause() must class each as it classes the member rows, so a
+    time-out and a lookup cut off by the budget say so in the text."""
+    groups, rest = {}, []
+    for r in sorted(rows, key=lambda r: (r["file"], r["line"], r["name"])):
+        note = r["note"] if rule_of(r) == "not-checked" else ""
+        m = HOST_DOWN.search(note)
+        if "time budget exhausted" in note:
+            groups.setdefault(("", r["kind"]), []).append(r)
+        elif m:
+            groups.setdefault((m[1], r["kind"]), []).append(r)
+        else:
+            rest.append(r)
+    out = []
+    for (host, kind), g in sorted(groups.items()):
+        if host:
+            # only the two forms fault() words, so no other text of a note reaches the row
+            why = sorted({w for r in g for w in re.findall(rf"OSError: {re.escape(host)}: (\w+|Tunnel connection failed: \d+)\)(?:;|$)", r["note"])})
+            if not why and any("timed out" in r["note"] for r in g):
+                why = ["timed out"]
+            head = f"{host} could not be reached" + (f" ({'; '.join(why)})" if why else "")
+        else:
+            head = "time budget used up" + (" during lookup" if any("lookup failed" in r["note"] for r in g) else "")
+        names = list(dict.fromkeys(r["name"] for r in g))
+        unknown = sorted({"vulnerability status unknown" if "OSV lookup failed" in r["note"] else "currency unknown" for r in g})
+        msg = (f"{head}: {len(names)} {kind} packages in {len({r['file'] for r in g})} files not checked (first 3: {', '.join(names[:3])}); "
+               f"{' and '.join(unknown)}")
+        out.append("\t".join(x.replace("\t", " ").replace("\n", " ") for x in (g[0]["file"], str(g[0]["line"]), "not-checked", msg)))
+    return out, rest
+
+
 def main(argv=None):
-    """CLI entry: print TSV rows (non-current, not-checked groups over 3 collapsed) or JSON (all rows); exit 0."""
+    """CLI entry: print TSV rows (non-current, not-checked groups over 3 collapsed; --full also one row per unreached host) or JSON (all rows);
+    exit 0."""
     ap = argparse.ArgumentParser(description="dependency currency detector")
     ap.add_argument("--root", default=".")
     ap.add_argument("--stdin", action="store_true", help="newline-separated paths relative to --root (default: git ls-files)")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--full", action="store_true", help="whole-repo scan: one TSV row per unreached host and ecosystem")
     ap.add_argument("--budget", type=float, default=45.0)
     ap.add_argument("--today", default=datetime.date.today().isoformat())
     a = ap.parse_args(argv)
     files = [x for x in sys.stdin.read().split("\n") if x] if a.stdin else subprocess.run(
         ["git", "-C", a.root, "ls-files", "-z"], capture_output=True, text=True, check=False).stdout.split("\0")
-    rows = run(a.root, [x for x in files if x], a.today, a.budget)
+    files = [x for x in files if x]
+    if not files:
+        print("nothing checked: no files listed on stdin or by git ls-files", file=sys.stderr)
+        return 2
+    rows = run(a.root, files, a.today, a.budget)
+    if not rows:
+        print("nothing compared: no dependency or pinned version found in %d files" % len(files), file=sys.stderr)
     if a.json:
         print(json.dumps([dict(r, rule=rule_of(r)) for r in rows], indent=1))
     else:
+        if a.full:
+            down, rows = unreached(rows)
+            print("".join(x + "\n" for x in down), end="")
         groups = {}  # not-checked rows sharing file, ecosystem and note
         for r in rows:
             if rule_of(r) == "not-checked":

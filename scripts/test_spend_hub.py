@@ -98,10 +98,10 @@ class Waste(TmpCase):
 
     def test_fixture_levers_ranked_with_share_and_change(self):
         w = report(self.projects)["waste"]
-        self.assertEqual([r["lever"] for r in w["levers"]], ["pin main cache", "lower LANE_TOOL_CAP", "auto-compact"])
-        self.assertEqual([round(r["share"], 3) for r in w["levers"]], [0.353, 0.168, 0.060])
+        self.assertEqual([r["lever"] for r in w["levers"]], ["pin main cache", "auto-compact", "lower LANE_TOOL_CAP"])
+        self.assertEqual([round(r["share"], 3) for r in w["levers"]], [0.456, 0.139, 0.132])
         self.assertIn('"promptCacheTtl": "1h"', w["levers"][0]["change"])
-        self.assertIn("LANE_TOOL_CAP", w["levers"][1]["change"])
+        self.assertIn("LANE_TOOL_CAP", w["levers"][2]["change"])
         self.assertEqual({r["state"] for r in w["levers"]}, {"unset"})
         self.assertEqual((w["measured"], w["skipped_over_cap"], w["spend_coverage"]), (1, 0, 1.0))
         self.assertGreater(w["subagent_share"], 0.0)

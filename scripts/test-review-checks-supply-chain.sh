@@ -93,7 +93,7 @@ run() { local p=$1; shift; PATH="$p:$T/base:$T/sys" bash "$RC" --base "${BASE:-b
 has() { jq -e --arg f "$1" --arg r "$2" --arg m "$3" 'any(.[]; .tool=="dep-risk" and .file==$f and .rule==$r and (.message|test($m)))' "$T/out" >/dev/null; }
 run "$T/bin"
 for c in 'package.json typosquat-near reactt' 'package.json vcs-or-url-dep owner-lib' 'package.json unpinned-dep floaty' 'package.json install-script postinstall' \
-         'requirements.txt typosquat-near reqeusts' 'requirements.txt unpinned-dep looseness' 'requirements.txt vcs-or-url-dep acme/pkg' 'setup.py install-script cmdclass' 'package.json install-script prepare' 'package.json npm-alias left-pad' 'requirements.txt dependency-confusion extra-index-url'; do
+         'requirements.txt typosquat-near reqeusts' 'requirements.txt unpinned-dep looseness' 'requirements.txt vcs-or-url-dep fetched' 'setup.py install-script cmdclass' 'package.json install-script prepare' 'package.json npm-alias left-pad' 'requirements.txt dependency-confusion extra-index-url'; do
   set -- $c; has "$1" "$2" "$3" && ok "positive: $1 $2" || bad "positive: $1 $2"
 done
 n=$(jq '[.[] | select(.tool=="dep-risk")] | length' "$T/out")
@@ -125,7 +125,7 @@ printf '{"dependencies": ' >package.json
 drun package.json | grep -qE $'^package.json\t0\tnot-checked\t' && ok "malformed package.json is not-checked" || bad "malformed package.json"
 printf '{"name":"a","peerDependencies":{"p":"git+https://example.com/x.git"},"overrides":{"o":"*","nest":{"deep":"*"}},"resolutions":{"r":"github:acme/r"},"bundleDependencies":["reactt"],"dependencies":{"nl":"git+https://example.com/a\\nb"}}' >package.json
 out=$(drun package.json)
-for m in 'peerDependencies' 'o@\*' 'r@github' 'bundleDependencies'; do grep -q "$m" <<<"$out" && ok "package.json section: $m" || bad "package.json section: $m"; done
+for m in 'peerDependencies' 'o@\*' 'vcs-or-url-dep.r from github (' 'bundleDependencies'; do grep -q "$m" <<<"$out" && ok "package.json section: $m" || bad "package.json section: $m"; done
 [ -z "$(awk -F'\t' 'NF!=4' <<<"$out")" ] && ok "newline in a spec cannot split a row" || bad "row split by newline"
 printf '{"bundleDependencies":true,"scripts":{"postinstall":"node x.js"}}' >package.json
 drun package.json | grep -q 'install-script' && ok "bool bundleDependencies does not hide an install script" || bad "bool bundleDependencies crash"

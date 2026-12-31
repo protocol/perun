@@ -61,6 +61,13 @@ class StartupFiles(unittest.TestCase):
         session_ie = r["main"]["input_equivalent"] + r["subagents_totals"]["input_equivalent"]
         self.assertAlmostEqual(row["share_of_session_ie"], 270 / session_ie, places=4)
 
+    def test_lanes_on_a_model_with_cheaper_cache_reads(self):
+        # the same lanes at 0.05: 1.25*2 + 0.05*2 = 2.6 (they read no cache themselves, so their own input-eq is the same at both prices)
+        e = Env(self, files={"CLAUDE.md": 400})
+        for p in Path(e.session[:-len(".jsonl")]).glob("subagents/*.jsonl"):
+            p.write_text(p.read_text().replace("claude-sonnet-5", "claude-sonnet-5-6"))
+        self.assertEqual(e.report()["startup_files"][0]["ie_upper"], 260.0)
+
     def test_missing_files_skipped_and_no_project_or_lanes(self):
         e = Env(self, files={"CLAUDE.md": 40})
         self.assertEqual([r["file"] for r in e.report()["startup_files"]], ["CLAUDE.md"])
@@ -79,7 +86,7 @@ class StartupFiles(unittest.TestCase):
         self.assertEqual((top["lever"], top["saving_ie"], top["estimate"]),
                          ("trim user-level CLAUDE.md (estimate: 50% of its cost)", r["startup_files"][0]["ie_upper"] * tr.TRIM_FRACTION, True))
         text = tr.render_text(r)
-        self.assertIn("Lever: trim or split user-level CLAUDE.md (est 10000 tokens): up to 27000.0 ie contributed, an estimated 13500.0 ie saved if 50% is cut", text)
+        self.assertIn("Lever: trim or split user-level CLAUDE.md (est 10000 tokens): up to 2700.0 ie contributed, an estimated 1350.0 ie saved if 50% is cut", text)  # each lane starts with 1,000 tokens
         self.assertNotIn(str(Path(r["session"]).parent), text.split("Token report")[1].split("\n", 1)[1])
 
     def test_every_ranking_row_has_estimate_flag(self):
