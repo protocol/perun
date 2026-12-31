@@ -13,17 +13,17 @@
 
 A yes is advice, not permission: a message, push, merge, deploy, delete and all else that can't be undone still needs the owner's grant, in list mode too. "Let the council review it" asks for a review; it is not the yes.
 
-Use row two rarely: with its reader 400–900k tokens (Dec 2026), 15 minutes to 2 hours; 100 calls cost five times as much as 15.
+Row two is rare: with its reader 400–900k tokens (Dec 2026), 15 minutes to 2 hours; 100 calls cost five times as much as 15.
 
 ## 2. The packet: one page
 
-All files go in `.perun/`, never in git (`*` in `.perun/.gitignore`). Start quoted lines with `> ` and name the source. `scripts/council_round.py new <name> [--code]` sets it up. Made-up test inputs take the form of a real output.
+All files go in `.perun/`, never in git (`*` in `.perun/.gitignore`). Start quoted lines with `> ` and name the source. `scripts/council_round.py new <name> [--code]` sets it up. Made-up test inputs look like real output.
 
 1. **The action itself**: final text, command or diff, not a description; whose idea (owner or agent).
 2. **Claims**, each with the command or the place that checks it.
 3. **Version**: commit or date of the files behind the claims; live page: its text now.
 4. **Rules the action will meet**: owner's standing rules, permission checks, freezes.
-5. **Earlier rulings**: search decision records for subject words; quote the ruling or write "none found for: <words>".
+5. **Earlier rulings**: search records for subject words; quote the ruling (a yes: below its exact question and limits) or write "none found for: <words>".
 6. **What can't be undone**, the way back.
 7. **Stop rule**, the command reading its signal, tried once.
 
@@ -38,15 +38,15 @@ Only **PASS_TO_USER** (yes), **REVISE** (no unless), **HOLD** (no).
 
 ## 4. Three evil twins in parallel, each alone
 
-Check the council's repairs first, never by doing the step. The twins get the repaired text:
+Check the council's repairs first, never by doing the step; twins get the repaired text:
 
 - **Failure:** which sentence is false, what breaks?
-- **Not undoable:** what can't be taken back, and what does a reader learn that they should not?
+- **Not undoable:** what can't be taken back; what does a reader learn that they should not?
 - **Hidden cost:** whose work, trust or money, is it what the owner asked for, and what is cheaper, doing nothing included?
 
 Own code: each twin runs it in a separate copy (fresh clone, no `.env`; never what deletes, sends or deploys) and brings a repair as a tested patch. Foreign code is only read, an outside pull request too.
 
-A finding with proof changes the action or gets a proven answer; votes don't overrule it. Its finder or a fresh twin checks the repair, not the author.
+A finding with proof changes the action or gets a proven answer; votes don't beat it. Its finder or a fresh twin checks the repair, not the author.
 
 ## 5. List mode
 
@@ -58,7 +58,7 @@ Before asking the owner or starting: one file in `.perun/decisions/`, under 30 m
 
 ## 7. After the work
 
-A reader new to the discussion reads the finished diff, text or live result against the packet and, for code, runs the tests that name a changed file, not the author's list, and names any left out.
+A newcomer reads the finished diff, text or live result against the packet and, for code, runs the tests that name a changed file, not the author's list, and names any left out.
 
 ## Brief to paste
 
