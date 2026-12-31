@@ -32,7 +32,12 @@ SUMMARY = "header-config: web app found; %d not found in repo config; silence is
 NO_WEB = "header-config: no supported web app found\n"
 USAGE = "usage: header_config.py DIR\n"
 WEB = {"package.json": '{"dependencies": {"express": "^4.0.0"}}\n'}  # one listed framework dependency makes a web app
-BARE = [(".", 0, "header-not-found", NOT_FOUND % h) for h in (CSP, RP, XCTO, XFO)]  # a web app that names nothing, in output order
+def missing(*headers):
+    """The one header-not-found row, listing these headers."""
+    return [(".", 0, "header-not-found", NOT_FOUND % ", ".join(headers))]
+
+
+BARE = missing(CSP, RP, XCTO, XFO)  # a web app that names nothing
 LISTED = ("next", "express", "fastify", "koa", "hono", "@nestjs/core", "nuxt", "@sveltejs/kit", "astro")
 
 # One fixture per evidence source: the (file, header) pairs it must give, and nothing else.
@@ -214,6 +219,11 @@ def parse(stdout):
     return rows
 
 
+def not_found(rows):
+    """The headers the one header-not-found row lists, in its order."""
+    return [h for r in rows if r[2] == "header-not-found" for h in r[3].split(" not found")[0].split(", ")]
+
+
 def pairs(rows, rule):
     """{(file, first word of the message)} for the rows of one rule: the header, or the package for a middleware row."""
     return {(r[0], r[3].split()[0]) for r in rows if r[2] == rule}
@@ -245,7 +255,7 @@ class HeaderConfig(unittest.TestCase):
         return rc, parse(out.getvalue()), err.getvalue()
 
     def missing(self, files):
-        return [r[3].split()[0] for r in self.scan(files)[0] if r[2] == "header-not-found"]
+        return not_found(self.scan(files)[0])
 
     def test_golden_rows(self):
         rows, err = self.scan(GOLD)
@@ -262,7 +272,7 @@ class HeaderConfig(unittest.TestCase):
     def test_exact_not_found_message(self):
         rows, err = self.scan(WEB)
         self.assertEqual(rows, BARE)
-        self.assertEqual(rows[0][3], "content-security-policy not found in repo config (hosting, CDN or proxy layers may set it; confirm with dynamic_probe.py on a running instance)")
+        self.assertEqual(rows[0][3], "content-security-policy, referrer-policy, x-content-type-options, x-frame-options not found in repo config (hosting, CDN or proxy layers may set it; confirm with dynamic_probe.py on a running instance)")
         self.assertEqual(err, SUMMARY % 4)
 
     def test_middleware_forms_and_no_not_found_rows(self):
@@ -314,7 +324,7 @@ class HeaderConfig(unittest.TestCase):
         self.assertNotIn(HSTS, self.missing(WEB))
         rows, _ = self.scan({**WEB, "app.js": 'res.setHeader("Strict-Transport-Security", "max-age=1");\n'})
         self.assertEqual(pairs(rows, "header-found"), {("app.js", HSTS)})
-        self.assertEqual([r[3].split()[0] for r in rows if r[2] == "header-not-found"], [CSP, RP, XCTO, XFO])
+        self.assertEqual(not_found(rows), [CSP, RP, XCTO, XFO])
 
     def test_ignored_paths_give_no_evidence(self):
         files = {"%s/a.js" % d: EVIDENCE for d in IGNORED_DIRS}
@@ -362,14 +372,14 @@ class HeaderConfig(unittest.TestCase):
     def test_unreadable_file_is_reported_without_a_root_dependency(self):
         rc, rows, err = self.call({**WEB, "src/locked.js": 'x("Referrer-Policy")\n', "src/ok.js": 'x("X-Frame-Options")\n'}, denied_file="src/locked.js")
         self.assertEqual(rc, 0)
-        self.assertEqual(rows, BARE[:3] + [("src/locked.js", 0, "not-checked", "file not readable"), ("src/ok.js", 1, "header-found", FOUND % XFO)])
+        self.assertEqual(rows, missing(CSP, RP, XCTO) + [("src/locked.js", 0, "not-checked", "file not readable"), ("src/ok.js", 1, "header-found", FOUND % XFO)])
         self.assertEqual(err, SUMMARY % 3)  # only the denied path failed: the rest of the tree was still read
 
     def test_unlistable_directory_is_reported(self):
         files = {**WEB, "src/private/_headers": "X-Frame-Options: DENY\n", "src/ok.js": 'x("Referrer-Policy")\n'}
         rc, rows, err = self.call(files, denied_dir="src/private")
         self.assertEqual(rc, 0)
-        self.assertEqual(rows, [r for r in BARE if r[3].split()[0] != RP] + [("src/ok.js", 1, "header-found", FOUND % RP), ("src/private", 0, "not-checked", "directory not listable")])
+        self.assertEqual(rows, missing(CSP, XCTO, XFO) + [("src/ok.js", 1, "header-found", FOUND % RP), ("src/private", 0, "not-checked", "directory not listable")])
         self.assertEqual(err, SUMMARY % 3)
 
     def test_unread_detection_input_is_not_reported_as_no_web_app(self):
@@ -436,7 +446,7 @@ class HeaderConfig(unittest.TestCase):
     def test_middleware_text_in_a_string_does_not_hide_the_leads(self):
         src = 'const hint = "import helmet from \'helmet\'";\nres.setHeader("Content-Security-Policy", "default-src \'self\'");\n'
         rows, err = self.scan({**WEB, "app.js": src})
-        self.assertEqual(rows, [r for r in BARE if r[3].split()[0] != CSP] + [("app.js", 2, "header-found", FOUND % CSP)])
+        self.assertEqual(rows, missing(RP, XCTO, XFO) + [("app.js", 2, "header-found", FOUND % CSP)])
         self.assertEqual(err, SUMMARY % 3)
 
     def test_a_real_import_is_found_at_its_own_line_beside_text_and_type_imports(self):
@@ -474,7 +484,7 @@ class HeaderConfig(unittest.TestCase):
             with self.subTest(name):
                 rows, _ = self.scan({**WEB, "app.js": src})
                 self.assertEqual([r for r in rows if r[2] == "header-found"], [("app.js", line, "header-found", FOUND % header)])
-                self.assertNotIn(NOT_FOUND % header, [r[3] for r in rows])
+                self.assertNotIn(header, not_found(rows))
 
     def test_a_csp_read_does_not_hide_the_x_frame_options_lead(self):
         src = 'const v = res.headers.get("Content-Security-Policy");\nconst embed = "frame-ancestors *";\n'
@@ -559,7 +569,7 @@ class HeaderConfig(unittest.TestCase):
             web = {**WEB, "server.js": 'res.setHeader("X-Content-Type-Options", "nosniff");\n', "src/big.js": b"a" * 1_000_001}
             r = subprocess.run(["bash", str(RC), "--full", "--repo", str(repo("web", web))], capture_output=True, text=True, env=env)
             rows = [x for x in json.loads(r.stdout) if x["tool"] == "header-config"]
-            want = {(".", 0, "header-not-found", NOT_FOUND % h) for h in (CSP, RP, XFO)} | {("src/big.js", 0, "not-checked", "file over 1 MB not read")}
+            want = set(missing(CSP, RP, XFO)) | {("src/big.js", 0, "not-checked", "file over 1 MB not read")}
             self.assertEqual({(x["file"], x["line"], x["rule"], x["message"]) for x in rows}, want)  # the found row for x-content-type-options stays out
             self.assertEqual(len(rows), len(want))
             self.assertIn(SUMMARY % 3, r.stderr)

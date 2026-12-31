@@ -1,0 +1,1 @@
+- The security headers that a web app does not name in its configuration are now one row that lists them, instead of one row for each header.
