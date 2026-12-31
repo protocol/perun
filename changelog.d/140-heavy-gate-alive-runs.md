@@ -1,0 +1,1 @@
+- The heavy-run gate now counts every test or build run that is alive, not only the ones that hold a heavy slot: with more runs than cores, the next heavy one waits. One or two test files still pass. Where the process list cannot be read, a hold says the runs were not counted and nothing else changes.

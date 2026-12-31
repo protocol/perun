@@ -15,6 +15,11 @@ RAM; swap is not read, one sample shows no trend) or when the machine-wide heavy
 slot count (perun_policy.heavy_slots; local_cpu=maximize raises it to every core). Otherwise it
 prints nothing and the call proceeds. While a train gate holds the EXCLUSIVE lease (perun_policy.py heavy-exclusive) every heavy command is denied with "gate running: wait" and that deny is never bypassed or counted. It never takes a lease and never stops or deletes anything.
 Pre-merge exemption: leases of kind `pre-push` (stage_run's tag for the pre-push gate a merge pool runs before every merge) are not counted while load1 < PREMERGE_LOAD_FRAC x cores and fewer than PREMERGE_MAX (3) are held; the exclusive train lease and every other kind (train-verify, train-browser) still count.
+Living runs: a heavy command is also held ("test-runs-alive N>cores") when this user has more test or build runs alive
+than there are cores, whether or not those called themselves heavy. A run under another run counts once, and a command
+issued from inside a run is not held for this (no deadlock). The list is one `ps`; where it cannot be read (the macOS
+sandbox) a hold says "test runs not counted" and the verdict is the one without it. One or two test files stay light.
+
 Light forms are never held: --version/--help, `command -v TOOL`, --download-db-only, --package-lock-only (not on `npm ci`, which wipes node_modules), a scanner with no
 argument (a bare `grype` fed by a pipe or `<` reads an SBOM from stdin and is held), `grype db|version|help` (a target such as `db:latest` or `help.json` is not one).
 
@@ -26,7 +31,7 @@ cannot turn into a block. Register it as `python3 ".../heavy_gate.py" || true`.
 
 Fast path (<200ms): one os.getloadavg(), one memory_pressure or /proc/meminfo read, one swap read
 (no two-sample trend, no `top`). Test injection: PERUN_GATE_LOAD1, PERUN_GATE_CORES,
-PERUN_GATE_FREE_RAM_PCT override the readings; PERUN_HEAVY_DIR points the lease dir at a fixture.
+PERUN_GATE_FREE_RAM_PCT override the readings, PERUN_GATE_PS names a file of `pid ppid command` lines read instead of `ps`; PERUN_HEAVY_DIR points the lease dir at a fixture.
 """
 import json
 import os
@@ -249,6 +254,69 @@ def _heavy(command, patterns, on_parse_error):
     return False
 
 
+TEST_SCRIPT = re.compile(r"(^|/)(test[-_][^/]*\.(sh|py)|[^/]*[._](test|spec)\.[cm]?[jt]sx?|ci-tests\.d/[^/]*\.sh)$")
+
+
+def is_run(argv, patterns) -> bool:
+    """True when a living process's argv is a test or build run: a heavy pattern, or a test script under an interpreter.
+    A `-c` shell or worker is not one (its children are looked at themselves)."""
+    toks = strip_wrappers(argv)
+    if not toks or LIGHT_FLAGS & set(toks):
+        return False
+    head = toks[0].lower()
+    if head.startswith("python") and toks[1:2] == ["-m"]:
+        toks = toks[2:]
+    elif head in SHELLS or head in ("node", "bun") or head.startswith("python"):
+        i = next((i for i in range(1, len(toks)) if not toks[i].startswith("-")), 0)
+        if not i or any(re.fullmatch("-[a-z]*c", t) for t in toks[1:i]):
+            return False
+        if TEST_SCRIPT.search(toks[i]):
+            return True
+        if any(re.match(p, " ".join(toks)) for p in patterns):
+            return True
+        toks = [os.path.basename(toks[i])] + toks[i + 1:]
+    seg = " ".join(toks)
+    return bool(toks) and (bool(TEST_SCRIPT.search(toks[0])) or any(re.match(p, seg) for p in patterns))
+
+
+def alive_runs(patterns):
+    """`(living runs, this hook is inside one)` for the current user, or None when the process list cannot be read.
+    A run whose ancestor is a run is not counted again."""
+    fixture = os.environ.get("PERUN_GATE_PS")
+    try:
+        if fixture:
+            with open(fixture) as f:
+                text = f.read()
+        else:
+            import subprocess
+            text = subprocess.run(["ps", "-U", str(os.getuid()), "-o", "pid=,ppid=,command="], capture_output=True,
+                                  text=True, errors="replace", timeout=1, check=True).stdout
+        procs = {int(p[0]): (int(p[1]), p[2]) for p in (line.split(None, 2) for line in text.splitlines()) if len(p) == 3}
+    except Exception:  # no ps, refused by a sandbox, too slow: not counted
+        return None
+    if not fixture and os.getpid() not in procs:  # a list without ourselves is a filtered one
+        return None
+    runs = set()
+    for pid, (_, cmd) in procs.items():
+        try:
+            if is_run(cmd.split(), patterns):
+                runs.add(pid)
+        except ValueError:  # an argv that does not parse as shell words
+            pass
+
+    def under(pid):
+        seen = set()
+        while pid in procs and pid not in seen:
+            seen.add(pid)
+            pid = procs[pid][0]
+            if pid in runs:
+                return True
+        return False
+
+    return sum(not under(p) for p in runs), under(os.getpid())
+
+
+uncounted = ""  # set by verdict(), read by main()
 PREMERGE_KIND = "pre-push"  # stage_run's lease kind for the pre-push gate, the check a merge pool runs before each merge
 PREMERGE_LOAD_FRAC = 0.5  # ponytail: one fixed fraction of cores; tune from heavy-denies.json if the gate still closes under normal load
 PREMERGE_MAX = 3  # this many pre-merge leases at once count again (a real pile-up)
@@ -272,6 +340,9 @@ def verdict(policy_cpu="efficient") -> tuple:
         ram = host_probe.read_free_ram_pct()
     if perun_policy.exclusive_holder(perun_policy.lease_dir()):
         return "HOLD gate running: wait", load1, cores, ram
+    global uncounted
+    alive = alive_runs(heavy_patterns())
+    uncounted = "" if alive else "; test runs not counted: process list unreadable"  # said in the deny message only
     swap = 0.0  # one sample cannot show a trend; (0, 0) keeps decide() reading load and RAM
     v = host_probe.decide(swap_samples=(swap, swap), free_ram_pct=ram, lane_type="heavy",
                           load1=load1, cores=cores)
@@ -286,6 +357,8 @@ def verdict(policy_cpu="efficient") -> tuple:
         held -= sum(perun_policy.lane_weight(k, 0, None) for k, _ in pre)
     if held >= slots:
         return f"HOLD heavy-lease-full {held:g}/{slots}", load1, cores, ram
+    if alive and alive[0] > cores and not alive[1]:
+        return f"HOLD test-runs-alive {alive[0]}>{cores}", load1, cores, ram
     return None, load1, cores, ram
 
 
@@ -380,7 +453,7 @@ def main() -> int:
             rail_log.fired("heavy_gate")
         except Exception:
             pass
-        msg = (f"machine busy (load {load1:.1f}/{cores} cores, RAM {ram_s}; {reason}" + (f"; held by {who}" if who else "") + "): "
+        msg = (f"machine busy (load {load1:.1f}/{cores} cores, RAM {ram_s}; {reason}" + (f"; held by {who}" if who else "") + uncounted + "): "
                "wait and retry, or narrow the command (one test file, a -k filter, a smaller scan path)")
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
                                                  "permissionDecision": "deny",
