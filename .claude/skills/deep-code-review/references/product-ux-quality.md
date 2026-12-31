@@ -16,7 +16,7 @@ Copilot, and OWASP: no new URL, version, or date the reviewer did not fetch (pri
 fabrication).
 ## Routed depth — load on trigger
 
-This file holds what every UI review needs: the read-first stance, every data state, encoding and colour-alone, self-evidence and density, the named-standard rule, the 🚩 grep, and the pre-ship checklist. Depth lives in sub-files; load one only when its trigger matches the target or the diff:
+This file holds what every UI review needs. Depth lives in sub-files; load one only when its trigger matches the target or the diff:
 
 | Load | When the target or diff … |
 |---|---|
@@ -27,6 +27,7 @@ This file holds what every UI review needs: the read-first stance, every data st
 | `ux-components.md` | renders one concept in more than one place: a shared component or design token, a design-system migration, sibling view variants, a shared search or view-switch across layouts, or one component at single-entity and aggregate scope, or the pre-ship one-component-per-concept box is being ruled |
 | `ux-interaction.md` | adds or changes an interactive control: an input's read-back, a completion message, rich text, a filter or facet option, an in-page anchor, a disabled or hydration-gated control, a disclosure default, change history, or hover / focus parity across instances |
 | `ux-sweep.md` | is a FULL (or broad DIFF) review of a runnable UI, rests a finding on screenshots, compares surfaces for consistency, answers an owner's "feels like a prototype", or ships an export / print / share path |
+| `ux-audit-mode.md` | is a UX or product audit of an app |
 | `ux-gates.md` | claims a UI change verified on screenshot evidence, sets or reviews auto-merge policy for UI changes, imprints a UX gate (Phase 6), or is a parity task (gate 4, the parity differ) |
 
 

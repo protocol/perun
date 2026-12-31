@@ -13,8 +13,6 @@ This file is the map: scope, hard rules, gates, routing. Depth lives in
 when" triggers; a match skips `INDEX.md` (generated fallback). The DIFF
 quick-path never opens it.
 
----
-
 ## How to use this file
 
 **Agent-agnostic.** Any coding agent or model that can read files. Discover
@@ -94,8 +92,6 @@ Phase 0: read `REVIEW.md`, `.review/learned-rules.md` if present (safety floor h
 Dirty / occupied tree → dedicated worktree; planted probes banned on the live
 tree. Skip of the planted-defect probe caps only the gate-self-test claim.
 
----
-
 ## Operating principles (non-negotiable)
 
 1. **Evidence over opinion.** `file:line` (or commit) plus the failing case or
@@ -129,8 +125,6 @@ tree. Skip of the planted-defect probe caps only the gate-self-test claim.
 
 Principles 4-6, 10 and 11 (do no harm, respect the existing design, rank, outcome, confidentiality): `full-map-principles.md` — **read it when** a finding turns on principle 4-6, 10 or 11.
 
----
-
 ## The review method (map)
 
 Work phases in order. Skip only when it provably does not apply, and say so.
@@ -152,8 +146,6 @@ Scanners: `tool-hub.md`; NOT RUN: `scripts/provision_tools.sh`.
 
 Phase 6 imprints **this project's review bar**, never delivery (an overlay
 below, on the owner's yes).
-
----
 
 ## Domain map (A–W)
 
@@ -189,9 +181,7 @@ applicable domains. Language footguns:
 | T | Multi-tenancy & isolation | `domain-t.md` (multi-tenant; Prisma: `tenant_scope_check`) |
 | W | Workflows, jobs & scheduling | `domain-w.md` (when the target runs cron, queues, or multi-step workflows) |
 
-Also: `app-pentest.md` (live), `supply-chain-check.md` (advisories, Actions), `dynamic-probe.md`; `standards-coverage.md` (OWASP/CWE class).
-
----
+Also: `app-pentest.md` (live), `supply-chain-check.md` (advisories, Actions), `dynamic-probe.md`, `ux-audit-mode.md` (UX or product audit of an app); `standards-coverage.md` (OWASP/CWE).
 
 ## Severity rubric & gate
 
@@ -217,13 +207,11 @@ Google eng-practices: approve once the change **definitely improves overall
 code health** — never wave a Blocker/Critical, never approve a regression on
 another axis (principle 4).
 
-Report templates (also `machine-report.md`, `whole-project-report.md`): `full-map-report.md`: **read** at Phase 5.
-
----
+Templates (also `machine-report.md`, `whole-project-report.md`): `full-map-report.md`: **read** at Phase 5.
 
 ## Project stage (calibrates urgency, not severity)
 
-Stage never relaxes the next rule. Model, table, guardrails 1, 3: `full-map-principles.md`, **read** when setting/reading `STAGE`.
+Stage never relaxes the next rule. Model, table, guardrails 1, 3: `full-map-principles.md`, **read** to set/read `STAGE`.
 
 2. **Security, secret-exposure, and data-loss/integrity findings never relax** (nor safety) — a
    `prototype` with an exposed credential is still Critical. These have no "relax"
