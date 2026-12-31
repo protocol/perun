@@ -31,7 +31,7 @@ hits += [hit("pkg/mixed.py", "B101", n) for n in (5, 6, 8, 10)] + [hit("pkg/mixe
 hits += [hit("tests/unit/test_x.py", "B101", n) for n in (1, 2, 3, 4)]  # test dir: per-file summary, untagged
 json.dump({"results": hits}, open(sys.argv[1], "w"))
 PY
-run() { env "$@" REVIEW_SEMGREP_REGISTRY=0 bash "$RC" --base base 2>/dev/null || true; }
+run() { env "$@" REVIEW_SEMGREP_REGISTRY=0 bash "$RC" --base base --hygiene 2>/dev/null || true; }
 q() { python3 -c 'import json,sys; r=json.loads(sys.stdin.read()); b=[x for x in r if x["tool"]=="bandit"]; sm=[x for x in b if x["rule"]=="B101-summary"]; '"$1" <<<"$out"; }
 out=$(run X=1)
 r=0; q 'm=[x for x in sm if x["file"]=="pkg/app.py"]; e="5 B101 hits in this file (showing 3 of 5; REVIEW_FIXTURE_ROWS=all for every row): 3, 7, 9; added: 13"; sys.exit(0 if len(sm)==3 and len(m)==1 and m[0]["message"]==e and m[0]["line"]==3 and m[0]["text"]=="bandit: "+e and m[0]["new"] is True and "hint" not in m[0] else 1)' || r=$?; chk $r "5 B101 in one file -> one B101-summary row, line = first hit, showing 3 of 5, new + added: 13"

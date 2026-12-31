@@ -504,7 +504,7 @@ for f in filter(None, sys.stdin.read().split("\n")):
   done <<<"$jl"
 fi
 
-# Hygiene tier: low-value rows (trivy LOW, hadolint info/style, checkov ids in HYG below) leave the findings unless --hygiene; sjson counts them in $td/hyg.
+# Hygiene tier: low-value rows (trivy LOW, hadolint info/style, checkov ids in HYG below, a test file's assert, import order) leave the findings unless --hygiene; sjson counts them in $td/hyg.
 export REVIEW_HYGIENE_SHOW=$hyg HYG_COUNT="$td/hyg" REVIEW_FILES="$td/files" REVIEW_IS_FULL=$full
 # Scanner JSON (file $2, may have log lines before the JSON, which starts a line) of kind $1 -> TSV: file, line, rule, message.
 # Fails closed: missing, empty or malformed JSON exits non-zero instead of reading as "no findings".
@@ -2329,6 +2329,13 @@ if [ -f "$here/scanner_settings.tsv" ]; then
 else add review-scope "" 0 not-checked "scanner_settings.tsv is missing: scanner settings files were not named"; fi
 r=; for t in $ran; do case " $failed " in *" ${t%%(*} "*) ;; *) r+=" $t" ;; esac; done; ran=$r
 # --only: a name that no check has (a typing mistake) must not read as a clean scan; such a run is not recorded either, the last whole scan stays on record
+# Hygiene too: an assert in a test file (B101, S101) is how a test checks, and unsorted imports (I001) are style. Other rows of the same file stay.
+if [ "$hyg" = 0 ] && [ -s "$raw" ]; then
+  LC_ALL=C awk -F'\t' -v n="$td/hyg" '
+    ($1=="ruff" && $4=="I001") || (($1=="bandit" && $4=="B101") || ($1=="ruff-security" && $4=="S101")) && $2 ~ /(^|\/)(tests?|__tests__)\/|(^|\/)(test_[^\/]*|[^\/]*_test|conftest)\.py$/ {h++; next}
+    {print}
+    END {if (h) print h >>n}' "$raw" >"$td/raw.kept" && cat "$td/raw.kept" >"$raw"
+fi
 [ -z "$only" ] || case " $ran $nr $( { cut -d' ' -f2 "$td/progress"; cut -f1 "$raw"; } 2>/dev/null | sort -u | tr '\n' ' ')" in *" $only "*|*" $only("*|*" $only-history "*) ;; *) w="no check of that name ran (a mistyped name, see --list-tools, or no file here that it reads)"; p=$only; case $only in go-vet) p=go ;; node-check) p=node ;; ruff) command -v ruff >/dev/null || missing+=" ruff" ;; esac; case " $missing " in *" $p "*) w="$p is not installed" ;; esac; add review-scope "" 0 not-checked "--only $only: $w, so this run says nothing about it" ;; esac
 # "new" flags, diff mode only (a --full or --history row may sit on a line no diff added). Flags are pinned so user git config cannot change the parse:
 # --inter-hunk-context=0 and --no-color keep hunk counts and headers exact, the prefixes fix the "+++ b/" name, and -a gives a text file with a NUL byte (invisible-chars rows) hunks instead of "Binary files differ".

@@ -28,7 +28,7 @@ msg = lambda f: "eval [likely-fixture: stub]" if f == "tests/f.py" else "eval"
 res = [{"check_id": rule(f), "path": f, "start": {"line": 1}, "extra": {"message": msg(f)}} for f in sys.argv[2:]]
 json.dump({"results": res, "errors": [], "paths": {"scanned": sys.argv[2:]}}, open(sys.argv[1], "w"))
 PY
-out=$(REVIEW_SEMGREP_REGISTRY=0 bash "$RC" --base base 2>/dev/null || true)
+out=$(REVIEW_SEMGREP_REGISTRY=0 bash "$RC" --base base --hygiene 2>/dev/null || true)
 # q TOOL FILE WANT: exactly one TOOL row for FILE; its hint is WANT ("-" = none); a test-path hint also ends message and text in " [test-path]"
 q() { python3 -c '
 import json, sys

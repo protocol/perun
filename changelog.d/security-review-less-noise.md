@@ -1,0 +1,1 @@
+- A review no longer lists an `assert` in a test file or unsorted imports among its rows; they are counted as hidden and `--hygiene` shows them.

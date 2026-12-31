@@ -32,7 +32,7 @@ bh = [b("tests/test_a.py", "B101", n) for n in A] + [b("app.py", "B101", n) for 
 rh = [s("tests/test_a.py", "S101", n) for n in A] + [s("app.py", "S101", n) for n in A] + [s("few.py", "S101", 1)] + [s("ruffonly.py", "S101", n) for n in A] + [s("four.py", "S101", n) for n in range(1, 5)]
 json.dump({"results": bh}, open(t + "/b.json", "w")); json.dump(rh, open(t + "/r.json", "w"))
 PY
-run() { REVIEW_SEMGREP_REGISTRY=0 bash "$1/review_checks.sh" --full 2>/dev/null || true; }
+run() { REVIEW_SEMGREP_REGISTRY=0 bash "$1/review_checks.sh" --full --hygiene 2>/dev/null || true; }
 run "$SD" >"$T/out.json"
 REVIEW_FIXTURE_ROWS=all run "$SD" >"$T/all.json"
 cp -R "$SD/.." "$T/nosort"; grep -v '^out\.sort(key=lead_rank)' "$SD/review_checks.sh" >"$T/nosort/scripts/review_checks.sh"
