@@ -10,6 +10,9 @@ and assigns, compares or indexes with the result on that same line.
 service says does not exist (no address found). Sends each public-looking host name to the
 resolver of this machine and nothing else; no page is requested. One row per host, at its first place, at most 200 hosts.
 A resolver that does not answer gives one `not-checked` row, never a "does not exist".
+`absent-passes` (test files only): a test says one text comes before another by comparing two positions
+(`indexOf(a) < indexOf(b)`, Python `.find`) and never checks in the same test that `a` was found: a missing `a` is
+position -1 and the test passes. Positions kept in variables and statements split over lines are not read.
 Test and fixture paths are read like any other; third_party/, Pods/, bower_components/, *.min.js, files over 2 MB and
 lines over 2000 characters are skipped.
 """
@@ -39,6 +42,61 @@ def stripped_identity(path, line, text):
     if not found or LABEL.search(line) or not WHO.search(line) or not IDENTITY.search(line):
         return None
     return "a name cut down to plain characters is used as an identity: two different names can become one"
+
+
+TESTFILE = re.compile(r"(^|/)(tests?|__tests__|e2e|specs?)/|\.(test|spec)\.|(^|/)test_[^/]*$|_test\.py$")
+TESTSTART = re.compile(r"""^\s*(?:(?:async\s+)?def\s|(?:test|it)(?:\.\w+)?\s*\()""")
+_POS = r"""\.(?:indexOf|find)\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`]*`|[\w.]+)\s*\)"""
+# Each pattern captures the two needles; the flag says whether the first one is the earlier side.
+ORDER = (
+    (re.compile(_POS + r"\s*<=?\s*[\w.\[\]]*?" + _POS), True),
+    (re.compile(_POS + r"\s*>=?\s*[\w.\[\]]*?" + _POS), False),
+    (re.compile(_POS + r"[^;]{0,200}?(?:toBeLessThan(?:OrEqual)?\(|assertLess(?:Equal)?\()[^;]{0,200}?" + _POS), True),
+    (re.compile(_POS + r"[^;]{0,200}?toBeGreaterThan(?:OrEqual)?\([^;]{0,200}?" + _POS), False),
+    (re.compile(r"assertLess(?:Equal)?\([^;]{0,200}?" + _POS + r"\s*,[^;]{0,200}?" + _POS), True),
+    (re.compile(r"assertGreater(?:Equal)?\([^;]{0,200}?" + _POS + r"\s*,[^;]{0,200}?" + _POS), False),
+)
+
+
+def _ordered(line):
+    """Yield (earlier needle, later needle) for each comparison of two text positions on the line."""
+    if ".find(" not in line and ".indexOf(" not in line:
+        return
+    for pattern, first_is_earlier in ORDER:
+        for match in pattern.finditer(line):
+            yield match.groups() if first_is_earlier else match.groups()[::-1]
+
+
+def _found(needle, block):
+    """True when a line of the test proves that `needle` is in the text, or puts it after another one."""
+    n = re.escape(needle)
+    proof = re.compile(
+        rf"""(?<!\.not\.)(?:toContain|toMatch|includes|assertIn)\(\s*{n}|{n}\s+in\s|(?:indexOf|find)\(\s*{n}\s*\)\s*\)?\s*"""
+        rf"""(?:>=\s*0|>\s*-1|!==?\s*-1|\.toBeGreaterThan(?:OrEqual)?\(\s*-?[01]\b|\.not\.toBe\(\s*-1|,\s*-1\s*\))"""
+        rf"""|(?:-1\s*<|0\s*<=)\s*[\w.]*(?:indexOf|find)\(\s*{n}"""
+    )
+    body = needle[1:-1] if needle[0] in "\"'`" else None
+    return any(
+        proof.search(line)
+        or any(later == needle for _, later in _ordered(line))
+        # A regular expression that must match is a proof too: `assert.match(text, /name\(x/)`.
+        or (body and ("assert.match(" in line or ".toMatch(" in line) and ".not." not in line
+            and "/" in line and body.replace("\\", "") in line.replace("\\", ""))
+        for line in block
+    )
+
+
+def absent_passes(path, text):
+    """Yield (line number, message) where an order assertion also passes when the earlier text is missing."""
+    if not TESTFILE.search(path):
+        return
+    lines = text.split("\n")
+    starts = [0] + [i for i, line in enumerate(lines) if TESTSTART.match(line)] + [len(lines)]
+    for begin, end in zip(starts, starts[1:]):
+        block = [line for line in lines[begin:end] if len(line) <= 2000]
+        for number, line in enumerate(lines[begin:end], begin + 1):
+            if len(line) <= 2000 and any(not _found(earlier, block) for earlier, _ in _ordered(line)):
+                yield number, "passes when the first text is missing (position -1): also assert that it was found"
 
 
 RULES = (("stripped-identity", stripped_identity),)
@@ -100,6 +158,8 @@ def scan(path, text):
             message = check(path, line, text)
             if message:
                 yield number, rule, message
+    for number, message in absent_passes(path, text):
+        yield number, "absent-passes", message
 
 
 def main(argv=()):
