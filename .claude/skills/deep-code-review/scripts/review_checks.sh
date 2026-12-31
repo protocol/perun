@@ -2157,7 +2157,7 @@ fi
 
 # CodeQL (route-only, never bundled; opt-in with REVIEW_CODEQL=1 because its license allows OSI-licensed code only): Python and JavaScript/TypeScript need no build. One database per language over the whole repo, analyzed with the language's default queries and --no-download
 # (a cold query-pack cache is a "not run", never clean); in diff mode only rows on changed files are kept. Not installed: NOT CHECKED, only when a changed file matches. Heavy, so it takes the lease.
-# Flags verified against the CodeQL CLI manual (database create / analyze) on 2026-11-12; --format=sarifv2.1.0, not sarif-latest (whose version drifts per release).
+# REVIEW_CODEQL_QUERIES adds query specs (see below). Flags verified against the CodeQL CLI manual (database create / analyze) on 2026-11-12; --format=sarifv2.1.0, not sarif-latest (whose version drifts per release).
 for cqp in 'python;\.py$' 'javascript-typescript;\.(js|jsx|mjs|cjs|ts|tsx)$'; do
   cql=${cqp%%;*}; cqf=$(changed "${cqp#*;}"); [ -n "$cqf" ] || continue
   hubtool=codeql
@@ -2168,7 +2168,21 @@ for cqp in 'python;\.py$' 'javascript-typescript;\.(js|jsx|mjs|cjs|ts|tsx)$'; do
   cdb=$td/cql-$cql
   if run_one codeql codeql database create "$cdb" --language="$cql" --source-root=. --overwrite --threads=1 && scan_ok codeql; then
     : >"$rep"
-    if run_one codeql codeql database analyze "$cdb" --format=sarifv2.1.0 --output="$rep" --no-download --threads=1 && scan_ok codeql; then
+    # REVIEW_CODEQL_QUERIES: query packs and suites run on top of the language's default pack ({lang}: python or javascript). A spec naming a path
+    # of the reviewed repository is never passed (that repository must not pick the queries); if they fail, the default queries still run.
+    cqa=(); IFS=$' \t\n' read -r -d '' -a cqw <<<"${REVIEW_CODEQL_QUERIES:-}" || true
+    if [ ${#cqw[@]} -gt 0 ]; then
+      for q in "codeql/{lang}-queries" "${cqw[@]}"; do
+        q=${q//\{lang\}/${cql%%-*}}
+        if [[ $q != /* && -e ${q%%:*} ]]; then cqa=(); add codeql "" 0 not-checked "REVIEW_CODEQL_QUERIES not used: $q is a path inside the reviewed repository; default queries only"; break; fi
+        cqa+=("$q")
+      done
+    fi
+    if run_one codeql codeql database analyze "$cdb" ${cqa[@]+"${cqa[@]}"} --format=sarifv2.1.0 --output="$rep" --no-download --threads=1 && {
+      [ "$rc" = 0 ] || [ ${#cqa[@]} = 0 ] || {
+        add codeql "" 0 not-checked "REVIEW_CODEQL_QUERIES did not run for $cql (exit $rc); default queries only (fetch a missing pack once: codeql pack download NAME)"
+        nr+="${nr:+, }codeql extra queries ($cql)"; : >"$rep"
+        run_one codeql codeql database analyze "$cdb" --format=sarifv2.1.0 --output="$rep" --no-download --threads=1; }; } && scan_ok codeql; then
       if sjson codeql "$rep" >"$tsv"; then
         case " $ran " in *" codeql "*) ;; *) ran+=" codeql" ;; esac
         while IFS=$'\t' read -r f l r m; do [ "$full" = 1 ] || grep -qxF -- "$f" "$td/files" || continue; add codeql "$f" "$l" "$r" "$m"; done <"$tsv"
