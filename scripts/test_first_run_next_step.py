@@ -5,6 +5,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -49,6 +50,14 @@ class FirstRun(unittest.TestCase):
             self.assertNotIn('"permissions"', text)
             self.assertIn("To see which permissions", text)
         self.assertIn('"permissions"', self.doctor("--advice")[1])
+
+    def test_install_hint_survives_a_folder_with_a_space(self):
+        self.repo = self.repo.with_name("my proj")
+        self.repo.mkdir()
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        line = next(l for l in self.install().splitlines() if "which permissions" in l)
+        command = shlex.split(line.split("): ", 1)[1])
+        self.assertEqual((command[0], command[2:]), ("python3", [str(self.repo)]), line)
 
     def test_advice_exits_zero_and_says_so(self):
         self.install()

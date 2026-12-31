@@ -1060,7 +1060,7 @@ fi
 # Autonomy advice: one line. The list itself (read-only, nothing written) is printed only on request.
 PREFLIGHT="${SCRIPT_DIR}/.claude/skills/agentic-delivery/scripts/sandbox_preflight.py"
 if [[ -f "${PREFLIGHT}" ]] && command -v python3 >/dev/null; then
-  echo "To see which permissions an autonomous run needs (prints only, writes nothing): python3 ${PREFLIGHT} ${TARGET_DIR}"
+  echo "To see which permissions an autonomous run needs (prints only, writes nothing): python3 $(printf '%q %q' "${PREFLIGHT}" "${TARGET_DIR}")"
 fi
 
 # Policy file pinned to the target: never $PERUN_POLICY, never a parent dir's file.
