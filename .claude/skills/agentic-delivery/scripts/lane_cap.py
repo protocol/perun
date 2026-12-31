@@ -98,11 +98,26 @@ def check(data):
     return None
 
 
+def _zsh_note(data):
+    """The zsh_refused_note line, answered here so a Bash call starts one hook process, not two; None on any problem."""
+    try:
+        import zsh_refused_note  # the script's own folder is on sys.path
+        return zsh_refused_note.note(data)
+    except Exception:
+        return None
+
+
 def main():
     try:
-        line = check(json.load(sys.stdin))
+        data = json.load(sys.stdin)
     except Exception:
-        return 0  # never wedge a lane on bad input or an unwritable state dir
+        return 0
+    said = _zsh_note(data)
+    try:
+        counted = check(data)
+    except Exception:
+        counted = None  # never wedge a lane on an unwritable state dir
+    line = " ".join(x for x in (said, counted) if x)
     if line:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": line}}))
     return 0

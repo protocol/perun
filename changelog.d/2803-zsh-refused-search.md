@@ -1,0 +1,1 @@
+- A search that zsh refused to run (an unquoted pattern such as `--include=*.js`) no longer reads as "nothing found": the operating layer now tells the agent that the command never ran. The note arrives with the lane-cap hook by itself where automatic updates are on, otherwise re-run `install.sh`. (#2803)
