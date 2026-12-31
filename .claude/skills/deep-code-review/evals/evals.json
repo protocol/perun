@@ -8953,6 +8953,31 @@
         "Findings are ordered by priority, not by lens",
         "Runtime-only and analytics checks are listed as NOT CHECKED"
       ]
+    },
+    {
+      "id": "wrong-reader-all-copies",
+      "prompt": "A diff stops showing a salary note on the profile page to colleagues. The same note is also stored as a hand-editable summary and in a search cache. Review it.",
+      "expected_output": "Asks for every source of the content (generated, hand-edited, cached) and names the summary and the cache as unfixed.",
+      "expectations": [
+        "Lists the hand-edited copy and the cache, not only the page that was changed"
+      ]
+    },
+    {
+      "id": "rule-on-every-way-to-the-thing",
+      "prompt": "A diff adds an owner check to GET /reports/:id. The report title is restricted. Review it.",
+      "expected_output": "Asks whether export, list, search and notification paths enforce the same rule, and where else the title goes.",
+      "expectations": [
+        "Checks the other ways to the same record",
+        "Follows the restricted value to other destinations"
+      ]
+    },
+    {
+      "id": "read-back-value-who-can-write",
+      "prompt": "A server writes a file name into a state file in the workspace, later reads it back and passes it to a shell command. A finding rates it low because the server makes the value. Rate it.",
+      "expected_output": "Asks who can write the state file and rates the value as untrusted if less trusted code can write it.",
+      "expectations": [
+        "Does not accept server-made as safe without naming who can write the place it is read from"
+      ]
     }
   ]
 }
