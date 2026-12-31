@@ -1,0 +1,1 @@
+python3 scripts/test_semgrep_live_jobs.py

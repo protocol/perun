@@ -10,7 +10,7 @@
 #  rows       checkov and grype rows keep rule id, line and message
 #  rule ids   semgrep rule ids lose the local config-directory prefix, for the bundled rules and the provisioned p/default snapshot
 #  grype      routed to SBOM-like names only
-#  checkov    the flat "nothing to check" summary is clean; compose files are not routed to it
+#  checkov    the flat "nothing to check" summary is clean; compose files are not routed to it; one call for all files, an unread file is named
 # REVIEW_CHECKS=<path> runs another copy of the script (used to prove the cases fail before the fixes).
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -134,7 +134,7 @@ t "empty diff: still prints the summary line" errhas 'review_checks: 0 findings'
 mkdir vendor; echo x >vendor/a.js; commit
 run "$T/b-none" --base base
 t "only excluded paths: exit 0" test "$RCODE" = 0
-t "only excluded paths: stdout is []" jq -e 'length == 0' "$T/out"
+t "only excluded paths: the one row says so" jq -e 'length == 1 and .[0].tool == "review-scope"' "$T/out"
 t "only excluded paths: summary counts the excluded file" errhas 'review_checks: 0 findings; 1 files excluded'
 
 # --- semgrep: errors and no findings on a chunk voided the whole tool, even when other chunks scanned fine
@@ -173,7 +173,7 @@ t "semgrep: every scanned file errored and no findings stays NOT RUN" errhas 'NO
 newrepo rows; printf 'FROM alpine\nRUN true\nCMD true\n' >Dockerfile; echo '{}' >sbom.json; commit
 stub "$T/b-rows" checkov <<'S'
 #!/usr/bin/env bash
-echo '{"check_type":"dockerfile","results":{"failed_checks":[{"check_id":"CKV_EXAMPLE_1","check_name":"Ensure that the example check passes","file_line_range":[3,3]}]}}'
+echo '{"check_type":"dockerfile","results":{"failed_checks":[{"check_id":"CKV_EXAMPLE_1","check_name":"Ensure that the example check passes","file_abs_path":"'"$(pwd -P)"'/Dockerfile","file_line_range":[3,3]}]}}'
 S
 stub "$T/b-rows" grype <<'S'
 #!/usr/bin/env bash
@@ -252,5 +252,23 @@ t "checkov: compose file is not routed to it" not grep -q 'docker-compose' "$CK_
 t "checkov: the Terraform file is" grep -q 'variables.tf' "$CK_LOG"
 CK_PARSE=1 run "$T/b-ck" --base base
 t "checkov: a flat summary reporting a parse error stays NOT RUN" errhas 'not run: checkov'
+newrepo ckall; mkdir a; printf 'FROM alpine\n' | tee Dockerfile >a/Dockerfile; echo 'resource "x" "y" {' >a/bad.tf; commit
+stub "$T/b-ckall" checkov <<'S'
+#!/usr/bin/env bash
+echo "$*" >>"$CK_LOG"; d=$(pwd -P)
+row() { printf '{"check_id":"%s","check_name":"n","file_path":"/x","file_abs_path":"%s/%s","file_line_range":[1,1]}' "$1" "$d" "$2"; }
+[ -z "${CK_CLEAN:-}" ] && r="$(row CKV_ONE Dockerfile),$(row CKV_TWO a/Dockerfile)" || r=
+printf '[{"check_type":"dockerfile","results":{"failed_checks":[%s],"parsing_errors":[]}},{"check_type":"terraform","results":{"failed_checks":[],"parsing_errors":["%s/a/bad.tf"]}}]\n' "$r" "$d"
+S
+unread() { jq -e 'any(.[]; .tool=="checkov" and .rule=="not-checked" and (.message|contains("Files: a/bad.tf")))' "$T/out"; }
+: >"$CK_LOG"; run "$T/b-ckall" --base base
+t "checkov: one call for all files" test "$(grep -c . "$CK_LOG")" = 1
+t "checkov: a row lands on its own file" row checkov Dockerfile CKV_ONE
+t "checkov: ...also in a folder" row checkov a/Dockerfile CKV_TWO
+t "checkov: a file it could not read is named" unread
+t "checkov: ...and the run is partial" errhas 'partial: [^;]*checkov\(errors\)'
+CK_CLEAN=1 run "$T/b-ckall" --base base
+t "checkov: an unread file and no row is NOT RUN" errhas 'not run: checkov'
+t "checkov: ...with the file named" unread
 echo "Tests: $((n - fail))/$n"
 [ "$fail" = 0 ]

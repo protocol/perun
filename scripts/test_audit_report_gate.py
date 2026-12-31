@@ -72,6 +72,22 @@ class Gate(unittest.TestCase):
         self.tp.write_text(HUMAN + self.rd())
         self.assertEqual(json.loads(run(self.inp())[1])["decision"], "block")
 
+    def user(self, text, **kw):
+        return json.dumps({"type": "user", "message": {"content": text}, **kw}) + "\n"
+
+    def test_memory_summary_does_not_reset_the_read(self):
+        self.tp.write_text(HUMAN + self.rd() + self.user("This session is being continued.", isCompactSummary=True))
+        self.assertEqual(json.loads(run(self.inp())[1])["decision"], "block")
+
+    def test_helper_notification_does_not_reset_the_read(self):
+        self.tp.write_text(HUMAN + self.rd() + self.user("\n<task-notification>\ndone\n</task-notification>"))
+        self.assertEqual(json.loads(run(self.inp())[1])["decision"], "block")
+
+    def test_real_question_naming_those_words_still_resets(self):
+        for q in ("why did <task-notification appear?", "<system-reminder>x</system-reminder>\n<task-notification is odd, why?"):
+            self.tp.write_text(HUMAN + self.rd() + self.user(q))
+            self.assertEqual(run(self.inp()), (0, ""), q)
+
     def test_block_on_failing_report(self):
         rc, out = run(self.inp())
         self.assertEqual(rc, 0)

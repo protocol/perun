@@ -60,6 +60,7 @@ colours other than 3/6/8-digit hex are ignored by low-contrast; unreadable files
 Side effects: none (read-only).
 """
 import json
+import os
 import re
 import sys
 from bisect import bisect_left
@@ -326,6 +327,18 @@ def files(paths):
             raise FileNotFoundError(p)
 
 
+def unread(paths, hint=""):
+    """When no path holds a file of a scanned type, say so on stderr and return the exit code (2: no file at all); else None."""
+    if next(files(paths), None):
+        return None
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from file_count import file_count
+    every = sum(map(file_count, paths))
+    print(f"not applicable: 0 of {every} files{hint}" if every or hint else "nothing checked: no files in " + " ".join(map(str, paths)), file=sys.stderr)
+    return 0 if every or hint else 2
+
+
 def lint_paths(paths, tokens_file=None, new=True):
     out, cache = [], {}
     for p in files(paths):
@@ -365,6 +378,9 @@ def main(argv):
             print("usage: lint_ui_slop.py [--json] [--tokens FILE] PATH... | --hook", file=sys.stderr)
             return 1
         found = lint_paths(paths, tokens, not hook)
+        empty = None if hook else unread(paths)
+        if empty:
+            return empty
     except (OSError, ValueError) as e:
         print(f"lint_ui_slop: {e}", file=sys.stderr)
         return 1

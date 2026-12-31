@@ -49,7 +49,7 @@ class DerivedNumbers(unittest.TestCase):
 
     def test_no_markers_passes(self):
         self.put("nothing derived here\n")
-        self.assertEqual(run(str(self.d)), (0, "derived_numbers: 0 claim(s), 0 finding(s)\n"))
+        self.assertEqual(run(str(self.d)), (0, "nothing compared: no derived-number claim in the Markdown read (3 files here; in git, untracked ones are not read)\n"))
 
     def test_injection_attempts_never_execute(self):
         for evil in ("touch PWNED", "files *.txt; touch PWNED", "$(touch PWNED)", "`touch PWNED`", "echo 2 | touch PWNED", "lines a.txt && touch PWNED"):
@@ -104,7 +104,7 @@ class DerivedNumbers(unittest.TestCase):
 
     def test_code_is_ignored(self):
         self.put("````md\n```\n<!-- derived: files *.txt -->9\n```\n````\n    <!-- derived: files *.txt -->9\n``x ` <!-- derived: files *.txt -->9 ``\n")
-        self.assertEqual(run(str(self.d)), (0, "derived_numbers: 0 claim(s), 0 finding(s)\n"))
+        self.assertEqual(run(str(self.d)), (0, "nothing compared: no derived-number claim in the Markdown read (3 files here; in git, untracked ones are not read)\n"))
 
     def test_vendored_dirs_skipped(self):
         (self.d / "node_modules").mkdir()

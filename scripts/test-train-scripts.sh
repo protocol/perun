@@ -122,9 +122,10 @@ if have_ps; then
   o=$(ROOT="$WORK/mine" PATTERN='sleep 60' bash "$SC/reap_own.sh")
   [ "$o" = "reaped=0" ] && kill -0 "$P3" 2>/dev/null; ok $? "reap_own: spares a process younger than MAX_AGE_S"
   kill "$P3" 2>/dev/null; wait "$P3" 2>/dev/null
-  (cd "$WORK/mine" && exec python3 -m http.server 38417 --bind 127.0.0.1) >/dev/null 2>&1 & P4=$!
-  sleep 1
-  o=$(ROOT="$WORK/mine" PATTERN='no-such-proc' QA_PORTS=38417 MAX_AGE_S=-1 bash "$SC/reap_own.sh")
+  port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])') # a fixed port is shared by two runs at once
+  (cd "$WORK/mine" && exec python3 -m http.server "$port" --bind 127.0.0.1) >/dev/null 2>&1 & P4=$!
+  for _ in $(seq 100); do python3 -c 'import socket, sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), 1)' "$port" 2>/dev/null && break; sleep 0.1; done
+  o=$(ROOT="$WORK/mine" PATTERN='no-such-proc' QA_PORTS="$port" MAX_AGE_S=-1 bash "$SC/reap_own.sh")
   sleep 0.2
   [ "$o" = "reaped=1" ] && ! kill -0 "$P4" 2>/dev/null; ok $? "reap_own: QA_PORTS reaps an own listener on the port under ROOT"
   kill "$P4" 2>/dev/null; wait "$P4" 2>/dev/null

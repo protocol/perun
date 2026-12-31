@@ -17,11 +17,11 @@ Governs the *structure* of anything a human reads without you there to
 narrate it — a message (PR body, issue/PR comment, status update, reply) **or a
 deliverable** (a report, plan, doc, summary, table). Same prose-voice boundary as
 `idea-critic`: persisted artifacts stay normal English, never compressed chat
-shorthand. This is about shape and length, not vocabulary. Lookup table:
-`INDEX.md`; read it instead of opening references blindly.
+shorthand. This is about shape and length, not vocabulary. Lookup `INDEX.md` first.
 
 ## The rule
 
+- **A reader first.** Who waits for this message or acts on it? Nobody: do not write it.
 - **BLUF.** Line 1 is the answer: the outcome, the number, the ask, in 30 words
   or fewer. Everything after it is support the reader can skip without losing
   the decision. No greeting, background or "This PR..." opener.
@@ -78,7 +78,6 @@ The message rules apply to a **deliverable** (report, plan, doc, summary, table)
 comes first, every section earns its place, and *Cut on sight* applies in full: no
 filler, no restated prompt, no marketing adjectives, no summary-of-the-summary.
 A deliverable with headings: save its lead (the text before its first heading) to a file and lint it with `--kind decision --file <lead>`; the body has no word budget. A short executive summary with no headings is linted whole as decision.
-This is the suite's no-slop output contract; other skills link to it.
 
 ## Cut on sight
 
@@ -94,7 +93,7 @@ gave one; if two are live, name both and who decides.
 1. Read line 1 alone. Does it stand as the whole message? If not, promote it.
 2. Count the asks. More than one → split, or pick the one that blocks the reader.
 3. Every paragraph after the first changes what the reader does, or it's cut.
-4. Every number, date and name is in the source. Run `comms_lint.py` (a deliverable: its lead only, see Deliverables). For a doc patch, run `scripts/doc_figures.py --base <base> --source <file>`.
+4. Every number, date and name is in the source. "Only"/"none" need a total. Run `comms_lint.py` (a deliverable: its lead only, see Deliverables). For a doc patch, run `scripts/doc_figures.py --base <base> --source <file>`.
 5. To test a draft as a reader, run `scripts/reader_check.py` with a question set from
    `evals/reader-checks.json` (decision, headline figure, costs and consequence answerable from the text alone).
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""cost_statusline.py — statusLine command: one line of session cost, context fill, prompt-cache health and the active 5-hour window.
+"""cost_statusline.py — statusLine command: one line of session cost, context fill, prompt-cache health, the active 5-hour window and the week.
 
 Claude Code pipes a JSON session object to the statusLine command on stdin and shows what it prints. This prints
 `est $0.12 | ctx 43% | cache 91%` from `cost.total_cost_usd` (a client-side list-price estimate, not a bill),
@@ -19,6 +19,11 @@ tail holds a gap of a whole window between two turns, which anchors the block ch
 `prompt_cache.hit_ratio` is computed from the same tail and shown as `tail cache N%`, distinct from the host's
 session-wide `cache N%`. Without token_report, without a readable transcript, or on any error, the output is the plain
 fields above (the tail cache share survives a window failure).
+
+The week comes from the host's `rate_limits.seven_day`: `week 40%` when the average pace since the window began
+(`resets_at` minus seven days) lasts until the reset, `week 66%, full Wed 15:44` (local time) when it does not, and
+`week 100%` at or above the limit. In a window's first six hours only the percentage shows. Nothing is shown when a
+figure is missing, not a number or negative, or the reset is past or more than seven days ahead.
 
 Install wires it into `.claude/settings.local.json` only when no user, project or local settings file already sets
 `statusLine`; uninstall removes it again. Run `cost_statusline.py --selftest` to check it.
@@ -54,7 +59,7 @@ def _tail_turns(path, tr):
     return tr.extract_turns(entries, main=True), size > TAIL
 
 
-def _window(data, now=None):
+def _window(data, now):
     """`(window parts, tail hit ratio)` from the transcript tail; each is empty/None when token_report or the transcript is unavailable or it fails."""
     try:
         # bytecode goes to a user-owned cache (not shared /tmp: a planted .pyc would run), not __pycache__ in the skills tree:
@@ -67,7 +72,6 @@ def _window(data, now=None):
         finally:
             sys.pycache_prefix = keep
         turns, clipped = _tail_turns(data["transcript_path"], tr)
-        now = now or datetime.now(timezone.utc)
         live = [t for t in turns if not t.get("iter") and t["timestamp"] and t.get("model") != "<synthetic>"]
         reads = sum(t["cache_read"] for t in live)
         denom = reads + sum(t["cache_write_5m"] + t["cache_write_1h"] + t["input_tokens"] for t in live)
@@ -98,6 +102,27 @@ def _window(data, now=None):
         return [], ratio
 
 
+def _week(data, now):
+    """`week <pct>[, full <day HH:MM>]` from `rate_limits.seven_day`, or "" when a figure is missing or out of range."""
+    try:
+        win = data["rate_limits"]["seven_day"]
+        pct, reset = win["used_percentage"], win["resets_at"]
+    except (KeyError, TypeError):
+        return ""
+    span, t = 7 * 86400, now.timestamp()
+    if not (_num(pct) and _num(reset) and 0 <= pct < float("inf") and t < reset <= t + span):  # NaN fails too
+        return ""
+    if pct >= 100:
+        return "week 100%"
+    out = f"week {min(pct, 99):.0f}%"  # never read as full below the limit
+    elapsed = t - (reset - span)
+    if elapsed >= 6 * 3600 and pct > 0:
+        full = t + elapsed * (100 - pct) / pct  # average pace since the window began
+        if full < reset:
+            out += f", full {datetime.fromtimestamp(full):%a %H:%M}"
+    return out
+
+
 def render(data, now=None):
     """The status line text for one session object, or "" when it carries none of its fields. `now` is for tests."""
     if not isinstance(data, dict):
@@ -109,11 +134,12 @@ def render(data, now=None):
     host_ratio = ratio = get(cache, "hit_ratio")
     cause = get(get(cache, "last_miss_cause"), "causes")
     num = _num
+    now = now or datetime.now(timezone.utc)  # the one clock of the line
     win, tail_ratio = _window(data, now) if isinstance(data.get("transcript_path"), str) else ([], None)
     ratio = ratio if num(ratio) else tail_ratio
     parts = [f"est ${cost:.2f}" if num(cost) else "", f"ctx {ctx:.0f}%" if num(ctx) else "",
              f"{'cache' if num(host_ratio) else 'tail cache'} {ratio * 100:.0f}%" if num(ratio) else "",
-             f"miss {cause[0]}" if isinstance(cause, list) and cause and isinstance(cause[0], str) else ""] + win
+             f"miss {cause[0]}" if isinstance(cause, list) and cause and isinstance(cause[0], str) else ""] + win + [_week(data, now)]
     return " | ".join(p for p in parts if p)
 
 

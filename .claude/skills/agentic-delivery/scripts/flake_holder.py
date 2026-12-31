@@ -8,6 +8,7 @@ Trigger: some commit subject in BASE..HEAD mentions "flak" (flaky, flake, flakin
 (`test` in its path) changed in BASE..HEAD is looked up in the open PRs (`gh pr list --state open`, other branches only).
 Prints `WARN: <file> is also changed by open PR #N (<branch>): add the fix to that PR instead of opening a second one` per
 holder. WARN-ONLY: always exits 0, and a missing `gh`, no network or unparseable output prints nothing (fail open).
+A range git cannot read (no repository, unknown ref) prints `nothing checked: ...`.
 `PERUN_GH` overrides the gh binary (tests). Side effects: none (read-only).
 """
 import json
@@ -32,7 +33,11 @@ def main(argv):
         sys.exit("usage: flake_holder.py BASE HEAD")
     base, head = argv
     try:
-        subjects = out("git", "log", "--format=%s", f"{base}..{head}").stdout
+        log = out("git", "log", "--format=%s", f"{base}..{head}")
+        if log.returncode:
+            print(f"nothing checked: git cannot read {base}..{head}")
+            return 0
+        subjects = log.stdout
         if not re.search(r"flak", subjects, re.I):
             return 0
         changed = [f for f in out("git", "diff", "--name-only", f"{base}...{head}").stdout.split() if "test" in f.lower()]

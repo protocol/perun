@@ -1,3 +1,0 @@
-### Fixed
-- The API check (`app_pentest.sh --openapi`) now says when operations answered 401 or 403 and accepted no valid request: one low lead gives their number (a lower bound). Before, "ran" with no such lead could be read as "tested" for what sits behind a sign-in. An API that checks the input before the sign-in, or redirects to a sign-in page, can still show no such lead.
-- The local probe (`dynamic_probe.py --rate-endpoint`) no longer reports a missing rate limit when every GET was redirected, often to a sign-in page; the row is now `not-checked` and names the redirect's target, because a redirect can also be the endpoint's own answer.

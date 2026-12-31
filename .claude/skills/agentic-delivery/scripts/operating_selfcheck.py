@@ -327,7 +327,7 @@ def memory_handoff_lines(project: str, memory: str | None = None, now: float | N
     h = handoff_inject.newest(project)
     age = (now or time.time()) - h.stat().st_mtime if h else 0
     if age > handoff_inject.MAX_AGE:
-        out.append(f"handoff: WARN: {h.name} is {int(age // 3600)}h old and is re-injected after every compaction; delete it or rewrite it from current state")
+        out.append(f"handoff: WARN: {h.name} is {int(age // 3600)}h old; up to 7 days it is re-injected after a compaction, older it is only named; delete it or rewrite it from current state")
     st = Path(project, ".perun", "last-status-update")  # touched by `date > .perun/last-status-update`; absent = not configured
     if st.is_file() and (now or time.time()) - st.stat().st_mtime > handoff_inject.MAX_AGE:
         out.append(f"status-update: WARN: last owner-facing status update was {int(((now or time.time()) - st.stat().st_mtime) // 3600)}h ago; "

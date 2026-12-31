@@ -17,7 +17,8 @@ PATH is a file or a directory (walked like lint_ui_slop.py); only .html .htm .cs
 `--base REF` adds the files changed since the merge-base of REF and HEAD (committed or not, plus untracked
 files that are not ignored; deleted files excluded). Output is `path:line: rule: message`, with the nearest token named; `--json` prints a list of
 {path, line, rule, message}. Exit 0 always for findings, 2 for findings only with `--strict`, 1 for an
-error (bad arguments, unreadable path, git failure).
+error (bad arguments, unreadable path, git failure). No UI file to scan is said on stderr
+(`not applicable`), and named paths holding no file at all exit 2 (`nothing checked`).
 
 RULES
 -----
@@ -51,7 +52,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from lint_ui_slop import EXTS, HEX, TOKEN_NAMES, blank, files, find_tokens, line_finder, norm, px
+from lint_ui_slop import unread, EXTS, HEX, TOKEN_NAMES, blank, files, find_tokens, line_finder, norm, px
 
 NAMES = TOKEN_NAMES + ("DESIGN.md",)
 PAIR = re.compile(r"([\w-]+)[*`\"']*\s*[:=|]\s*[`\"']*([^;|\n]+)")
@@ -203,7 +204,12 @@ def main(argv):
         print("usage: design_drift.py [--strict] [--json] [--tokens FILE] [--base REF] [PATH...]", file=sys.stderr)
         return 1
     try:
-        found, notes = scan(paths + (changed(base) if base else []), tokens)
+        targets = paths + (changed(base) if base else [])
+        found, notes = scan(targets, tokens)
+        # --base with no changed UI file is a normal pass; named paths with no file at all are not.
+        empty = unread(targets or paths, f" (no UI file changed since {base})" if base and not paths else "")
+        if empty:
+            return empty
     except (OSError, ValueError, subprocess.CalledProcessError) as e:
         print(f"design_drift: {e}", file=sys.stderr)
         return 1

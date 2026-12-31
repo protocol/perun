@@ -18,14 +18,15 @@ Deciding for a team? Read [Perun for leaders](docs/for-leaders.md).
 /plugin install perun@perun
 ```
 
+Claude Code does not update third-party plugins by itself. Turn it on: `/plugin`, **Marketplaces**, `perun`, auto-update.
+Or update by hand: `claude plugin update perun@perun`.
+
 The plugin installs every skill, while `install.sh` ([other ways](#other-hosts-and-installsh)) defaults to review-only.
 Then ask your agent: `run a deep code review FULL` (the whole repository; it reads and costs more than a diff
 review). With the plugin you can also type `/perun:review`, `/perun:deliver`, `/perun:idea`, `/perun:critic`,
 `/perun:council`, `/perun:cost-retro`, `/perun:perun` or `/perun:perun-run`.
 
 ## What you get
-
-Each skill is a text file of instructions the AI assistant reads before it starts work.
 
 | Skill | Use it when you want to | Installed by `install.sh` |
 |---|---|---|
@@ -44,8 +45,6 @@ Each skill is a text file of instructions the AI assistant reads before it start
 Also covered: token and cost optimisation (token reports, auto-compact plus handoff, model-tier guidance).
 
 ## See it work
-
-What happens in a review:
 
 ```mermaid
 flowchart TD

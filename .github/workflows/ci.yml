@@ -885,6 +885,9 @@ jobs:
         env:
           SHARD: ${{ matrix.leg == 'a' && '1/2' || '2/2' }}
         run: PATH="$RUNNER_TEMP/venv-semgrep/bin:$PATH" REQUIRE_SEMGREP=1 python3 -I scripts/test_class_seeds.py
+      - name: Python 3.9 syntax of the shipped scripts (ruff, E9)
+        if: matrix.leg == 'a'
+        run: bash scripts/ci-tests.d/python39-compat.sh
       - name: Real-tool canaries
         if: matrix.leg == 'c'
         run: REQUIRE_REAL_HUB=1 bash scripts/test-review-checks-real-hub.sh

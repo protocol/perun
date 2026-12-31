@@ -11,7 +11,7 @@ Each dimension in DIMS takes `efficient` (default), `maximize`, `off`, or a non-
 `share_learnings` takes `auto|ask|off` (default `ask`). `auto_update` takes `on|off` (default `on`):
 whether perun_auto_update.py may re-apply a newer release tag in the background. `auto_update_delay_h` (integer >= 0, default 72) is the cooldown: a release tag
 is applied only once first seen on the remote that many hours ago (0 = apply at once; see perun_auto_update.py). `auto_update_pr` takes `on|off`
-(default `on`): whether it then opens a `perun/update-v<ver>` PR so the copy committed on the default branch catches
+(default `off`): whether it then opens a `perun/update-v<ver>` PR so the copy committed on the default branch catches
 up (never auto-merged); `auto_update_pr_base` (default empty = `origin/HEAD`) names the branch that PR targets and
 that the committed-version WARN compares against (a base missing on origin skips the PR). `kill_switch` (a stop-file path), `rollback_command` (a command string) and `credential_scope` (`none|read-only|project`) default to `""` = undeclared;
 `preflight.py --unattended` fails closed until all three are set (with `paid_api_calls` a number). `review_gate` takes
@@ -119,7 +119,7 @@ def load(path: Path | None = None) -> dict:
 
 def validate(raw: dict) -> dict:
     """Defaults overlaid with `raw`; ValueError on an unknown key or a bad value."""
-    pol: dict = {d: "efficient" for d in DIMS} | {"share_learnings": "ask", "auto_update": "on", "auto_update_pr": "on", "auto_update_delay_h": 72, "auto_update_pr_base": "", "landing_branch": "", "review_gate": "warn", "release_every": 1, "auto_compact": "on", "statusline": "on", "spend_nudge": "on", "role": "off", "ci": "auto", "outcome_guard": "warn", "outcome_guard_paths": [], "hold_labels": ["do-not-merge"], "landing_watchdog": "warn", "landing_stall_min": 60, "stage_timeout_min": 120, "wip_cap": 0, "installer_unapplied_h": 0, "merges_per_hour_target": 0, "train_yield_floor": 0, "train_budget_min": 90, "train_max_bisect_rounds": 8, "train_scope_budgets": {}, "ready_age_p50_h": 0, "ready_age_p90_h": 0, "lane_idle_h": 0, "lane_globs": {}, "lkg_gate": "shadow", "lkg_stale_h": 0, "red_uncovered_max": 0, "red_oldest_h": 0, "background_guard": "warn", "lockfile_skip_review": "off", "train_gate": "shadow", "heavy_trains": 1, "kill_switch": "", "rollback_command": "", "credential_scope": ""}
+    pol: dict = {d: "efficient" for d in DIMS} | {"share_learnings": "ask", "auto_update": "on", "auto_update_pr": "off", "auto_update_delay_h": 72, "auto_update_pr_base": "", "landing_branch": "", "review_gate": "warn", "release_every": 1, "auto_compact": "on", "statusline": "on", "spend_nudge": "on", "role": "off", "ci": "auto", "outcome_guard": "warn", "outcome_guard_paths": [], "hold_labels": ["do-not-merge"], "landing_watchdog": "warn", "landing_stall_min": 60, "stage_timeout_min": 120, "wip_cap": 0, "installer_unapplied_h": 0, "merges_per_hour_target": 0, "train_yield_floor": 0, "train_budget_min": 90, "train_max_bisect_rounds": 8, "train_scope_budgets": {}, "ready_age_p50_h": 0, "ready_age_p90_h": 0, "lane_idle_h": 0, "lane_globs": {}, "lkg_gate": "shadow", "lkg_stale_h": 0, "red_uncovered_max": 0, "red_oldest_h": 0, "background_guard": "warn", "lockfile_skip_review": "off", "train_gate": "shadow", "heavy_trains": 1, "kill_switch": "", "rollback_command": "", "credential_scope": ""}
     for k, v in raw.items():
         if k == "share_learnings":
             ok = v in SHARE
@@ -776,7 +776,7 @@ def _selftest() -> int:
     p.write_text('{"local_cpu": "maximize", "github_actions": "off", "tokens": 5000, "share_learnings": "auto"}')
     pol = load(p)
     assert (pol["local_cpu"], pol["github_actions"], pol["tokens"], pol["share_learnings"]) == ("maximize", "off", 5000, "auto")
-    assert pol["network"] == "efficient" and pol["auto_update"] == "on" and pol["auto_update_pr"] == "on"
+    assert pol["network"] == "efficient" and pol["auto_update"] == "on" and pol["auto_update_pr"] == "off"
     p.write_text('{"auto_update": "off"}')
     assert load(p)["auto_update"] == "off"
     for bad in ('{"tokens": "lots"}', '{"nope": 1}', '{"tokens": -1}', '{"share_learnings": "yes"}', '{"auto_update": true}', "[1]", "{"):

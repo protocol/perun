@@ -7,6 +7,10 @@ weekday, and nothing checked them before they went out. This hook runs communica
 body of the write and, when the draft is below the bar, adds the exact fix per failing rule to Claude's context; the
 write itself always goes ahead (the hook cannot make an agent invent an owner or date the input never had).
 
+A `looked` warning (the text asks a person for something and names no place looked at) is shown even when the draft
+meets the bar. A chat tool that sends `message` or `text` (tool name contains message or reply) is checked as kind
+message when the user's hook matcher routes it here.
+
 Covers: Linear MCP `save_status_update` (kind status) and `save_comment` (message) from any server whose name contains
 "linear"; Bash `gh pr create|edit` (pr), `gh pr comment` and `gh issue create|edit|comment` (message), `gh release
 create|edit` (release); `curl` or `gh api` calls to repos/<owner>/<repo>/pulls (pr) or /issues (message) with a
@@ -31,11 +35,12 @@ from pathlib import Path
 
 LINT_DIR = Path(__file__).resolve().parent.parent.parent / "communication-structure" / "scripts"
 MCP = re.compile(r"^mcp__.*linear.*__(save_status_update|save_comment)$", re.I)
+CHAT = re.compile(r"^mcp__.*(?:message|reply)", re.I)
 GH = re.compile(r"\bgh\s+(pr|issue|release)\s+(create|edit|comment)\b")
 REST = re.compile(r"(?:\bcurl\b|\bgh\s+api\b)[\s\S]{0,600}?\brepos/(?:[^/\s'\"]+/[^/\s'\"]+|\$\{?\w+\}?)/(pulls|issues)((?:/\d+)?(?:/(?:comments|reviews))?)(?=[\s'\"?;&|)]|$)")
 MORE = r"(?:[^\n\\'\"]|\\.|'[^'\n]*'|\"(?:[^\"\\\n]|\\.)*\")*"  # the rest of an opening line, `\` at its end included; its quotes are complete
 # After a quoted end word the opening line may go on with anything, after a plain one with an operator, a flag or `\` ("see <<EOF below" opens none).
-HEREDOC = re.compile(rf"<<-?[ \t]*(['\"])?\\?(\w[\w.-]*)(?(1)\1{MORE}|(?:(?:[ \t]*(?:\d?>|[|&;]|\\\n)|[ \t]+-){MORE})?[ \t]*)\n(.*?)\n[ \t]*\2[ \t]*(?=\n|\)|\"|'|$)", re.S)
+HEREDOC = re.compile(rf"<<-?[ \t]*(['\"])?\\?(\w[\w.-]*)(?(1)\1{MORE}|(?:(?:[ \t]*(?:\d?>|[|&;]|\\\n)|[ \t]+-){MORE})?[ \t]*)\n(.*?)(?:(?<=\n)|\n)[ \t]*\2[ \t]*(?=\n|\)|\"|'|$)", re.S)
 OPENING = re.compile(r"<<-?[ \t]*['\"\\]?(\w[\w.-]*)")
 VALUE = re.compile(r"\"((?:[^\"\\]|\\.)*)\"|'([^']*)'|(\S+)", re.S)
 QUOTED = re.compile(r"\\.|(?<![^\s;&|])(?<!\\[ \t])#[^\n]*|'[^']*'|\"(?:[^\"\\]|\\.)*\"", re.S)  # an escape, a shell comment (its quotes pair with nothing), or a complete quoted string
@@ -142,6 +147,9 @@ def extract(tool_name, tool_input, cwd=""):
     if MCP.match(tool_name or ""):
         body = (tool_input or {}).get("body")
         return ("status" if tool_name.lower().endswith("save_status_update") else "message", body) if isinstance(body, str) else None
+    if CHAT.match(tool_name or ""):
+        body = next((v for v in map((tool_input or {}).get, ("message", "text")) if isinstance(v, str) and v.strip()), None)
+        return ("message", body) if body else None
     cmd = (tool_input or {}).get("command")
     if tool_name != "Bash" or not isinstance(cmd, str) or not re.search(r"\b(?:gh|curl)\b", cmd):
         return None
@@ -199,10 +207,11 @@ def main():
         import comms_lint
         kind, extra = audit(got[0], str(tool_input.get("command") or ""), cwd, comms_lint)
         res = comms_lint.lint(kind, got[1], **extra)
-        if res["ok"]:
-            return 0
         lines = comms_lint.render(res).splitlines()
-        report = "\n".join([ln for ln in lines[:-1] if ln.startswith("FAIL")][:8] + lines[-1:])
+        looked = [ln for ln in lines if ln.startswith("WARN looked")]
+        if res["ok"] and not looked:
+            return 0
+        report = "\n".join([ln for ln in lines[:-1] if ln.startswith("FAIL")][:8] + looked + lines[-1:])
         note = (f"Comms check on the {res['kind']} you just sent (advisory, the write went ahead):\n{report}\n"
                 "Fix the text if you edit it again; template: .claude/skills/communication-structure/references/artifact-templates.md. "
                 "Add nothing the source lacks, and never write a stand-in for an owner or date the input does not give.")

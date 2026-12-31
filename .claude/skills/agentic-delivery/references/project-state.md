@@ -2,8 +2,8 @@
 
 **Read this when** beginning multi-step delivery, changing objectives,
 transferring ownership, checkpointing, or recovering context after a reset or
-crash. This is a compact record *contract*; it ships **no** storage engine or
-recovery service. Keep **one** canonical project record with a single named
+crash. This is a compact record *contract*; it ships
+**no** engine. Keep **one** canonical project record with a single named
 writer (the Conductor or a designated state writer), referencing existing
 specs/issues/artifacts rather than copying them. Workers submit receipts for that
 writer to reconcile. Keep credentials and private source content out of the
@@ -19,7 +19,7 @@ record.
 | Work | Task id, objective revision, one accountable owner, dependencies, the direct/delegate/parallel/investigate decision + reason, status, next action/trigger |
 | Decisions | Decision id, alternatives weighed to consequence, rationale/evidence, owner, superseded decision |
 | Acceptance | Criterion — the owner's own words, quoted and minimally trimmed (names scrubbed), kept apart from implementation notes and verified on their surface where one was stated — required check, artifact revision, `PASS`/`FAIL`/`UNVERIFIED`, evidence source + observer |
-| Artifacts | Real immutable identities + locations, producing task, integration/publication/visibility receipts; never invent an id for uncreated work |
+| Artifacts | Real immutable identities + locations, producing task, integration/publication/visibility receipts; never invent an id for uncreated work; hold each commit or tree id with a ref (a plain clone or push leaves `refs/keep` behind) |
 | Resources | Aggregate + per-lane budgets, spent/reserved/unknown, remaining bound, requested vs actual model config (see `model-tiering.md` in the `deep-code-review` skill) |
 | Authority | Grant source (owner-authored only; the writer never authors a grant — `SKILL.md` Human gates), authorized actor/action/resource/scope, conditions/expiry, current applicability; pending actions + denial reasons; **no credentials** |
 | Recovery | Active owners, unfinished effects + action ids, last observed result, safe next action, reconciliation needed |
@@ -30,7 +30,7 @@ effect, and before suspension/compaction. Keep entries compact; link to long
 logs. **A checkpoint is a recorded claim, not evidence an action completed.** A
 schema change needs an explicit migration; an unknown schema is not silently
 interpreted. If the host cannot give atomic, durable writes, say so and verify
-read-back — do not claim crash-safe persistence from a text instruction.
+read-back — do not claim crash-safe persistence from a text instruction. A handover or backup check lists the source folder when it runs: a fixed list misses new files.
 
 ## Requirement sources — one ledger, not the latest source
 
@@ -39,7 +39,7 @@ comments, meeting-transcript action items, a design export labelled "latest"),
 **the ledger is the requirement set; no single source is**, and the design is
 one source that often lags the feedback. `scripts/feedback_ledger.py` keeps one
 durable file (default `.claude/feedback-ledger.json` + `.md`), so no lane needs
-every source in context: `capture` logs one chat/screenshot/meeting note
+them all: `capture` logs one chat/screenshot/meeting note
 (image by path + sha256, never copied), `ingest` links exact restatements, `delta --design`
 marks items `IN_DESIGN` / `NOT_IN_DESIGN` / `CONFLICTS_WITH_DESIGN` /
 `SUPERSEDED`; `status --app` marks them `IMPLEMENTED` / `PENDING` /
@@ -69,7 +69,7 @@ receipt discipline survives designs, data, and published resources:
 | Dataset / model | Version or snapshot, content/manifest digest, source lineage + observation date; the data-quality / model-eval scope actually run |
 | Published / deployed | Provider operation or resource id **plus** the deployed version — the **serving process's own** build-baked commit/build id (`scripts/surface_check.py served`), never a timestamp in a data payload it serves (that dates the artifact, not the running code; payload stamp only → report "data as of X; running code unconfirmed") — content digest + observation date, and a read-back from the intended user surface |
 
-A mutable URL or filename alone is insufficient; capture a dated snapshot/digest
+A mutable URL or filename alone is not enough; capture a dated snapshot/digest
 before acceptance. **A digest proves content identity, not correctness,
 accessibility, authorization, or delivery.** Evidence for an older
 artifact/objective cannot silently accept the current one — justify each
@@ -96,11 +96,11 @@ unaffected criterion or rerun the check. Whether a control is *claimed* or
 ## Session lifetime
 
 This record and its resume protocol assume something restarts the run — they are
-silent on **what**. `host-enforcement.md` already notes that no durable runtime ships
-with these instructions; the operational consequence is that **session-only
+silent on **what**. No durable runtime ships
+(`host-enforcement.md`), so **session-only
 automation dies when the session or its host closes**. An unattended run therefore
 has exactly one required operator action by default — **keep the session/host alive
 for the run's duration** — unless the platform offers a **durable scheduler** (a
 cron-triggered job, a queue worker, a managed agent runtime) able to restart the run
-itself. Prefer that where it exists: it turns "someone must not close the laptop"
-into a property of the infrastructure instead of a standing human obligation.
+itself. Prefer that
+where it exists.

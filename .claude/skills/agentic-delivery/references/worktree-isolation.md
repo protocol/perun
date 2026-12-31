@@ -123,15 +123,14 @@ never sees.
 A `git worktree` per lane isolates HEAD, the index, the working tree, and (with a copied deps dir)
 `node_modules` — but **not** repo-global plumbing that lives in the one shared `.git`. `refs/stash` is the sharp
 case: **`git stash` is a single repo-wide stack, not per-worktree**, so lane B's `stash push` and later `pop`
-can consume or reorder an entry lane A pushed — silent cross-lane WIP loss, and the popped changes may not even
-apply cleanly onto B's tree. (Other repo-global state — branches under `refs/`, config — shares the hazard; the
-stash is just the one lanes reach for reflexively.) Never run a bare `stash push` / `stash pop` in a lane that
+can consume or reorder an entry lane A pushed — silent cross-lane WIP loss. (Branches and config
+are shared too.) Never run a bare `stash push` / `stash pop` in a lane that
 runs concurrently with siblings off the same repo: **commit-then-reset** onto the lane's own branch, use a
 **second worktree** for throwaway state, or — if you must stash — use `git stash create` (it returns a
-**dangling commit SHA** and never touches the shared `refs/stash` stack), record that SHA in a lane-private
-file, and reapply with `git stash apply <sha>`. Avoid bare `stash push`/`pop` and `stash@{N}` **by index**
-entirely: the index is positional on the shared stack, so a sibling's push between your lookup and your pop
-shifts it and you pop the wrong entry — the same race, one level down. Complements the foreign-WIP rule below
+**dangling commit SHA** and never touches the shared `refs/stash` stack), hold it at once with `git update-ref refs/keep/<sha> <sha>` (git's clean-up drops an unheld one after two weeks; a per-lane
+name gets overwritten; `push --mirror` publishes it; untracked files are not in it), note it in a lane-private file, and reapply with `git stash apply <sha>`. Avoid bare `stash push`/`pop` and `stash@{N}` **by index**
+entirely: a sibling's push shifts the
+index and you pop the wrong entry. Complements the foreign-WIP rule below
 (*don't stash another lane's uncommitted work*) with the deeper reason: the stash **stack itself** is shared, so
 even your own push/pop is unsafe under concurrency.
 

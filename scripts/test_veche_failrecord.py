@@ -31,7 +31,7 @@ class FailRecord(unittest.TestCase):
         self.assertEqual((rc, rec["verdict"]), (3, "COULD_NOT_DECIDE"))
         rows = dict(rec["dropped"])
         self.assertEqual(set(rows), {"better-way", "kill-criteria"})
-        self.assertEqual(rows["better-way"], "cmd exit 2")
+        self.assertEqual(rows["better-way"], "cmd exit 2; raw: (empty); stderr: (empty)")
         self.assertIn("no JSON object", rows["kill-criteria"])  # the specific parse failure, not a generic line
         self.assertEqual(rec["cost"]["calls"], 3)
         self.assertGreater(rec["cost"]["chars"], 0)

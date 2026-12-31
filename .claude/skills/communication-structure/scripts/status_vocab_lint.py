@@ -43,7 +43,7 @@ def main(argv):
         return 2
     hits = lint(text)
     for n, p in hits:
-        print(f"L{n}: '{p}' with no verified-on-<page> or journey: reference; say merged / deployed, or cite the check")
+        print(f"L{n}: '{p}' with no verified-on-<page> or journey: reference; say merged / deployed, or cite the check; the name of a column or label, not a claim, goes in backticks")
     print(f"status_vocab_lint: {'%d hit(s)' % len(hits) if hits else 'ok'}")
     return 1 if hits else 0
 

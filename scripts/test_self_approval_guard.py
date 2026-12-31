@@ -21,7 +21,7 @@ class Approvals(unittest.TestCase):
     def test_reviewer_bypass_forms_denied(self):
         for c in ["find / -name x -fprint .perun/approvals/y", "cd .perun/approvals && echo 1 > revert-guard", "rm -r .perun/approvals",
                   "cp x $'\\x2e'perun/approvals/y", "P=.perun/approvals; echo x > $P/a", "ln -s .perun/approvals l && echo x > l/a",
-                  "echo 'unterminated approvals", "find .perun/approvals -delete", "cat .perun/approvals/x > y"]:
+                  "echo 'unterminated .perun/approvals", "find .perun/approvals -delete", "cat .perun/approvals/x > y"]:
             self.assertIn("verified human", bg.bypass(c), c)
 
     def test_reads_and_unrelated_pass(self):

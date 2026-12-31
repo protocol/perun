@@ -273,9 +273,9 @@ A perf, load-test, or memory-leak gate that runs against the **local dev runtime
 instead of the **deploy image's** runtime produces a result for a system that isn't
 what ships — a runtime major-version difference (Node, Python, JVM, …) between local
 and the deploy image/`engines` field can change GC behavior, allocator defaults, or a
-dependency's native binding enough to point a leak/perf diagnosis at the wrong cause
-(one observed run: a local-vs-deploy runtime major mismatch cost one full wrong-diagnosis
-cycle before the gate was re-pointed at the right runtime). **Read the runtime major from
+dependency's native binding enough to point a leak/perf diagnosis at the wrong cause.
+A figure from another system shows the direction, not the level: measure in the release
+image, with the platform's limits set. **Read the runtime major from
 the deploy artifact** (the container image's base tag, the platform's `engines`/runtime
 config) and boot the gate on **that** major, not whatever happens to be on the developer's
 machine or CI runner by default. **Check:** the gate's log prints the runtime version it

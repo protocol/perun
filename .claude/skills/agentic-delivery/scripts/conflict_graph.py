@@ -12,7 +12,7 @@ Input: BASE (any rev) and lines `name sha` (blank lines and `#` comments skipped
    partners are all still picked). Repeat on the cover for batch 2, 3, ...
 4. Chain-check batch 1 from BASE with merge-tree + commit-tree. Objects only: no ref is written, nothing is pushed.
 Output: `edge A B: files`, `batch N: names`, then `chain ok <sha>` or `chain stopped at <name>`.
-Exit: 0 chain clean; 1 chain stopped; 2 bad input or a git failure outside merge-tree. Side effects: loose objects only.
+Exit: 0 chain clean; 1 chain stopped; 2 bad or empty input or a git failure outside merge-tree. Side effects: loose objects only.
 """
 import itertools
 import os
@@ -107,6 +107,9 @@ def main(argv):
                 print(f"bad or duplicate line: {line.strip()!r}", file=sys.stderr)
                 return 2
             heads[parts[0]] = parts[1]
+    if not heads:
+        print("nothing checked: no heads in the input", file=sys.stderr)
+        return 2
     try:
         found = edges(argv[0], heads)
     except SystemExit as e:

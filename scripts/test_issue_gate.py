@@ -23,7 +23,7 @@ for a in "$@"; do [ "$p" = --body-file ] && cat "$a" >> "$d/bodies"; [ "$a" = --
 echo "$PERUN_ISSUE_GATE $*" >> "$d/calls"
 [ -n "$STUB_CREATE_FAIL" ] && [ ! -f "$d/failed_once" -o "$STUB_CREATE_FAIL" = always ] && { touch "$d/failed_once"; echo "boom" >&2; exit 1; }
 [ -n "$STUB_LABEL_FAIL" ] && [ "$labels" = 1 ] && { echo "could not add label: 'P2' not found" >&2; exit 1; }
-echo https://example.com/1
+echo "https://github.com/${GH_REPO:-acme/widgets}/issues/1"
 """
 
 
@@ -53,7 +53,7 @@ class T(unittest.TestCase):
 
     def test_files_with_labels_and_gate_marker(self):
         r = self.file("Cache key ignores locale")
-        self.assertEqual((r.returncode, r.stdout.strip()), (0, "https://example.com/1"))
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "https://github.com/acme/widgets/issues/1"))
         self.assertIn("1 issue create", self.calls()[0])
         self.assertIn("--label P2 --label area:ci", self.calls()[0])
 
@@ -266,7 +266,7 @@ class T(unittest.TestCase):
         self.queue_rows(title, title)
         r = self.file(title)  # the stub's search never lists what was just created
         self.assertEqual((r.returncode, len(self.calls()), self.queued()), (1, 1, ["0"]), r.stderr)
-        self.assertIn(f"{title} https://example.com/1", r.stderr)
+        self.assertIn(f"{title} https://github.com/acme/widgets/issues/1", r.stderr)
         self.assertEqual(self.file(title, env={**self.env, "GH_REPO": "acme/public"}).returncode, 0)  # not filed in that repository
         filed = self.d / "state/issue-filed.jsonl"
         filed.write_text("".join(json.dumps({**x, "id": x["id"] - 2 * 3600 * 10**9}) + "\n" for x in map(json.loads, filed.read_text().splitlines())))

@@ -4,8 +4,8 @@
 
 A poll loop (`sleep 30; gh pr checks`, a watchdog call, a status snippet) re-reads the whole cached context on every
 turn; in one heavy-use audit 4,730 repeated Bash calls cost about a tenth of all cache-read tokens. Reads the hook JSON
-on stdin (`session_id`, `tool_input.command`), normalizes the command (whitespace collapsed, first 200 characters),
-counts it per session in `$XDG_CACHE_HOME/perun/repeat-poll/<session>.json` (default `~/.cache`) and, on the
+on stdin (`session_id`, `tool_input.command`), normalizes the command (whitespace collapsed) and counts a hash of all of it
+(sha256, first 16 hex characters; no command text is stored) per session in `$XDG_CACHE_HOME/perun/repeat-poll/<session>.json` (default `~/.cache`) and, on the
 `REPEAT_POLL_MAX + 1`-th run (default 3, so the 4th) and every 10th run after that, prints PreToolUse
 `hookSpecificOutput.additionalContext` telling the agent to start one detached job that writes a done-marker and to act
 on its completion notice instead.
@@ -15,6 +15,7 @@ Unparseable stdin, a non-Bash tool, a missing session id or an unwritable cache 
 small JSON file per session; files older than 7 days are deleted on write.
 Known limit: the same poll written with a different counter or timestamp counts as different commands.
 """
+import hashlib
 import json
 import os
 import re
@@ -37,16 +38,17 @@ def main():
         sid = re.sub(r"[^\w.-]", "_", str(data.get("session_id") or ""))
     except (ValueError, AttributeError):
         return 0
-    key = re.sub(r"\s+", " ", cmd.strip())[:200]
-    if data.get("tool_name", "Bash") != "Bash" or len(key) < 15 or not sid:
+    norm = re.sub(r"\s+", " ", cmd.strip())
+    if data.get("tool_name", "Bash") != "Bash" or len(norm) < 15 or not sid:
         return 0
+    key = hashlib.sha256(norm.encode("utf-8", "surrogatepass")).hexdigest()[:16]
     try:
         d = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "perun" / "repeat-poll"
         d.mkdir(parents=True, exist_ok=True)
         f = d / f"{sid}.json"
         try:
-            counts = json.loads(f.read_text())
-        except (OSError, ValueError):
+            counts = {k: v for k, v in json.loads(f.read_text()).items() if re.fullmatch("[0-9a-f]{16}", k)}  # an older version stored the text
+        except (AttributeError, OSError, ValueError):
             counts = {}
         counts[key] = n = counts.get(key, 0) + 1
         f.write_text(json.dumps(counts))

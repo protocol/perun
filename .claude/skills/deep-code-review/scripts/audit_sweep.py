@@ -3,6 +3,7 @@
 
 Usage: audit_sweep.py --state FILE --org ORG [--token-env VAR]
        audit_sweep.py --state FILE --local REPO      (no network; used by the test)
+       audit_sweep.py --local REPO --recheck REPORT [--file F] [--rule R]   (after a fix; see `recheck`)
 
 Per repo the `--state` JSON keeps the last scanned HEAD sha and the fingerprints already reported
 (see `fingerprint()`). Each run, per repo:
@@ -35,13 +36,14 @@ last scan (`new: true` in the plain diff scan of a delta or rescan; a `-summary`
 finding that is re-added is reported again, and so is a moved or reformatted line, once. While a blocking gap holds the sha every run
 rediffs the same range, so those fingerprints are kept in `held` and not reported again until the sha advances. A repo that vanishes
 from the org keeps its (hashed) state entry; a rewrite rescan reports only findings whose fingerprint is new. Fingerprint = sha256 of
-`repo|tool|rule|file|text` with the volatile parts of the text normalized (see `norm`); rows with the same tool, rule, file and text in
-one scan get an occurrence index, so the same text on two lines stays two alerts. `not-checked` rows (a missing tool or an unread file)
+`repo|tool|rule|file|text` with the volatile parts of the text normalized (see `norm`); where a row leaves out an address or a
+command, the hub adds a hash of it for this sweep (`REVIEW_ROW_KEY`), so a swapped one is new. Rows with the same tool, rule, file and
+text in one scan get an occurrence index, so the same text on two lines stays two alerts. `not-checked` rows (a missing tool or an unread file)
 are coverage gaps, never findings: counted on stderr, never fingerprinted, reported as one `COVERAGE` row (`repo COVERAGE  N
 not-checked`). The `CORE` scanners the hub skips without any row when missing are named in a second `COVERAGE` row (`repo COVERAGE
 not installed  <tools>`) on every scan of a host that lacks them. While a repo has a gap other than a not-installed tool (see
 `not_installed`), a design, config or provisioning gap a rescan cannot close (see `ENV`; one `ENVGAP` row per tool) or a noise path a
---full scan never reads (see `NOISE`) -- a blocking gap: a timeout, crash or unread file, one `GAP` row per tool -- its sha and tool stamp
+--full scan never reads (see `NOISE`) or a scanner settings file named in the scan (see `SETTINGS`) or a playbook ansible-lint cannot load (see `UNLOADED`) -- a blocking gap: a timeout, crash or unread file, one `GAP` row per tool -- its sha and tool stamp
 are not advanced, so the next run rescans the same range (new findings are still recorded as seen); a "config changed in this diff" ENV row
 advances the sha but not the tool stamp, so the next run rescans --full. Every GAP and ENVGAP row names its
 cause without any message text: file = the first sorted file among the tool's rows of that kind, rule = `<n> not-checked: <class> <k>, ...` with
@@ -131,13 +133,16 @@ def git(repo, *a):
 SCRUB = {"GH_TOKEN", "GITHUB_TOKEN", "REVIEW_TEST_CMD", "REVIEW_FUZZ", "REVIEW_SCORECARD", "REVIEW_CODEQL"}
 
 
-def scan1(repo, *flags):
-    """One review_checks.sh run on repo with the `SCRUB` variables removed from its env. Returns its JSON rows; raises RuntimeError on a
-    non-zero exit, empty stdout or a non-array document."""
+def scan1(repo, *flags, env={}, err=None):
+    """One review_checks.sh run on repo with the `SCRUB` variables removed from its env and, unless the caller set it, REVIEW_FIXTURE_ROWS=secrets
+    (no folded secret rows: a new key in a folded row would read as seen). Returns its JSON rows; raises RuntimeError on a
+    non-zero exit, empty stdout or a non-array document. `env` adds variables; `err` (a list) receives the stderr text."""
     try:  # ponytail: the timeout kills the direct bash child only; a grandchild tool it spawned may outlive it
-        r = run(["bash", CHECKS, "--repo", repo, *flags], env={k: v for k, v in os.environ.items() if k not in SCRUB}, timeout=SCAN_TIMEOUT)
+        r = run(["bash", CHECKS, "--repo", repo, *flags], env={**{k: v for k, v in os.environ.items() if k not in SCRUB}, "REVIEW_ROW_KEY": "1", "REVIEW_FIXTURE_ROWS": os.environ.get("REVIEW_FIXTURE_ROWS") or "secrets", **env}, timeout=SCAN_TIMEOUT)
     except subprocess.TimeoutExpired:
         raise RuntimeError("scanner timed out") from None  # the TimeoutExpired text carries argv
+    if err is not None:
+        err.append(r.stderr)
     if r.returncode:
         raise RuntimeError(f"scanner exit {r.returncode}")
     if not r.stdout.strip():  # a clean scan prints `[]`; silence is a broken tool, never "0 findings"
@@ -217,9 +222,15 @@ NA = {"tenant-scope": "SKIPPED: no *.prisma", "route-auth": "SKIPPED: no HTTP ha
       "attempt-limit": "SKIPPED: no credential check or sign-in route", "cost-limit": "SKIPPED: no HTTP handler",
       "insecure-defaults": "SKIPPED: no source files", "http-timeout": "SKIPPED: no source files", "migration-lock": "SKIPPED: no migration SQL", "sql-policy": "SKIPPED: no SQL files", "csrf-cookie": "SKIPPED: no HTTP handler or cookie", "pii-data": "SKIPPED: no source file",
       "guarddog": "SKIPPED: --full has no base to find newly added packages against"}
-# review_checks.sh `nskip`, any tool, one row per file: a --full scan never reads mocks/, fixtures/, e2e/, __mocks__/ or testdata/
+# review_checks.sh `nskip`, any tool, one row per skipped folder: a --full scan never reads mocks/, fixtures/, e2e/, __mocks__/ or testdata/
 # (REVIEW_NOISE_RE) while a diff scan does. A gap by design that no rescan closes: counted in COVERAGE, never blocking.
 NOISE = "noise path excluded by REVIEW_NOISE_RE, not scanned"
+# review_checks.sh rows that name a scanner's own settings file (scanner_settings.tsv): a rescan cannot close them.
+SETTINGS = ("this change adds or edits the scanner's own settings; what they switch off is not in these results: read the file",
+            "the project's own settings for this scanner; what they switch off is not in these results",
+            "this change adds or edits the settings of a scanner that did not run here; they can switch off its later findings: read the file")
+# review_checks.sh, ansible-lint, one row per playbook: a role, module or file it needs is not on this computer. A rescan cannot close it.
+UNLOADED = "ansible-lint could not load this playbook here (often a role, module or file is missing on this computer): nothing else in it was checked"
 
 
 # review_checks.sh not-checked rows that rescanning cannot close (design or config, not a transient failure): tool -> (full-match text,
@@ -231,7 +242,7 @@ lit = lambda *s: re.compile("|".join(map(re.escape, s)))
 CONFIG_CHANGED = " changed in this diff: "
 PCODE = "it executes project code (its config and plugins); set REVIEW_TEST_CMD to run it"  # eslint-security, psalm, a configured ansible-lint
 STALE_DB = re.compile(r"NOT CHECKED: no local advisory DB (newer than \d+ days \(\d+ days old, |of known age \()REVIEW_ADVISORY_MAX_AGE_DAYS=\d+\); refresh: .+")  # review_checks.sh stale_db: too old, or age unreadable
-ENV = {"osv-scanner": (re.compile(lit("REVIEW_OSV not set; osv-scanner queries the OSV API").pattern + "|" + STALE_DB.pattern), True), "trivy": (STALE_DB, True),
+ENV = {"osv-scanner": (re.compile(lit("REVIEW_OSV not set; osv-scanner queries the OSV API", "offline: what the packages in requirements files pull in, and packages there without one fixed version, were not looked up").pattern + "|" + STALE_DB.pattern), True), "trivy": (STALE_DB, True),
        "dep-scan": (re.compile(DEP_ENV.pattern + "|" + re.escape("no dependency scan ran for this lockfile (no osv-scanner/trivy result and no fallback for its ecosystem)")), False),
        "node-check": (re.compile(r"\d+ \.js files hold JSX or markup that node --check cannot parse \(first 3: .+\); a JSX-aware linter or the project build judges them"), False),
        "eslint-security": (lit("eslint config or package.json changed in this diff: not run", PCODE, "the eslint config names no security plugin"), True),
@@ -239,14 +250,17 @@ ENV = {"osv-scanner": (re.compile(lit("REVIEW_OSV not set; osv-scanner queries t
        "sobelow": (lit("mix.exs or .sobelow-conf changed in this diff: its config is code, not run"), True),
        "ansible-lint": (lit(".ansible-lint or ansible.cfg changed in this diff: its config is code, not run", PCODE), True),
        "psalm": (lit("psalm.xml or composer.json changed in this diff: its config is code, not run", PCODE, "no psalm.xml at repo root"), True),
-       "tsc": (lit("repo-local tsc not run (set REVIEW_TEST_CMD to run it: it executes project code)"), True),
+       "tsc": (lit("repo-local tsc not run (set REVIEW_TEST_CMD to run it: it executes project code)",
+                   "the npm packages are not installed, and without them its errors say little; ask the user before installing them: an install contacts the servers that the project names and can run its code"), True),
        "checkov": (lit("a .checkov.yaml or .checkov.yml in the repo root can load Python checks (external-checks-dir); set REVIEW_TEST_CMD to run it"), True),
        "tflint": (re.compile(r".+: " + re.escape("a .tflint.hcl, .tflint.json or .tflint.d beside it can load plugin binaries; set REVIEW_TEST_CMD to run it")), True),
        # repo layout or host provisioning the hub never fetches: a rescan cannot close them, the FULL_EVERY rescan picks up a later fix
        "kubescape": (re.compile(re.escape("Helm chart templates are not rendered by the hub") + "|"
                                 + re.escape("no local nsa.json and cis-v1.23-t1.0.1.json in ") + ".+" + re.escape(" (kubescape download artifacts; never fetched)")), True),
+       "go-vet": (lit("a package could not be loaded, so nothing was checked"), True),
        "gosec": (lit("no go.mod at repo root"), True), "govulncheck": (lit("no go.mod at repo root", "go toolchain missing"), True),
        "staticcheck": (lit("no go.mod at repo root", "go toolchain missing"), True),
+       "migration-lock": (re.compile(r"\d+ migration file\(s\) not read: in a folder named for MySQL or SQLite"), False),
        "retire": (lit("REVIEW_RETIRE_JSREPO names no local jsrepository.json (never fetched)"), True),
        "cargo-deny": (lit("cargo toolchain missing"), True),
        "cargo-audit": (re.compile(re.escape("no local advisory DB at ") + ".+" + re.escape("/advisory-db (never fetched)")), True),
@@ -256,6 +270,9 @@ ENV = {"osv-scanner": (re.compile(lit("REVIEW_OSV not set; osv-scanner queries t
        "invisible-chars": (re.compile(r"partially scanned: file over \d+ MB, only the first \d+ MB were read"), False),
        "committed-data": (re.compile(r"compressed/columnar container \([^()]+\): addresses inside its pages may not be seen, so this is not a clean result"
                                      r"; only the first \d+ bytes were read|partially scanned: file over \d+ bytes, only the first \d+ were read"), False),
+       # files left out by folder name or kind, submodules, and commits a shallow clone does not have: every scan of the project leaves them out again
+       "review-scope": (re.compile(r"not checked, so findings may be missing: .+"), True),
+       "gitleaks-history": (re.compile(r"shallow clone: older commits are not here, .+"), True),
        # license gate: codeql runs only with REVIEW_CODEQL=1 (OSI-licensed code only); a rescan cannot close it
        "codeql": (lit("off by default (license: OSI-licensed code only); set REVIEW_CODEQL=1"), True)}
 ENV.update({n: (lit(f"{st} flags: skipped by default"), True) for n, (st, _) in HUB.items() if st != "verified" and n not in ENV})  # hub `nc "$hs flags: ..."`
@@ -270,7 +287,7 @@ CAUSES = tuple((n, re.compile(p, re.I)) for n, p in (
     ("unreadable", r"unreadable|could not (fully )?read|cannot read"), ("timeout", r"timeout|timed out"), ("exit-code", r"\bexit \d+"),
     ("lease", r"heavy lease full"), ("noise-path", r"^noise path excluded"), ("bad-config", r"must be an existing local path"),
     ("partial-coverage", r"findings may be missing"), ("config-is-code", r"changed in this diff|executes project code|can load|its config is code"),
-    ("opt-in", r"skipped by default|off by default|not set;|set REVIEW_\w+=1"), ("lookup-failed", r"lookup failed"),
+    ("opt-in", r"skipped by default|off by default|not set;|set REVIEW_\w+=1"), ("lookup-failed", r"lookup failed|could not be reached|time budget used up during lookup"),
     ("rule-not-run", r"did not run"), ("version-unknown", r"registry lists no stable|matches no .+ release cycle|no currency source|pinned by digest only|SHA pin without"),
     ("unsupported-input", r"only a \.bundle is verified offline|docker:// action image|uses a variable that is not resolved"),
     ("missing-file", r"signed file .+ is missing$"),
@@ -284,6 +301,7 @@ def cause(m, file=""):
     """The class label of a not-checked message: the first `CAUSES` match, else "other". A leading "<file>: " (review_checks.sh `$f: ...` rows)
     is dropped first, so a path like errors/x or timeout/y picks no class: when it equals the row's file, or the row has no file column
     (those rows carry it only in the text) and it looks like a path (a "." or "/" in it); "unreadable: ..." and the like keep their text."""
+    if m.startswith("not checked, so findings may be missing"): return "partial-coverage"  # this row names folders, and one can be called connect-timeout
     p = m[:m.find(": ") + 2] if ": " in m else ""
     if p and (p[:-2] == file or (not file and PATHISH.fullmatch(p))):
         m = m[len(p):]
@@ -336,7 +354,7 @@ def scan(repo, base, full):
     raw = [x for x in raw if x.get("tool") != "own-files"]  # the hub's count of Perun's own installed files it left out: nothing to close
     gaps = sum(1 for x in raw if x.get("rule") == "not-checked")
     miss = {DEP_MISSING.fullmatch(msg(x))[1] if x.get("tool") == "dep-scan" else x.get("tool", "") for x in raw if not_installed(x)}
-    block = [x for x in raw if x.get("rule") == "not-checked" and not not_installed(x) and not env_gap(x) and not (x.get("file") and msg(x) == NOISE)]
+    block = [x for x in raw if x.get("rule") == "not-checked" and not not_installed(x) and not env_gap(x) and not (x.get("file") and msg(x) in (NOISE, UNLOADED, *SETTINGS))]
     if gaps:  # a missing tool or unread file is a coverage gap, not a finding; its hint text varies by mode and install state
         print(f"audit_sweep: {gaps} not-checked row(s) skipped (tool missing or file unread)", file=sys.stderr)
     fresh = [x for x in diff if x.get("new") is True and x.get("rule") != "not-checked"]
@@ -425,16 +443,103 @@ def save(state, path):
     return 0
 
 
+# comments that switch a scanner off for a line or a file
+HUSH = re.compile(r"(?i)\b(nosec|noqa|nosemgrep|nolint|nosonar|noinspection|eslint-disable|shellcheck disable|gitleaks:allow|trufflehog:ignore|"
+                  r"trivy:ignore|checkov:skip|kics-scan ignore|hadolint ignore|pragma: allowlist|rubocop:disable|phpcs:(ignore|disable)|"
+                  r"type: ignore|pylint: ?disable|zizmor: ignore|ts-ignore|ts-nocheck|lgtm)\b")
+
+
+def hidden(repo, tool, f, since):
+    """Why zero rows for `tool` in `f` may not mean fixed, or "": the file or the tool's ignore or config file is not committed, such a
+    file has a commit dated at or after `since` (the report file's time), or `f` holds a comment that switches a check off."""
+    stem, name = tool.split("-")[0], tool.removesuffix("-history")
+    cfg = [f":(glob)**/{x}" for x in (f".{stem}*", f"{stem}.*", f"{name}.*")]
+    cfg += ["pyproject.toml", "setup.cfg", "tox.ini"] if stem in ("bandit", "ruff", "vulture", "mypy", "pyright") else []
+    cfg += ["package.json"] if stem == "eslint" else []
+    dirty = git(repo, "status", "--porcelain", "--untracked-files=all", "--", f":(literal){f}", *cfg).stdout.splitlines()
+    if dirty:
+        return f"{dirty[0][3:]} is not committed"
+    changed = git(repo, "log", f"--since=@{since}", "--format=", "--name-only", "--", *cfg).stdout.strip().splitlines()
+    if changed:
+        return f"{changed[0]} changed since the report and can hide a finding"
+    with open(os.path.join(repo, f), errors="replace") as fh:
+        for n, line in enumerate(fh, 1):
+            if HUSH.search(line):
+                return f"line {n} of {f} holds a comment that switches a check off"
+    return ""
+
+
+def recheck(repo, report, file=None, rule=None):
+    """Runs again only the tools of the findings in `report` (a JSON array of review_checks.sh rows; `file`/`rule` narrow it) over
+    `repo` with `--full --only TOOL`, and prints per tool, rule and file: "N before, M now". Line numbers are never compared.
+    "gone" needs zero rows, the file still committed and in place, the tool named under "analyzers ran" and no not-checked row of it for that
+    file or the repo, and nothing that can hide a row (see `hidden`); a summary row, a partial run, a run that failed or was cut off, or a missing tool is "cannot tell". Writes nothing.
+    Still read as "gone": a file the tool skips without saying so, a switch-off the list above does not know, and an ignore entry whose commit is
+    older than the report file (a merged older branch, or a report copied without its date).
+    Returns 0 when all are gone, 1 otherwise, 2 when the report cannot be read or holds no matching finding."""
+    try:
+        since = int(os.path.getmtime(report))
+        with open(report) as fh:
+            want = {}
+            for x in json.load(fh):
+                k = (x.get("tool", ""), x.get("rule", ""), x.get("file", ""))
+                if k[1] != "not-checked" and file in (None, k[2]) and rule in (None, k[1]):
+                    want.setdefault(k, []).append(x)
+    except (OSError, ValueError, TypeError, AttributeError) as e:
+        print(f"audit_sweep: cannot read the report: {type(e).__name__}", file=sys.stderr)
+        return 2
+    if not want:
+        print("audit_sweep: no matching finding in the report", file=sys.stderr)
+        return 2
+    runs, gone = {}, 0
+    for (tool, r, f), before in sorted(want.items()):
+        why, now = "", []
+        if not f or not os.path.isfile(os.path.join(repo, f)) or git(repo, "cat-file", "-e", f"HEAD:{f}").returncode:  # --full reads committed paths only
+            why = f"{f or 'the finding'} is not a committed file here (deleted, renamed or no file named)"
+        elif any(re.search(r"\(showing 3 of |^(?:\S+: )?\d+ \S+ hits ", t) for t in (x.get("text", "") for x in before)):
+            why = "the stored row sums up several places"
+        elif tool == "route-auth" and any("new" in x for x in before):  # a diff review lists one row per handler, --full groups them
+            why = "a route-auth row of a diff review is grouped differently by --full; take the report from a --full run"
+        else:
+            if tool not in runs:
+                err = []
+                try:  # every fixture row on its own (a folded row may sit under another file), and no fixtures/ or testdata/ skip: a diff review reads those
+                    rows = scan1(repo, "--timeout", FULL_TIMEOUT, "--full", "--only", tool, env={"REVIEW_FIXTURE_ROWS": "all", "REVIEW_NOISE_RE": ""}, err=err)
+                    m = re.search(r"analyzers ran: (.*?); skipped", err[0])
+                    runs[tool] = (rows, {re.sub(r" \(degraded.*", "", t) for t in m[1].split(", ")} if m else set(), "")
+                except (RuntimeError, ValueError) as e:
+                    runs[tool] = ([], set(), str(e))
+            rows, ran, why = runs[tool]
+            now = [x for x in rows if (x.get("tool", ""), x.get("rule", ""), x.get("file", "")) == (tool, r, f)]
+            gaps = [msg(x) for x in rows if x.get("rule") == "not-checked" and x.get("tool") in (tool, f"{tool}-history") and x.get("file", "") in ("", f)]
+            part = sorted(t for t in ran if t.startswith(f"{tool}("))  # a fallback or errored run is listed beside the plain name
+            why = why or (gaps[0] if gaps else f"only a partial run: {part[0]}" if part else "" if tool in ran else f"{tool} did not run")
+        why = why or ("" if now else hidden(repo, tool, f, since))
+        answer = f"cannot tell: {why}" if why else f"{len(now)} now: {'still there' if now else 'gone'}"
+        gone += not why and not now
+        print("".join(ch if ch.isprintable() else " " for ch in f"{tool} {r} {f}: {len(before)} before, {answer}"))
+    return 0 if gone == len(want) else 1
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--org")
     g.add_argument("--local", help="sweep this one local repo, no network")
-    ap.add_argument("--state", required=True)
+    ap.add_argument("--state", help="needed for a sweep")
+    ap.add_argument("--recheck", metavar="REPORT", help="with --local: run again only the tools of the findings in this JSON report (commit the fix first; a file the tool skips silently also reads as gone)")
+    ap.add_argument("--file", help="with --recheck: only findings in this file")
+    ap.add_argument("--rule", help="with --recheck: only findings of this rule")
     ap.add_argument("--token-env", help="env var holding a token; default `gh auth token`")
     a = ap.parse_args()
     if a.token_env:
         SCRUB.add(a.token_env)
+    if a.recheck:
+        if not a.local:
+            ap.error("--recheck needs --local")
+        return recheck(os.path.abspath(a.local), a.recheck, a.file, a.rule)
+    if not a.state:
+        ap.error("the following arguments are required: --state")
     print("repo\tmode\tfile\trule\ttool\tfingerprint")
     try:
         state = {}

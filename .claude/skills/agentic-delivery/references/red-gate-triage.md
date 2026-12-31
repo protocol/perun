@@ -5,20 +5,23 @@ Part of the `fast-agentic-delivery.md` ledger (index and sources there); an "abo
 
 ---
 
+## Many failures at once: rule out the sandbox first
+
+Far more failures than usual, or `Operation not permitted` / `EPERM`: first run
+`python3 scripts/sandbox_probe.py .` (seconds). Each `NOTE` names a form that the sandbox breaks and the one that
+works, for example `TMPDIR="$TMPDIR/" <test command>`; one project had about 955 such failures. Then run the same tests on the
+bare base: what the base shares is not the change's.
+
 ## A third gate-epistemology case: a correct, external, fleet-wide finding
 
-Principle 3 separates *the check could not run* (`UNVERIFIED` — never a pass, and a *required* missing check
-still blocks its gated action) from *a real defect the diff introduced* (fail closed). A newly-published,
-correctly-detected dependency-vulnerability advisory is neither: the gate is right, the finding is real, and it
-is shared across every open change **and the mainline itself**, with no relationship to any one diff. One
-observed instance: a real advisory reddened the mainline and every open PR in a queue at once with zero code
-change from any of them; the fix that actually unblocked the fleet was
-**one coordinated dependency-lockfile bump**, landed as a fix-forward, after which the rest of the queue needed
-to resync against the new mainline rather than each independently rediscover the same fix. Name this case
-explicitly — it saves the diagnosis time of treating a fleet-wide, external-cause red as N unrelated
-regressions. It is a **diagnosis shortcut, not a new merge authority**: it does not license merging onto a red
-mainline beyond whatever narrow, human-approved change-control path a project already has for exactly this case
-(one reviewed, unblocking fix).
+Principle 3 separates *the check could not run* (`UNVERIFIED`, never a pass; a *required* one still
+blocks its gated action) from *a real defect the diff introduced* (fail closed). A newly published, correctly
+detected dependency advisory is neither: gate right, finding real, and every open change **and the
+mainline itself** share it. One advisory turned a mainline and every open PR red at once;
+**one coordinated lockfile bump**, landed as a fix-forward, freed them; the queue resynced instead of each
+PR finding the same fix. Name it: one external cause is not N regressions. It is a
+**diagnosis shortcut, not a new merge authority**: no merge onto a red mainline beyond the narrow, human-approved
+path a project already has for it (one reviewed fix).
 
 Before merging while another machine's union is in flight, run `scripts/union_overlap.py --base origin/main --mine <PRs> --other <PRs|ref>`: exit 1 lists shared files (serialize), exit 2 `COULD_NOT_CHECK` is not a pass.
 

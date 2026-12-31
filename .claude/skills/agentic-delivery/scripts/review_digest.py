@@ -36,6 +36,9 @@ rewrote the history the reviewer saw), `since..head` would silently mix in
 changes the reviewer never approved or drop ones they did, so the script exits
 2 and names the merge-base to re-run from. `--allow-diverged` prints the
 digest anyway, with a WARN line as the very first line of output.
+One exception: a `--head` that is one commit holding the same tree as `--since`, directly on the merge base it
+shares with `--since` and with main (a branch rebuilt into one commit), prints one line saying the earlier review
+covers the files (commit messages are not read) and exits 0.
 
 `--max-lines N` caps the TOTAL output at N lines, the truncation notice
 included. The header, the diff-stat line, any WARN line, and the whole FLAGGED
@@ -55,7 +58,7 @@ every changed file so nothing is silently hidden, only de-prioritized.
 
 EXIT CODES (fail closed)
 -------------------------
-  0  digest printed
+  0  digest printed, or the one line for a rebuilt commit with the same file content
   1  usage error: a bad or missing flag, or a `--max-lines` too small to hold
      the never-truncated lines (unusable request)
   2  `--since` or `--head` does not resolve to a commit, or `--since` is not an
@@ -208,6 +211,23 @@ def _group_by_directory(rows):
     return [(d, *groups[d]) for d in order]
 
 
+def _rebuilt_same_content(since: str, head: str, merge_base: str, cwd=None) -> bool:
+    """True iff `head` is one commit holding `since`'s tree, directly on the merge base of both `since` and main.
+
+    Main is origin/main, else main; without either the answer is False. The merge base with `since` is what keeps
+    a rebuild on a newer main, with the old tree (a main fix dropped), at exit 2.
+    """
+    if _run_git(["rev-parse", f"{since}^{{tree}}"], cwd)[1] != _run_git(["rev-parse", f"{head}^{{tree}}"], cwd)[1]:
+        return False
+    if _run_git(["rev-list", "--parents", "-n", "1", head], cwd)[1].split()[1:] != [merge_base]:
+        return False
+    for main_ref in ("origin/main", "main"):
+        code, out, _err = _run_git(["merge-base", head, main_ref], cwd)
+        if code == 0:
+            return out.strip() == merge_base
+    return False
+
+
 def build_digest(since: str, head: str = "HEAD", paths=None, max_lines=None, cwd=None,
                  allow_diverged: bool = False) -> str:
     """Return the rendered digest text.
@@ -221,6 +241,9 @@ def build_digest(since: str, head: str = "HEAD", paths=None, max_lines=None, cwd
 
     fixed = []
     merge_base = _ancestry(since_sha, head_sha, cwd)
+    if merge_base is not None and _rebuilt_same_content(since_sha, head_sha, merge_base, cwd):
+        return (f"same file content as {since_sha[:12]}: that review covers the files; "
+                "commit messages were not read")
     if merge_base is not None:
         detail = (f"--since {since_sha[:12]} is not an ancestor of head {head_sha[:12]} "
                   f"(merge-base {merge_base[:12]}); history was rewritten since the last pass")

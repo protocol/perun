@@ -12,6 +12,8 @@ Plan, built and validated before anything is touched:
     entries, env values and sandbox/permissions values recorded in the marker (and still
     equal to the recorded value) are removed, and the "model" key only if Perun set it.
     The file itself goes if install created it and nothing else is left. Temp file + rename.
+  * settings.json: the hooks of `install.sh --global-guards` go too. The marker does not list them; their ending
+    "# Perun, for every project" names them. A symlink or a file that is not plain JSON is kept and listed.
   * Skill dirs: only files whose sha256 equals a hash install itself shipped are removed.
     Files you added or edited are kept and listed; the dir stays if any are kept. When a
     dir is fully removed, your oldest pre-install copy (a backup that is not a shipped copy)
@@ -29,7 +31,7 @@ with no change. A path with a symlink in any component is skipped, never walked.
 time (never rm -rf on a computed path); only __pycache__/*.pyc under a removed dir is removed without being listed.
 Emptied directories are removed last (rmdir, never recursive). Stdlib only.
 """
-import argparse, json, os, re, sys
+import argparse, json, os, re, shutil, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -89,6 +91,15 @@ def strip(c, tree):
         if n > before and c[k] in ({}, []):
             del c[k]
     return n
+
+
+def put(path, c):
+    """Write settings dict c to path: temp file with the old file's mode (it can hold tokens), then rename."""
+    tmp = path.with_name(path.name + ".perun-tmp")
+    tmp.touch(0o600)
+    tmp.write_text(json.dumps(c, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    shutil.copymode(path, tmp)
+    os.replace(tmp, path)
 
 
 def sweep(repo, rel):
@@ -181,10 +192,24 @@ def plan(repo):
             if not c and m.get("settings_created"):
                 cfg.unlink()
                 return
-            tmp = cfg.with_name(cfg.name + ".perun-tmp")
-            tmp.write_text(json.dumps(c, indent=2) + "\n")
-            os.replace(tmp, cfg)
+            put(cfg, c)
         ops.append((f"settings.local.json: remove {n} hook entr{'y' if n == 1 else 'ies'}, {envn} env value(s), {sn} sandbox/permissions value(s)" + (", model pin" if model else ""), write))
+    user, end = repo / ".claude/settings.json", "# Perun, for every project"  # install.sh --global-guards on the home folder
+    if user.is_file() and end in user.read_text(errors="replace"):
+        try:
+            u = json.loads(user.read_text(encoding="utf-8"))
+            pre = u["hooks"]["PreToolUse"]
+            left = [{**e, "hooks": [h for h in e["hooks"] if not h.get("command", "").endswith(end)]} for e in pre]
+        except (ValueError, KeyError, TypeError, AttributeError):
+            pre = left = []
+        if left != pre and safe(repo, ".claude/settings.json"):
+            u["hooks"]["PreToolUse"] = [e for e, old in zip(left, pre) if e["hooks"] or not old["hooks"]]
+            for d, k in ((u["hooks"], "PreToolUse"), (u, "hooks")):
+                if not d[k]:
+                    del d[k]
+            ops.append((".claude/settings.json: remove the hooks that end with \"for every project\"", lambda: put(user, u)))  # before the files they run
+        else:
+            notes.append('.claude/settings.json: kept: symlink in path or not plain JSON. Delete the hooks that end with "for every project" there, else the next Perun in this folder runs them again')
     restored = set()
     for d, files in sorted(m.get("skills", {}).items()):
         dest, name = repo / d, d.rsplit("/", 1)[-1]

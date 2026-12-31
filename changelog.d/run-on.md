@@ -1,2 +1,0 @@
-### Changed
-- A test run names every failure, not only the first. `run-ci-tests.sh` goes on after a red test and repeats each red one in its last lines; with `--affected`, a red whole-tree check still stops the run before the suites, after all these checks ran. The two CI steps "Shipped script self-tests" and "Live eval harness and review scorer tests" run every command and end with one `FAILED <command>` line for each red one.

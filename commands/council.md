@@ -1,12 +1,14 @@
 ---
-description: Convene the Veche council
+description: Veche council on a decision
 argument-hint: "<the decision, one sentence>"
 disable-model-invocation: true
 ---
-Convene the council on: $ARGUMENTS, using `idea-critic`'s `scripts/veche.py` (read its `references/council.md`).
-If $ARGUMENTS is empty, ask for the one decision first. This makes paid model calls (up to 12), so convene only for a
-high-stakes, hard-to-undo call.
-Before running it, ask the user three things in plain words, one at a time, and wait for each answer:
+Convene the council on: $ARGUMENTS. If $ARGUMENTS is empty, reply only "Name the one decision in one sentence." and stop.
+
+**First choice:** if you can start helper agents, follow `idea-critic`'s `references/in-session.md`: packet, council helper, evil twins, record. Before the first helper starts, tell the user in one line: no extra key, but their own plan or key pays: 400,000 to 900,000 tokens by the host's count, more with many calls, and 15 minutes to two hours. A small decision stays inline. Then show the user the decision and stop: a yes is no permission to act. Ask nothing that the user has already answered or left to you. If you can't start helpers, run the three hats yourself, write both record lines as `<verdict> inline` (section 1 of that page) and name the script below as the stronger way.
+
+**Only when the user wants seats on different models:** `idea-critic`'s `scripts/veche.py` (read its `references/council.md`). It makes paid model calls (up to 12), so convene only for a high-stakes, hard-to-undo call.
+Before running it, ask the user three things in plain words, one at a time, and wait for each answer. Skip each question that the user has already answered or left to you:
 
 1. How bad is it if this goes wrong: low, medium or high? (`--stakes`)
 2. Can it be undone cheaply, or is it a one-way door: easy or hard? (`--reversibility`)

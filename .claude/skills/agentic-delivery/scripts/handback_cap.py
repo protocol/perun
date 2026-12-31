@@ -81,7 +81,8 @@ uncommitted or untracked paths gets a `systemMessage` under `warn` (merged with 
 under `block` (released after PUSH_MAX_S). Read-only agent types (READONLY_RE: review, investigat, audit, explore) are
 skipped. Linked worktrees are told from the main checkout, submodules and `--separate-git-dir` repos by `git rev-parse
 --git-dir` differing from `--git-common-dir`; the checks run only when the payload cwd is provably the lane's own tree (`_own_cwd`; otherwise one COULD_NOT_CHECK line,
-because Claude Code sends the parent session cwd for a lane that `cd`s into its tree), and the message still
+because Claude Code sends the parent session cwd for a lane that `cd`s into its tree; if the lane then left a code file it wrote
+uncommitted, the next prompt of the main session says it is not proven finished, see `note_unproven`), and the message still
 says to ignore edits that are not the lane's. The main checkout is never reported; a git failure prints COULD_NOT_CHECK
 and passes. A leaked listening process is not checked: `reap_own.sh --report` prints `orphans=COULD_NOT_CHECK` in the
 sandbox (pgrep denied), so it is no usable primitive there.
@@ -833,6 +834,62 @@ def _cli(args):
     return 0
 
 
+CODE_EXT = (".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".sh", ".go", ".rs", ".rb", ".java", ".kt", ".swift",
+            ".c", ".h", ".cpp", ".cs", ".php", ".sql", ".css", ".html", ".ipynb")
+
+
+def _written(block):
+    """Code files one tool_use block wrote: the edit tools' path, or a Bash `>`, `>>` or `tee` target (relative to the
+    command's own last `cd`; a relative target without one is skipped)."""
+    i = block.get("input") or {}
+    if block.get("name") in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
+        paths = [str(i.get("file_path") or i.get("notebook_path") or "")]
+    elif block.get("name") == "Bash":
+        cmd = str(i.get("command") or "")
+        cds = re.findall(r"""(?:^|[;&\n]\s*)cd\s+("[^"]*"|'[^']*'|[^\s;&|]+)""", cmd)
+        base = os.path.expanduser(cds[-1].strip("'\"")) if cds else ""
+        targets = re.findall(r"""(?:>|\btee(?:\s+-a)?\s)\s*("[^"]*"|'[^']*'|[\w./~-]+)""", cmd)
+        paths = [os.path.join(base, os.path.expanduser(t.strip("'\""))) for t in targets]
+    else:
+        return []
+    return [f for f in paths if f.endswith(CODE_EXT) and os.path.isabs(f)]
+
+
+def note_unproven(data):
+    """Leave a "not proven finished" line for the parent session when the lane's tree cannot be proven (so no check
+    ran on it) and a code file the lane itself edited is still uncommitted. SubagentStop output does not reach the
+    parent, so reply_cap.py prints the line at the session's next UserPromptSubmit. Never blocks; any error is silent.
+    Limit: of Bash writes only `>`, `>>` and `tee` are seen, not `sed -i` or a script that writes."""
+    try:
+        typ = str(data.get("agent_type") or "")
+        sid = "".join(c for c in str(data.get("session_id") or "") if c.isalnum() or c in "-_")
+        if not sid or typ in _exempt_types() or READONLY_RE.search(typ) or not data.get("cwd") or _own_cwd(data):
+            return
+        left, seen = [], set()  # each file is looked at once, however often the lane edited it
+        with open(_lane_transcript(data), errors="replace") as fh:
+            for line in fh:
+                if '"tool_use"' not in line:
+                    continue
+                for b in (json.loads(line).get("message") or {}).get("content") or []:
+                    for f in _written(b) if b.get("type") == "tool_use" else []:
+                        if f not in seen and os.path.isfile(f) and _git(os.path.dirname(f), "--no-optional-locks", "status", "--porcelain", "--", f):
+                            left.append(f)
+                        seen.add(f)
+        if not left:
+            return
+        clean = lambda t: "".join(c for c in t if c.isprintable())[:80]
+        text = (f"Perun: lane {clean(str(data.get('agent_id')))} is not proven finished: when it stopped, {len(left)} code file(s) it edited "
+                f"were uncommitted (first: {clean(os.path.basename(left[0]))}), and its tree could not be checked.\n")
+        d = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "perun")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, f"unproven-{sid}"), "a+") as fh:
+            fh.seek(0)
+            if text not in fh.read():
+                fh.write(text)
+    except Exception:
+        return
+
+
 def main():
     try:
         data = json.load(sys.stdin)
@@ -840,6 +897,7 @@ def main():
         return 0  # unparseable input: never wedge a subagent
     rc = check(data)
     if rc == 0:
+        note_unproven(data)
         row = audit(data)
         limit = int(os.environ.get("HANDBACK_NARR_NUDGE", "100"))  # estimated tokens of between-call prose; 0 turns the nudge off
         if row and limit and not row["exempt"] and row["narr_tok"] >= limit and not _SENT:

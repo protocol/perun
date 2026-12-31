@@ -75,6 +75,7 @@ an array `.find(` counts too and a read through a differently named service call
 Under --privileged an `assertCan...(..., user)` call that is handed the requester reads as an ownership check; it is not sign-in evidence.
 Public-by-design routes (login, webhooks, health, NextAuth `[...nextauth]`) read none, or `middleware` when a gate lets them through by a rule that is not a literal path:
 after reviewing one, put a `route-auth-ok` comment on its line or the line above and the row reads `auth=public`. Edit IDENTITY and RECEIVERS for house guards; a handler that itself answers 401 (`status: 401`, `.status(401)`, `sendStatus(401)`, `abort(401)`, `HTTPException(status_code=401)`) reads auth=presence-check (a presence gate, not verification).
+Files under an `e2e-tests/` folder at the top of the scanned folder are not scanned.
 
 Output: one row per handler sorted by path then line, one JSON summary line (handlers, files, high, findings = the HIGH rows) and a stderr line
 `heuristic; scanned N files with M handlers; ...`. `--paths` prints the unique GET and ANY routes (dynamic segments as `:name`) and no JSON; `--all` prints one `METHOD /path file:line` line per route and method and no JSON (the two flags exclude each other).
@@ -110,7 +111,7 @@ REQ = re.compile(r"\b((?:req|request)\.(?:user|auth|member(?!\s*=(?!=)))|current
 CMP = re.compile(r"[!=]=|timingSafeEqual|compare_digest")
 SEC = re.compile(r"secret|token|api.?key|password", re.I)
 HDR = re.compile(r"header|authorization", re.I)
-TEST = re.compile(r"\.(?:test|spec)\.|(?:^|/)(?:__tests__|tests?|e2e)/|(?:^|/)(?:test_[^/]*|[^/]*_test|conftest)\.py")
+TEST = re.compile(r"\.(?:test|spec)\.|(?:^|/)(?:__tests__|tests?|e2e)/|(?:^|/)(?:test_[^/]*|[^/]*_test|conftest)\.py|^e2e[-_]tests?/")
 NAPP = re.compile(r"(?:(.*)/)?app/(?:(.*)/)?route\.(?:[tj]sx?|mjs)$")
 NAPI = re.compile(r"(?:(.*)/)?pages/(api/.+)\.(?:[tj]sx?|mjs)$")
 SVERB = "(?i:GET|HEAD|OPTIONS|POST|PUT|PATCH|DEL|DELETE|ALL|ACTION|LOADER)"
@@ -1214,9 +1215,9 @@ def other_routes(root):
     return rows
 
 
-def inventory(root):
-    """[(METHOD, path, file, line)] of every route under root, sorted, one entry per method: the scan() handlers (JS/TS, Next, Python) plus other_routes()."""
-    rows = [(m, r[3], r[0], r[1]) for r in scan(root)[0] for m in r[2].split("|")]
+def inventory(root, scanned=None):
+    """[(METHOD, path, file, line)] of every route under root, sorted, one entry per method: the scan() handlers (JS/TS, Next, Python) plus other_routes(). scanned: a scan(root) result the caller already has."""
+    rows = [(m, r[3], r[0], r[1]) for r in (scanned or scan(root))[0] for m in r[2].split("|")]
     return sorted(set(rows + other_routes(root)), key=lambda r: (r[1], r[0], r[2], r[3]))
 
 

@@ -3,8 +3,8 @@
 
 Usage: python3 scripts/perun_doctor.py [REPO] [--fix [--yes]] [--home DIR] [--branches | --branches-warning REMOTE]
 
-Checks, in plain language: installed version vs this checkout (and the global copy),
-hook entries whose files exist, shipped hook scripts that nothing calls, forked copies
+Checks, in plain language: installed version vs this checkout (and the global copy, and a Claude Code plugin copy: plugin_copy),
+hook entries whose files exist (with the files that a Perun script beside them imports), shipped hook scripts that nothing calls, forked copies
 that drifted from the checkout (sha256), janitor/scheduler presence, policy file, a WARN when user.email is not a noreply form
 but the default branch's recent commits are (identity_gate.py), and the sandbox probe (git, ssl, network, local bind,
 ~/.cache write; DCR_NO_PROBE=1 skips it), branches on origin without an open pull request (leftover_branches; a lead,
@@ -122,6 +122,40 @@ def installed_skills(repo, home):
     return "; ".join(out) or "no Perun skill in a tool folder of the repo or of the home folder"
 
 
+def plugin_copy(home, latest):
+    """(status, detail) for the "plugin copy" row, or None: the perun@perun entries of `claude plugin list --json`, in any scope.
+    None under DCR_NO_PROBE, without a `claude` program or an entry, or without a config folder, because the program would
+    create one. INFO "not read" when the call or its answer fails.
+    WARN when an entry is older than `latest`. An enabled plugin beside an own copy in `home` is named (skills listed twice).
+    The call runs in `home` with HOME set to it and nonessential traffic off; CLAUDE_CONFIG_DIR is unset when `home` is not the
+    real home, or the program would read the real one."""
+    exe = shutil.which("claude")
+    if os.environ.get("DCR_NO_PROBE") or not exe:
+        return None
+    env = dict(os.environ, HOME=str(home), CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1")
+    if home.resolve() != Path.home().resolve():
+        env.pop("CLAUDE_CONFIG_DIR", None)
+    if not Path(env.get("CLAUDE_CONFIG_DIR") or home / ".claude").is_dir():
+        return None
+    try:
+        r = subprocess.run([exe, "plugin", "list", "--json"], cwd=home, env=env, capture_output=True, text=True, timeout=15, check=True)
+        found = [(e["version"], e.get("scope"), e.get("enabled")) for e in json.loads(r.stdout) if e.get("id") == "perun@perun"]
+        if not all(re.fullmatch(r"\d{1,9}(\.\d{1,9}){0,3}", v) for v, _, _ in found):
+            raise ValueError("odd version")
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+        return "INFO", "not read"
+    if not found:
+        return None
+    old = [f"{v} ({s})" for v, s, _ in found if latest and _vkey(v) < _vkey(latest)]
+    status, detail = "OK", "plugin " + ", ".join(f"{v} ({s})" for v, s, _ in found)
+    if old:
+        status, detail = "WARN", f"plugin {', '.join(old)}, checkout {latest}: run `claude plugin update perun@perun`; auto-update is off until you turn it on"
+    if any(on for _, _, on in found) and ver(home):
+        status = "INFO" if status == "OK" else status
+        detail += "; skills are listed twice (plugin and ~/.claude/skills): keep one, e.g. `claude plugin disable perun@perun` (also turns off the /perun: commands and plugin hooks)"
+    return status, detail
+
+
 def auto_update():
     """perun_auto_update imported from this checkout (tag parsing, canonical remote and the log path live there, not here)."""
     d = str(SRC / ".claude/skills/agentic-delivery/scripts")
@@ -230,9 +264,9 @@ def walk(root, depth=6):
             yield Path(dp) / f
 
 
-def hook_commands(repo):
+def hook_commands(repo, names=("settings.json", "settings.local.json")):
     cmds = []
-    for n in ("settings.json", "settings.local.json"):
+    for n in names:
         f = repo / ".claude" / n
         try:
             hooks = json.loads(f.read_text()).get("hooks", {})
@@ -242,6 +276,23 @@ def hook_commands(repo):
             for e in entries:
                 cmds += [h.get("command", "") for h in e.get("hooks", [])]
     return cmds
+
+
+def home_hooks(repo, home=None):
+    """The "home hooks" text when `repo` is the home folder and its settings.local.json holds Perun hook commands (script
+    below .claude/skills/) whose script settings.json does not run too, else "". Claude Code reads that local file only for
+    sessions started in the home folder. The text also counts the hooks of `install.sh --global-guards`, which run everywhere.
+    install.sh prints the same text. Read-only."""
+    home = Path(home or Path.home())
+    if Path(repo).resolve() != home.resolve():
+        return ""
+    local, shared = ([m[1] for c in hook_commands(home, (f,)) if (m := re.search(r"\.claude/skills/\S*?([\w-]+\.py)", c))] for f in ("settings.local.json", "settings.json"))
+    n = sum(s not in shared for s in local)
+    every = sum(c.endswith("# Perun, for every project") for c in hook_commands(home, ("settings.json",)))
+    on = f'Guards that run in every project: {every}, the hooks in ~/.claude/settings.json that end with "for every project".' if every else ""
+    return (f"{n} Perun hooks run only in sessions started in the home folder. To have them in a project, install Perun there. "
+            + (on or "For three guards in every project, run install.sh --global-guards.") +
+            " Do not move them to ~/.claude/settings.json by hand: in a project without Perun they block every prompt.") if n else on
 
 
 def settings_env(repo):
@@ -299,7 +350,7 @@ def review_scanners(repo):
         part = list(map(str, d.get("partial") or []))
         when = time.strftime("%Y-%m-%d", time.localtime(int(d["ts"])))
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, OverflowError):
-        return "INFO", "no readable review_checks.sh record in this repo (it writes one after each run): not checked"
+        return "INFO", "no readable review_checks.sh record in this repo (each run but an `--only` one writes one): not checked"
     seen = f"last review_checks run {when}: ran {len(wired) - len(bad)} / wired {len(wired)}"
     if fix:
         # a bare --print treats any one ecosystem's osv zip as a warm cache and may emit nothing, so an osv fix names this repo as DIR
@@ -344,7 +395,7 @@ def check(repo, home):
         add("OK", "installed version", f"{mine} (matches checkout)")
     g = ver(home)
     if g and latest and g != latest:
-        how = ("auto-updates after the cooldown unless auto_update is off in the project's or ~/.perun/policy.json (default on); to take it now" if (home / ".claude/.perun-install.json").is_file()
+        how = ("auto-updates after the cooldown, only when a session starts in the home folder or in a project with its own install, unless auto_update is off in the project's or ~/.perun/policy.json (default on); if you work only in other projects, update it by hand; to take it now" if (home / ".claude/.perun-install.json").is_file()
                else "stays manual, since ~/.claude has no .perun-install.json; update it")
         add("WARN", "global copy", f"~/.claude has {g}, checkout has {latest} (stale; a global install {how}). Run this yourself (type it with the ! prefix if the permission classifier blocks agents or the agent's sandbox write-protects .claude): {update_cmd(home)}")
     else:
@@ -352,6 +403,8 @@ def check(repo, home):
     st, detail = shadowed_skills(repo, home)
     add(st, "stale local skills", detail)
     add("INFO", "installed skills", installed_skills(repo, home))
+    if row := plugin_copy(home, latest):
+        add(row[0], "plugin copy", row[1])
     if os.environ.get("DCR_NO_PROBE"):
         add("INFO", "newest release", "not checked (DCR_NO_PROBE set; it needs the network)")
     else:
@@ -360,8 +413,20 @@ def check(repo, home):
         add("WARN", "install record", ".claude/.dcr-install-flags missing: --fix cannot replay your flags")
     # hooks reference existing files
     cmds = [re.sub(r'"?\$\{?CLAUDE_PROJECT_DIR\}?/?"?', "", c) for c in hook_commands(repo)]  # project-dir anchored paths resolve against repo
-    missing = sorted({m for c in cmds for m in re.findall(r"[\w./-]+\.(?:py|sh)\b", c) if not (repo / m).is_file()})
+    at = lambda m: home / m.partition("/")[2] if m[:1] == "$" else repo / m  # the hooks for every project name $HOME
+    named = {m for c in cmds for m in re.findall(r"(?:\$\{?HOME\}?/)?[\w./-]+\.(?:py|sh)\b", c)}
+    ships = {p.name: p.parent for p in (SRC / ".claude/skills").glob("*/scripts/*.py")}
+    for d in {os.path.dirname(m) for m in named}:  # with what a Perun script there imports: a guard without that file refuses every command, or checks none
+        for p in at(d).glob("*.py"):
+            if p.name in ships and p.is_file():
+                named |= {os.path.join(d, n + ".py") for n in re.findall(r"^(?:from|import) (\w+)", p.read_text(errors="ignore"), re.M) if (ships[p.name] / (n + ".py")).is_file()}
+    missing = sorted(m for m in named if not at(m).is_file())
     add("FAIL" if missing else "OK", "hook files exist", ("missing: " + ", ".join(missing)) if missing else f"{len(cmds)} hook command(s) resolve")
+    if note := home_hooks(repo, home):
+        add("INFO", "home hooks", note)
+    lane = repo / ".claude/agents/delivery-lane.md"  # the installer writes it only when absent, so an older one keeps every tool
+    if lane.is_file() and not re.search(r"^(?:tools|disallowedTools)\s*:", lane.read_text(encoding="utf-8", errors="replace").partition("\n---")[0], re.M):
+        add("INFO", "lane tools", ".claude/agents/delivery-lane.md starts its lanes with every connected (MCP) tool, paid for on each turn. If they need none, add the line `disallowedTools: mcp__*` below `model:` in its head")
     rel = sorted({c for c in hook_commands(repo) if re.search(r"(?:^|[\s=])\.{0,2}/?\.claude/", c)})
     if rel:  # cwd-relative: breaks (silently) when the cwd is not the repo root, e.g. inside a worktree
         add("WARN", "hook paths", f"{len(rel)} hook command(s) use relative .claude/ paths and fail outside the repo root; re-run install.sh --apply-operating-layer (restart sessions after): " + "; ".join(rel[:2]))
@@ -403,7 +468,8 @@ def check(repo, home):
                 s = SRC / "docs" / rel.name  # install.sh overwrites these two from docs/
             if s.is_file() and sha(s) != sha(p) and rel.name != "INDEX.md":
                 drift.append(str(p.relative_to(repo)))
-    for p in walk(repo):
+    own = [repo / ".claude" / d for d in ("hooks", "scripts", "perun-rules")] if repo == home.resolve() else [repo]
+    for p in (p for d in own if d.is_dir() for p in walk(d)):
         rel = p.relative_to(repo).parts
         if rel[0] in SKILL_HOSTS and len(rel) > 1 and rel[1] == "skills":
             continue
@@ -577,6 +643,8 @@ def verdict(rows, repo):
     """One plain-English line: 'Healthy' or 'N things need attention: run X' (X is the fix command when one exists)."""
     bad = [r for r in rows if r[0] in ("WARN", "FAIL")]
     if not bad:
+        if any(r[1] == "home hooks" and "--global-guards" in r[2] for r in rows):  # the row names the option until it is used
+            return "Healthy, but the guards of this home install run only in sessions started in the home folder."
         return "Healthy: nothing needs attention."
     n = len(bad)
     todo = (f"run python3 {SRC}/scripts/perun_doctor.py {repo} --fix" if any(r[1] in FIXABLE for r in bad)

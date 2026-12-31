@@ -127,12 +127,19 @@ def groups(texts, us, sks):
     ln = lambda t, i: t.count("\n", 0, i) + 1
     cs = {f: [(g.end() - 1, block(t, g.end() - 1)) for g in GROUP.finditer(t)] for f, t in go.items()}
     def grp(f, m):
-        """Handlers of file f registered on the router variable `X` of `X.Use(...)` (match m) when X := <router>.Group(...), or on a sub-group of X; else None."""
-        x = re.search(r"(\w+)\s*$", go[f][:m.start()])
-        fam = {x[1]} if x and re.search(r"\b%s\s*:?=\s*\w+\s*\.\s*Group\s*\(" % re.escape(x[1]), go[f]) else set()
-        while fam and (more := {y[1] for y in re.finditer(r"\b(\w+)\s*:?=\s*(\w+)\s*\.\s*Group\s*\(", go[f]) if y[2] in fam} - fam): fam |= more
+        """Handlers of file f registered on the router variable `X` of `X.Use(...)` (match m) when X := <router>.Group(...), or on a sub-group of X; else None. A local X is looked up only in the top-level func that declares it."""
+        t = go[f]
+        x = re.search(r"(\w+)\s*$", t[:m.start()])
+        a, b = 0, len(t)
+        if x:  # `X :=` or `var X =` in the top-level func of the Use: that func's variable only, not a same-named one elsewhere in the file
+            at = [0, *(d.start() for d in re.finditer(r"^func\b", t, re.M)), len(t)]
+            lo, hi = max(i for i in at if i <= m.start()), min(i for i in at if i > m.start())
+            if re.search(r"(?:\b{0}\s*:=|^[ \t]+var\s+{0}\s*=)\s*\w+\s*\.\s*Group\s*\(".format(re.escape(x[1])), t[lo:hi], re.M): a, b = lo, hi
+        fam = {x[1]} if x and re.search(r"\b%s\s*:?=\s*\w+\s*\.\s*Group\s*\(" % re.escape(x[1]), t[a:b]) else set()
+        while fam and (more := {y[1] for y in re.finditer(r"\b(\w+)\s*:?=\s*(\w+)\s*\.\s*Group\s*\(", t[a:b]) if y[2] in fam} - fam): fam |= more
         recv = lambda n: (re.match(r"\s*(\w+)\s*\.", go[f].split("\n")[n - 1]) or [0, None])[1]  # the router variable a registration line starts with
-        if fam: return [u for u in us.get(f, []) if any(r == f and recv(n) in fam for r, n in u[4])]
+        if fam:
+            return [u for u in us.get(f, []) if any(r == f and ln(t, a) <= n <= ln(t, b) and recv(n) in fam for r, n in u[4])]
     ids = lambda m, g: [(m.start(g) + n.start(), n[0]) for n in re.finditer(r"[A-Za-z_]\w*", m[g])]
     close = lambda f, a, b: [u for u in us.get(f, []) if any(r == f and ln(go[f], a) <= x <= ln(go[f], b) for r, x in u[4])]  # handlers registered inside a closure
     calls = []  # (file, Use match, handlers it covers): inside a closure group, or on a Group variable
@@ -160,8 +167,9 @@ def groups(texts, us, sks):
             if not h: continue
             own = {d[1]: {(g, d.start(1))}}  # name -> offsets that declare it, not use it: the func, and each alias `n := fn(...)`, `var n = fn(...)`
             for f, ft in go.items():
+                if d[1] not in ft or not re.search(r"=\s*%s\s*\(" % re.escape(d[1]), ft): continue  # cheap tests before the `^` pattern: most files never alias this func
                 for x in re.finditer(r"^[ \t]*(?:var\s+)?(\w+)\s*:?=\s*(%s)\s*\(" % re.escape(d[1]), ft, re.M): own[x[1]] = {(f, x.start(1))}; own[d[1]].add((f, x.start(2)))
-            occ = [(f, i.start(), n) for n in own for f, ft in go.items() for i in re.finditer(r"\b%s\b" % re.escape(n), ft) if (f, i.start()) not in own[n]]
+            occ = [(f, i.start(), n) for n in own for f, ft in go.items() if n in ft for i in re.finditer(r"%s\b(?<!\w%s)" % (re.escape(n), re.escape(n)), ft) if (f, i.start()) not in own[n]]  # the whole word, the name first: a leading `\b` pattern is tried at every character
             if not any((f, i) in scope for f, i, _ in occ) or any((f, i) not in scope for f, i, _ in occ): continue  # an unscoped use keeps it package cover
             cov = (g, ln(t, h.start()))
             for f, i, _ in occ:

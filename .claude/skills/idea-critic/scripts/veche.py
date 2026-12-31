@@ -37,6 +37,10 @@ NAME = re.compile(r"^[a-z][a-z-]{0,30}$")
 TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}")  # an --option name: every seat must echo it exactly as a JSON key
 TOKEN_RULE = f"letters, digits, - or _, starting with a letter or digit, at most 32 chars: {TOKEN.pattern}"
 CAP = "cap reached before call"
+# keys, sign-ins in an address and email addresses as tools print them, any run of 20 letters and digits, then values that carry a telling name. No proof.
+KEYS = re.compile(r"\b(?:(?:sk|pk|rk)[-_]|gh[pousr]_|github_pat_|glpat-|xox[a-z]-|AKIA|ASIA|AIza|eyJ)[\w.-]{12,}|(?<=//)[^/\s@]+(?=@)|[\w.+-]{1,64}@[\w-]+(?:\.[\w-]+)+"
+                  r"|(?<![A-Za-z0-9+=])(?=[A-Za-z+=]*\d)(?=[\d+=]*[A-Za-z])[A-Za-z0-9+=]{20,}")
+NAMED = re.compile(r"""((?:key|token|secret|passw(?:or)?d|pwd)(?:["']?\s*[:=]\s*["']?|(?<=--password)\s+)|\b(?:bearer|basic)\s+(?=\S{16}))[^\s"',;&]{6,}""", re.I)
 CITE = re.compile(r"^(?P<p>[^\s:][^:]*):(?P<a>\d+)(?:-(?P<b>\d+))?$")
 DO_NOTHING = "do-nothing"
 SAME_AS_DO_NOTHING = {"keep", "no-change", "status-quo", "none", "nothing", "wait"}
@@ -131,6 +135,14 @@ def objs(text: str) -> list:
             i += 1
         i = text.find("{", i)
     return out
+
+
+def quoted(label: str, text: str) -> str:
+    """`; <label>: ` and the first 300 characters of `text` on one line, for the record: a used-up limit must not look like a format fault.
+    Known forms of keys, passwords and email addresses become `***` before the cut (half a key is not found), the home folder `~`; empty is `(empty)`."""
+    text = re.sub(r"\x1b\[[\d;?]*[A-Za-z]|[\x00-\x1f\x7f-\x9f]", " ", text)  # colour codes hide a key from KEYS and steer the reader's terminal
+    text = NAMED.sub(r"\1***", KEYS.sub("***", text)).replace(os.path.expanduser("~"), "~")
+    return f"; {label}: {' '.join(text.split())[:300] or '(empty)'}"
 
 
 def parse(text: str, key: str) -> dict:
@@ -355,12 +367,12 @@ def run(a, st=None) -> dict:
             st["chars"] += len(prompt)
         # ponytail: a timed-out command's grandchildren may outlive it; use a cmd that exits cleanly.
         try:
-            p = subprocess.run(shlex.split(cmd), input=prompt, capture_output=True, text=True,
+            p = subprocess.run(shlex.split(cmd), input=prompt, capture_output=True, text=True, errors="replace",
                                timeout=min(a.timeout, left))
         except subprocess.TimeoutExpired:
             raise Stop("cmd timeout")
         if p.returncode:
-            raise Stop(f"cmd exit {p.returncode}")
+            raise Stop(f"cmd exit {p.returncode}" + quoted("raw", p.stdout) + quoted("stderr", p.stderr))
         return p.stdout
 
     def par(jobs):  # run a round's calls concurrently (they are independent); a failed seat yields its Stop (the reason), in seat order
@@ -399,11 +411,11 @@ def run(a, st=None) -> dict:
                     why.append(str(e))
                     note = f" (repair failed: {e})"
                 if d["scores"] is None:
-                    raise ValueError(f"bad scores{note}; raw: " + " ".join(raw.split())[:300])
+                    raise ValueError(f"bad scores{note}")
         except (ValueError, KeyError) as e:
             hint = " (claude seat without --setting-sources project: a user Stop hook may rewrite the reply)" \
                 if os.path.basename(shlex.split(cmd)[0]) == "claude" and "--setting-sources" not in cmd else ""
-            rec["dropped"].append([lenses[k], f"malformed answer: {e}{hint}"])
+            rec["dropped"].append([lenses[k], f"malformed answer: {e}{quoted('raw', raw)}{hint}"])
             continue  # dropped seat lowers confidence; <2 parseable fails closed below
         states = [cite_state(c, root) for c in d.get("claims", [])]
         for c, s_ in zip(d.get("claims", []), states):
@@ -424,8 +436,8 @@ def run(a, st=None) -> dict:
     if CAP in why:  # a cap hit anywhere fails closed, as in the sequential council
         return giveup(CAP)
     n = len(answers)
-    if n < 2:
-        return giveup(why[0] if why else f"only {n} of {len(lenses)} seat answers parseable")
+    if n < 2:  # the reason goes to stderr and into what_would_change_it too, so the quoted reply stays in `dropped`
+        return giveup(why[0].partition("; raw: ")[0] if why else f"only {n} of {len(lenses)} seat answers parseable")
     final = [x["verdict"] for x in answers]
     ranks = []
     if len(set(final)) > 1:
@@ -503,6 +515,7 @@ def run(a, st=None) -> dict:
     if a.twin:  # the evil twin: pre-mortem and strongest dissent against the decision, kept as the minority report
         shown = rec.get("decision") or verdict
         twin_cmd = twin_arg or cmds[len(lenses) % len(cmds)]
+        raw = ""
         rec["twin_cmd_distinct"] = shlex.split(twin_cmd) not in [shlex.split(c) for c, _ in plan]
         try:
             raw = call(twin_cmd, f"{(lens_dir / 'evil-twin.txt').read_text(encoding='utf-8')}\n\n{TWIN}\n\n"
@@ -515,7 +528,7 @@ def run(a, st=None) -> dict:
                     "self_scoring": next((v for v in ("raises", "holds", "neither") if str(twin.get("self_scoring") or "").strip().lower() == v), None)}
         except (ValueError, KeyError, Stop) as e:  # a failed twin never voids a decided verdict
             twin = {}
-            rec["dropped"].append(["evil-twin", str(e) if isinstance(e, Stop) else "unparseable or empty dissent"])  # a Stop carries the real reason
+            rec["dropped"].append(["evil-twin", str(e) if isinstance(e, Stop) else "unparseable or empty dissent" + quoted("raw", raw)])  # a Stop carries the real reason
     if twin.get("self_scoring") in ("raises", "holds"):
         rec["self_scoring"] = rec.get("self_scoring", []) + ["evil-twin"]
         if rec["verdict"] == "REVISE":

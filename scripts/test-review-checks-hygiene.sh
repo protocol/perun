@@ -20,7 +20,8 @@ G add . && G commit -q -m files
 sh() { printf '#!/usr/bin/env bash\ncat <<'"'"'J'"'"'\n%s\nJ\nexit %s\n' "$2" "${3:-0}" >"$T/bin/$1"; chmod +x "$T/bin/$1"; }
 sh zizmor '[{"ident":"excessive-permissions","desc":"d","locations":[{"symbolic":{"key":{"Local":{"verbatim_path":"./.github/workflows/ci.yml"}},"kind":"Related"},"concrete":{"location":{"start_point":{"row":3}}}},{"symbolic":{"key":{"Local":{"verbatim_path":"./.github/workflows/ci.yml"}},"kind":"Primary"},"concrete":{"location":{"start_point":{"row":4}}}}]}]' 13
 sh hadolint '[{"file":"./Dockerfile","line":1,"code":"DL3006","level":"warning","message":"keep"},{"file":"./Dockerfile","line":1,"code":"DL3059","level":"info","message":"hide"},{"file":"./Dockerfile","line":1,"code":"DL3000","level":"style","message":"hide"}]'
-sh checkov '{"check_type":"dockerfile","results":{"failed_checks":[{"check_id":"CKV_DOCKER_2","check_name":"HEALTHCHECK","file_line_range":[1,1]},{"check_id":"CKV_DOCKER_3","check_name":"user","file_line_range":[1,1]}]}}'
+f=$(pwd -P)/Dockerfile
+sh checkov '{"check_type":"dockerfile","results":{"failed_checks":[{"check_id":"CKV_DOCKER_2","check_name":"HEALTHCHECK","file_abs_path":"'"$f"'","file_line_range":[1,1]},{"check_id":"CKV_DOCKER_3","check_name":"user","file_abs_path":"'"$f"'","file_line_range":[1,1]}]}}'
 sh trivy '{"Results":[{"Target":"Dockerfile","Misconfigurations":[{"ID":"DS026","Title":"keep","Severity":"HIGH"},{"ID":"DS002","Title":"hide","Severity":"LOW"}]}]}'
 for b in bash env git grep sed head tail cat rm mkdir mktemp dirname basename python3 perl timeout gtimeout jq true sort uniq paste tr cut wc awk date cp mv ls find touch tee readlink sleep; do
   p=$(type -P "$b") || continue; ln -s "$p" "$T/sys/$b"

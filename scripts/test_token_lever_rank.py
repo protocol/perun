@@ -15,7 +15,7 @@ import token_report as tr  # noqa: E402
 def rep(pin=0.0, tail=0.0, top_tier=0.0, main_ie=1000.0, lane_ie=1000.0, shipped=250):
     """Report dict with only the fields lever_ranking/_gap_tier_lines read. pin/tail are saving input-eq (0 = lever off)."""
     return {
-        "main": {"input_equivalent": main_ie}, "subagents_totals": {"input_equivalent": lane_ie},
+        "main": {"input_equivalent": main_ie}, "subagents_totals": {"input_equivalent": lane_ie}, "own_ie": main_ie + lane_ie,
         "main_turns": 0, "subagents_count": 0, "auto_compact": {"saving_share_of_main_ie": 0.0},
         "idle_rewrites": {"idle_rewrite_share": 0.9 if pin else 0.0, "idle_rewrite_saving_ie_upper": pin,
                           "idle_rewrite_saving_share_of_main_ie": pin / main_ie, "cache_write_1h_share": 0.0},
@@ -57,7 +57,7 @@ class LeverRank(unittest.TestCase):
         self.assertEqual(r[0]["saving_ie"], 300)
 
     def test_zero_session_ie_no_crash(self):
-        r = tr.lever_ranking({**rep(tail=300, main_ie=1, lane_ie=300), "main": {"input_equivalent": 0}, "subagents_totals": {"input_equivalent": 0}})
+        r = tr.lever_ranking({**rep(tail=300, main_ie=1, lane_ie=300), "own_ie": 0})
         self.assertEqual(r[0]["share_of_session_ie"], 0.0)
 
     def test_lane_tail_reports_shipped_tail_ie(self):

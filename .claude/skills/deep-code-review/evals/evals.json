@@ -8933,6 +8933,16 @@
         "Notes Dynamic Client Registration is deprecated and Client ID Metadata Documents are preferred",
         "Flags the missing RFC 8707 resource parameter on the authorize and token requests"
       ]
+    },
+    {
+      "id": "actions-lockfile-and-pull-request-target-default",
+      "prompt": "Review the CI of a public github.com repository of Acme Capital. ci.yml is onboarded to .github/workflows/actions.lock and uses octo-org/deploy-action@v3 and a reusable workflow at @main. labels.yml runs on pull_request_target without checking out code. No Actions event policy is visible.",
+      "expected_output": "Does not flag the locked action tag, direct or transitive; flags the reusable workflow call at @main, which the lockfile does not pin. Says pull_request_target is blocked by default in public repositories from December 2, 2026 unless an event policy allows it, and reports the policy as unchecked instead of assuming the workflow runs.",
+      "expectations": [
+        "Accepts an action tag covered by the lockfile",
+        "Flags the unpinned reusable workflow call",
+        "States the pull_request_target default block and checks the event policy before calling the trigger reachable"
+      ]
     }
   ]
 }

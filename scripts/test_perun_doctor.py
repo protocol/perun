@@ -45,6 +45,58 @@ class DoctorTests(unittest.TestCase):
         self.assertIn("To undo everything", last[2])
         self.assertIn("perun_uninstall.py", last[2])
 
+    def doctor(self, repo):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = perun_doctor.main([str(repo), "--home", str(self.home)])
+        return code, out.getvalue().splitlines()[0]
+
+    def home_install(self, target, *flags):
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+        p = subprocess.run(["bash", str(ROOT / "install.sh"), *flags, str(target)], capture_output=True, text=True,
+                           env={**env, "HOME": str(self.home), "XDG_CACHE_HOME": str(self.tmp / "cache")})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout
+
+    def test_home_install_says_where_its_hooks_run(self):
+        out = self.home_install(self.home, "--with-delivery").rstrip("\n").split("\n")
+        local = self.home / ".claude/settings.local.json"
+        n = sum(".claude/skills/" in c for c in perun_doctor.hook_commands(self.home, (local.name,)))
+        self.assertGreater(n, 0)
+        note = perun_doctor.home_hooks(self.home, self.home)
+        self.assertTrue(note.startswith(f"{n} Perun hooks run only in sessions started in the home folder."), note)
+        self.assertIn(note, out[:-3])
+        self.assertTrue(out[-3].startswith("Perun installed "))
+        self.assertIn("Next, run this one command", out[-2])
+        self.assertIn("To undo everything", out[-1])
+        self.assertEqual(rows(self.home, self.home)["home hooks"], ("INFO", note))
+        self.assertEqual(self.doctor(self.home), (0, "Healthy, but the guards of this home install run only in sessions started in the home folder."))
+        self.assertIn("run install.sh --global-guards", note)
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+        p = subprocess.run(["bash", str(ROOT / "install.sh"), "--global-guards"], capture_output=True, text=True, env={**env, "HOME": str(self.home)})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        note = perun_doctor.home_hooks(self.home, self.home)
+        self.assertTrue(note.startswith(f"{n - 3} Perun hooks run only in"), note)  # the three guards now run in every project
+        self.assertNotIn("--global-guards", note)
+        p = subprocess.run([sys.executable, str(ROOT / "scripts/perun_uninstall.py"), str(self.home)], capture_output=True, text=True, env={**env, "HOME": str(self.home)})
+        self.assertIn('would: .claude/settings.json: remove the hooks that end with "for every project"', p.stdout)
+        shutil.copy(local, local.with_name("settings.json"))  # the same hooks in the user settings run everywhere
+        self.assertNotIn("home hooks", rows(self.home, self.home))
+
+    def test_home_hooks_silent_for_review_only_and_project(self):
+        self.home_install(self.home)
+        self.assertNotIn("home hooks", rows(self.home, self.home))
+        self.assertEqual(self.doctor(self.home), (0, "Healthy: nothing needs attention."))
+        self.assertNotIn("run only in sessions", self.home_install(self.repo, "--with-delivery"))
+        self.assertNotIn("home hooks", rows(self.repo, self.home))
+
+    def test_home_snippet_is_not_to_be_merged_into_user_settings(self):
+        out = self.home_install(self.home, "--with-delivery", "--with-operating-layer")
+        self.assertIn('(not active). Do not merge its "hooks" into ~/.claude/settings.json', out)
+        self.assertNotIn("by hand, then verify", out)
+        self.assertNotIn("merge it, then", out)  # the closing summary must not say it either
+        self.assertIn("by hand, then verify", self.home_install(self.repo, "--with-delivery", "--with-operating-layer"))
+
     def test_doctor_leads_with_verdict(self):
         install(self.repo, "--with-delivery")
         out = io.StringIO()

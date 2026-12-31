@@ -22,7 +22,7 @@ line = ca.line
 
 class UnreadableSettings(unittest.TestCase):
     setUp, settings, advise = ca.Advise.setUp, ca.Advise.settings, ca.Advise.advise
-    ROWS = [line(i, ctx=c) for i, c in enumerate([100_000, 450_000])]
+    ROWS = [line(i, ctx=c) for i, c in enumerate([40_000] + [450_000] * 3)]
 
     def test_unreadable_file_mutes_only_levers_set_elsewhere(self):
         self.settings("{broken", "settings.local.json")

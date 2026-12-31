@@ -1,4 +1,4 @@
-"""#2530: sandbox_probe must not tell the reader to add a gh exclusion that the readable settings already list."""
+"""#2530: sandbox_probe must not tell the reader to add a gh exclusion that the readable settings already list. And its NOTE lines."""
 import json
 import os
 import sys
@@ -16,6 +16,43 @@ LISTED = "gh is listed in excludedCommands, but a script cannot use that exclusi
 
 def boom():
     raise OSError("x509: certificate signed by unknown authority")
+
+
+class NoteTests(unittest.TestCase):
+    def test_a_broken_form_is_a_note_and_no_failure(self):
+        lines, bad = sandbox_probe.probe([("git", lambda: None, "c", "f")], [("x", boom, "x breaks", "y"), ("z", lambda: None, "z breaks", "q")])
+        self.assertEqual((bad, lines[1]), (0, "NOTE  x: x breaks. Use: y"))
+        self.assertEqual(len(lines), 3)  # a form that works says nothing
+        self.assertIn("1/1 checks passed, 1 notes", lines[-1])
+
+    def test_a_missing_program_is_no_note(self):
+        lines, _ = sandbox_probe.probe([], [("x", lambda: sandbox_probe._sh("no-such-program-here"), "c", "u")])
+        self.assertEqual(len(lines), 1)
+
+    @unittest.skipIf(os.geteuid() == 0, "root may write everywhere")
+    def test_temp_folder_without_its_slash(self):
+        with tempfile.TemporaryDirectory() as t:
+            tmp = Path(t) / "closed" / "tmp"
+            tmp.mkdir(parents=True)
+            tmp.parent.chmod(0o500)  # only the temp folder itself may be written, as in the sandbox
+            old = os.environ.get("TMPDIR")
+            try:
+                os.environ["TMPDIR"] = str(tmp)
+                with self.assertRaises(OSError):
+                    sandbox_probe._joined()
+                os.environ["TMPDIR"] = f"{tmp}/"
+                sandbox_probe._joined()
+            finally:
+                tmp.parent.chmod(0o700)
+                os.environ.pop("TMPDIR") if old is None else os.environ.update(TMPDIR=old)
+            self.assertEqual(list(tmp.iterdir()), [])
+
+    def test_the_forms_it_recommends_work_in_this_shell(self):
+        use = {n: u for n, _, _, u in sandbox_probe.notes()}
+        pipe = use["diff-pipe"].split(" (a recent")[0]
+        for line in (f'f=$({use["temp-default"]}) && [ -f "$f" ] && rm "$f"', "echo a " + use["stderr-path"],
+                     "cd / && " + pipe.replace("...", "echo a") + " && ! " + pipe.replace("...", "echo a", 1).replace("...", "echo b") + " >/dev/null"):
+            sandbox_probe._sh(line)
 
 
 class GhFixTests(unittest.TestCase):

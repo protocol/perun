@@ -6,6 +6,7 @@ Usage: python3 sandbox_probe.py [REPO] [--verdict-only]
 Runs nine harmless checks (git status in REPO, `import ssl`, an HTTPS HEAD to github.com,
 binding 127.0.0.1:0, writing a temp file under ~/.cache, plus runtime probes for gh, a headless
 Chromium launch, a Postgres client connect and tsx) and prints one line per check;
+a NOTE line names a common command form that this shell breaks and the form that works (no failure: exit 0);
 each failure gets a plain-English cause and the exact fix (a settings key or a
 `/sandbox exclude` entry; the tool probes name the matching sandbox_preflight.py RISKS rule).
 A tool probe prints SKIP, not FAIL, when the tool is absent or the result is not a sandbox block
@@ -125,9 +126,35 @@ def checks(repo):
     ]
 
 
-def probe(items):
+def _sh(line):
+    """Run one bash line with stderr in a pipe, as a test runner that captures output does; raise when it fails, Skip when a program is missing."""
+    code = _exec(["bash", "-c", line]).returncode
+    if code:
+        raise Skip("not installed") if code == 127 else RuntimeError(line)
+
+
+def _joined():
+    """Write to the path that code gets by joining $TMPDIR and a name without a slash (the file removes itself)."""
+    folder, start = os.path.split(os.environ.get("TMPDIR") or "/tmp/")
+    with tempfile.NamedTemporaryFile(dir=folder or ".", prefix=start + "perun-probe-"):
+        pass
+
+
+def notes():
+    """(name, callable that raises when the form is broken here, what breaks, the form that works). Changing the command is
+    cheaper than opening the sandbox for it; each can fail hundreds of correct tests at once."""
+    return [
+        ("temp-default", lambda: _sh("mktemp -u"), "`mktemp` without a template uses the system's own temp folder, which is blocked", 'mktemp "${TMPDIR:-/tmp}/x.XXXXXX"'),
+        ("temp-slash", _joined, "$TMPDIR has no slash at its end, so code that joins $TMPDIR and a name leaves the temp folder", 'TMPDIR="$TMPDIR/" <test command>'),
+        ("diff-pipe", lambda: _sh("diff <(echo a) <(echo a)"), "`diff` cannot read a pipe (`diff <(...) <(...)`, `... | diff -`)", "git diff --no-index <(...) <(...) (a recent git), or two files"),
+        ("stderr-path", lambda: _sh("echo a > /dev/stderr"), "/dev/stderr cannot be opened as a file while the output is captured", ">&2"),
+        ("ps", lambda: _sh("ps"), "`ps` is blocked, so code that lists processes fails", "skip that test in the sandbox"),
+    ]
+
+
+def probe(items, forms=()):
     """Run each check; return (lines, failures). A check fails on any exception (timeouts included) except Skip,
-    which prints a SKIP line and counts as neither pass nor failure."""
+    which prints a SKIP line and counts as neither pass nor failure. A broken entry of `forms` (see notes()) prints a NOTE line and is no failure."""
     lines, bad, skipped = [], 0, 0
     for name, fn, cause, fix in items:
         try:
@@ -139,8 +166,17 @@ def probe(items):
         except Exception:  # noqa: BLE001 - any failure is reported, never raised
             bad += 1
             lines.append(f"FAIL  {name}: {cause}. Fix: {fix}")
+    told = len(lines)
+    for name, fn, cause, use in forms:
+        try:
+            fn()
+        except Skip:
+            continue
+        except Exception:  # noqa: BLE001 - reported, never raised
+            lines.append(f"NOTE  {name}: {cause}. Use: {use}")
+    told = len(lines) - told
     n = len(items)
-    note = f", {skipped} skipped" if skipped else ""
+    note = (f", {skipped} skipped" if skipped else "") + (f", {told} notes" if told else "")
     lines.append(f"sandbox probe: {n - skipped}/{n - skipped} checks passed{note} in this shell (run it from an agent session to test the agent sandbox)" if not bad
                  else f"sandbox probe: {bad} of {n} checks failed; run python3 {Path(__file__).resolve()} for the fixes")
     return lines, bad
@@ -149,7 +185,7 @@ def probe(items):
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     repo = next((a for a in argv if not a.startswith("-")), ".")
-    lines, bad = probe(checks(repo))
+    lines, bad = probe(checks(repo), notes())
     print("\n".join(lines[-1:] if "--verdict-only" in argv else lines))
     return 1 if bad else 0
 

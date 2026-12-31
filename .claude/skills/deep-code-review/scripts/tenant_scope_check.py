@@ -15,6 +15,7 @@ SILENCE IS NOT PROOF OF TENANT ISOLATION: the scan only sees the call shapes lis
    except under app/api.
 3. A model with NO scope field that owns a singular `@relation(fields:...)` to a tenant-scoped model or tenant root
    (Workspace, Org, ...) and is called with a CALLS method in a server file -> MED (scope via a parent relation if present).
+   One row per model and file; a model that has `organizationId` gets one row for the whole tree, naming every such call.
 
 Scope guard: the scope field must be a TOP-LEVEL key of `where` (bare, quoted `"workspaceId":` or computed
 `["workspaceId"]:`), part of a compound key such as `id_workspaceId`, or a top-level key inside a top-level `AND`. Mere
@@ -60,28 +61,19 @@ DATA_RE = [glob_re(g) for g in DATA_GLOBS]
 API_RE = glob_re("app/api/**")
 
 
+# One token mask() blanks: a comment (`//` or `/*` not right after a backslash, so a regex escape like `/\/*$/` opens none; an unescaped `/*` in a regex character class still does),
+# or a string as (opening quote and content, closing quote or ""). A ' or " string ends at a line break, a backslash takes the next character with it, unclosed runs to the end.
+TOKEN = re.compile(r"""(?<!\\)//[^\n]*|(?<!\\)/\*(?:.*?\*/|.*)|("[^"\\\n]*(?:\\.[^"\\\n]*)*\\?)("?)|('[^'\\\n]*(?:\\.[^'\\\n]*)*\\?)('?)|(`[^`\\]*(?:\\.[^`\\]*)*\\?)(`?)""", re.S)
+
+
 def mask(s, keep=False):
     """Same length/newlines as s, but comments and string contents blanked (quotes kept); keep=True leaves string contents."""
-    o, i, n, q = list(s), 0, len(s), None
-    def blank(a, b, text=False):
-        if text and keep: return
-        for k in range(a, min(b, n)):  # a backslash ending the text inside a string has no character to escape
-            if o[k] != "\n": o[k] = " "
-    while i < n:
-        c = s[i]
-        if q:
-            if c == "\n" and q != "`": q = None  # ' and " strings cannot span lines: resync after a stray apostrophe
-            elif c == "\\": blank(i, i + 2, True); i += 2; continue
-            elif c == q: q = None
-            else: blank(i, i + 1, True)
-        # ponytail: a `/` after a backslash is a regex escape (`/\/*$/`), never a comment opener; an unescaped `/*` inside a regex character class still opens a comment
-        elif s.startswith("//", i) and s[i - 1:i] != "\\":
-            j = s.find("\n", i); j = n if j < 0 else j; blank(i, j); i = j; continue
-        elif s.startswith("/*", i) and s[i - 1:i] != "\\":
-            j = s.find("*/", i + 2); j = n if j < 0 else j + 2; blank(i, j); i = j; continue
-        elif c in "'\"`": q = c
-        i += 1
-    return "".join(o)
+    def sp(t): return " " * len(t) if "\n" not in t else "\n".join(" " * len(x) for x in t.split("\n"))
+    def f(x):
+        q = x.lastindex  # the closing-quote group of a string, None for a comment
+        if not q: return sp(x.group())
+        return x.group() if keep else x.group(q - 1)[0] + sp(x.group(q - 1)[1:]) + x.group(q)
+    return TOKEN.sub(f, s)
 
 
 def close_of(m, i):
@@ -172,13 +164,14 @@ def parse_models(root):
             if not f.endswith(".prisma"): continue
             txt = re.sub(r"//[^\n]*", "", open(os.path.join(dp, f), encoding="utf-8", errors="replace").read())
             for mt in re.finditer(r"\bmodel\s+(\w+)\s*\{(.*?)\n\s*\}", txt, re.S):
-                scope, rels = [], []
+                scope, rels, org = [], [], False
                 for ln in mt.group(2).splitlines():
                     t = ln.split()
                     if len(t) < 2 or t[0].startswith("@"): continue
                     if t[0] in SCOPE_FIELDS: scope.append(t[0])
+                    if t[0] == "organizationId": org = True
                     if "@relation(" in ln and "fields:" in ln and not t[1].endswith("[]"): rels.append(t[1].rstrip("?"))
-                models[mt.group(1)] = {"scope": scope, "rels": rels}
+                models[mt.group(1)] = {"scope": scope, "rels": rels, "org": org}
     return models
 
 
@@ -194,6 +187,7 @@ def scan(root):
     parents = ROOTS | {n for n, v in models.items() if v["scope"]}
     unkeyed = {lower1(n): n for n, v in models.items() if not v["scope"] and n not in ROOTS and any(r in parents for r in v["rels"])}
     out, files, variable = [], 0, 0
+    org_calls = {}  # unkeyed model with organizationId -> every call to check, reported in one row
     for dp, dn, fn in os.walk(root):
         dn[:] = sorted(d for d in dn if d not in SKIP_DIR)
         for f in sorted(fn):
@@ -208,7 +202,9 @@ def scan(root):
                 acc, meth = mt.group(1), mt.group(2)
                 ln = lineno(m, mt.start(1))
                 if any(SUPPRESS in l for l in rl[max(0, ln - 2):ln]): continue
-                if acc in unkeyed and meth in CALLS and (acc, rel) not in seen:
+                if acc in unkeyed and meth in CALLS and models[unkeyed[acc]]["org"]:
+                    org_calls.setdefault(unkeyed[acc], []).append((rel, ln))
+                elif acc in unkeyed and meth in CALLS and (acc, rel) not in seen:
                     seen.add((acc, rel))
                     out.append((rel, ln, "MED", f"model missing tenant key: {unkeyed[acc]} links to a tenant model but has none of {'/'.join(SCOPE_FIELDS)}; scope via a parent relation if present"))
                 listing = meth in LIST_CALLS and not batch
@@ -234,6 +230,11 @@ def scan(root):
                     if keys is None or "id" not in keys or scoped: continue
                     out.append((rel, ln, "HIGH", f"unscoped tenant access: db.{acc}.{meth} where has id but not {'/'.join(sf)}"))
                     break
+    for name, calls in org_calls.items():
+        by_file = {}
+        for p, n in calls: by_file.setdefault(p, []).append(str(n))
+        places = "; ".join(f"{p}:{','.join(ns)}" for p, ns in by_file.items())
+        out.append((*calls[0], "MED", f"model missing tenant key: {name} has organizationId; check that these calls filter by it ({len(calls)} call{'s' * (len(calls) != 1)} in {len(by_file)} file{'s' * (len(by_file) != 1)}): {places}"))
     return sorted(set(out)), sorted(tenant), files, variable
 
 
@@ -244,8 +245,15 @@ def main(argv):
     sys.dont_write_bytecode = True
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from header_config import relpath  # noqa: E402
+    from file_count import file_count  # noqa: E402
     found, tm, files, variable = scan(argv[1])
+    every = file_count(argv[1])
+    if not every:
+        print("nothing checked: no files in %s" % argv[1], file=sys.stderr)
+        return 2
     print(f"heuristic; scanned {files} server files", file=sys.stderr)
+    if not files:
+        print("not applicable: 0 of %d files" % every, file=sys.stderr)
     for p, l, s, msg in found: print(f"{relpath(os.path.join(argv[1], p), argv[1])}:{l}: {s}: {msg}")  # one row per line, whatever the name holds
     if variable: print(f"{variable} list calls on tenant models have a where built elsewhere (variable or spread): not judged")
     print(json.dumps({"tool": "tenant_scope_check", "tenant_models": tm, "server_files": files,

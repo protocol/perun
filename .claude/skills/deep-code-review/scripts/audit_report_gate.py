@@ -58,7 +58,7 @@ def mode_read(path):
             c = m["message"].get("content")
             if m.get("type") == "user" and not m.get("isMeta"):
                 txt = c if isinstance(c, str) else "\n".join(b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text") if isinstance(c, list) else ""
-                if txt and not txt.startswith("Stop hook feedback"):
+                if txt and not m.get("isCompactSummary") and not txt.lstrip().startswith(("Stop hook feedback", "<task-notification")):
                     hit = False  # new human prompt: earlier reads do not count
             elif m.get("type") == "assistant" and isinstance(c, list):
                 for b in c:
@@ -99,7 +99,7 @@ def reason(viol, root):
         + "\n".join(viol[:20])
         + "\n\nNext steps:\n"
         "(1) Run each shell command alone: no `;`, `&&`, for-loops or `$(...)`.\n"
-        f"(2) If you have not yet run it, run `bash {s}/scripts/review_checks.sh --full`.\n"
+        f"(2) If you have not yet run it, run `bash {s}/scripts/review_checks.sh --full --short`.\n"
         f"(3) Read `{s}/references/whole-project-report.md` and rewrite the WHOLE report in its headings and tables.\n"
         f"(4) Check it with `python3 -I {s}/scripts/report_contract_lint.py --part N --root {root}` chunks, then `--done`; correct failed lines with `--fix`.\n"
         "(5) Output the draft that printed ok, verbatim."

@@ -34,8 +34,8 @@ a public registry, endoflife.date or the Go vuln DB.
 Env: ORG_AUDIT_BASE_URL (default https://github.com) and ORG_AUDIT_REVIEW_CHECKS (script path) exist for tests.
 Side effects: network clones; writes only under --out and its own temp dir, which is removed on exit.
 Repo-local scanner config (.gitleaks.toml, .gitleaks-allow, .gitleaksignore, .trivyignore, ...) is deleted in the temp clone
-before scanning, so a repo cannot allowlist its own findings; history is still scanned in full. Only root-level
-files from UNTRUSTED_CFG are stripped: nested or other-named configs and linter configs (ruff, shellcheck) are NOT.
+before scanning, so a repo cannot allowlist its own findings; history is still scanned in full. Only what
+scanner_settings.tsv names is stripped: other-named configs, and settings inside a shared project file, are NOT.
 Every tracked symlink is removed too. Children run with stdin closed, no prompts, no host git config, hooks off,
 and are killed (whole process group) on --timeout. Two repos mapping to one output name: the later is FAILED.
 """
@@ -44,9 +44,10 @@ import argparse, base64, collections, datetime, glob, hashlib, json, os, re, shu
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Repo-root config an untrusted repo could use to allowlist or silence its own findings; review_checks.sh and the
 # tools read them from the tree or from HEAD. Removed in the temp clone (history is still scanned in full).
-UNTRUSTED_CFG = [".gitleaks.toml", ".gitleaks-allow", ".gitleaksignore", ":(icase).semgrep.yml", ":(icase).semgrep", ".semgrepignore",  # icase: match these names in any letter case
-                 ".trivyignore", "trivy.yaml", "osv-scanner.toml", ".checkov.yaml", ".checkov.yml", ".hadolint.yaml",
-                 ".hadolint.yml", "zizmor.yml", ".github/zizmor.yml", ".trufflehogignore"]
+# scanner_settings.tsv is the one list (review_checks.sh reads it too); a row with a third column stays
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "scanner_settings.tsv"), encoding="utf-8") as _f:
+    UNTRUSTED_CFG = [c[1] for c in (line.rstrip("\n").split("\t") for line in _f if not line.startswith("#")) if len(c) == 2]  # icase: any letter case
+
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/(?!\.{1,2}$)[A-Za-z0-9._-]+$")  # repo may lead with a dot, never be . or ..
 
 
@@ -252,8 +253,10 @@ def why(messages):
             (("off by default", "REVIEW_OSV not set", "no dependency scan ran; set REVIEW_OSV=1"), "off by default"),
             ("offline: ", "online lookup switched off (always so with `ORG_AUDIT_TOKEN`)"), (("timed out", "timeout"), "timed out"),
             (f"{PACK}: switched off", "registry pack switched off"),
+            ("the npm packages are not installed", "npm packages not installed"),
             ("history not read to its end: the clone", "history not read to its end: the clone left out a file over 5 MB"),
             ("history not read to its end", "history not read to its end: git stopped"),
+            ("not checked, so findings may be missing: ", "files left out by folder name or kind, or a submodule"),
             ("blob over 5m", "history not read to its end: the clone left out a file over 5 MB"))
     return "; ".join(sorted({next((p for start, p in said if m.startswith(start)), "failed or covered only part") for m in messages}))
 
@@ -298,7 +301,7 @@ def load(out):
                 if tool not in LINT:
                     findings.append(r)
                 continue
-            if tool == "own-files":  # Perun's installed files, not a gap: as in scan()
+            if tool == "own-files" or tool in LINT and str(r.get("message", "")).startswith("the project's own settings"):  # Perun's installed files, not a gap: as in scan(); this page counts no lint rows
                 continue
             reasons[tool].append(str(r.get("message", "")))
             if reasons[tool][-1].startswith(IDLE):
@@ -345,9 +348,9 @@ def render(out):
             f"in {count(len({t[1] for t in top}), 'repository', 'repositories')}.** "
             f"{count(unrated, 'finding has', 'findings have')} no rating.", "",
             "# Repository audit", "", f"Run of {cell(day)}.",
-            "A repository is checked partly when at least one check that applies to it did not run. Findings are leads from scanners, not yet verified; "
+            "A repository is checked partly when at least one check that applies to it did not run, or when code in it was left out (`review-scope`). Findings are leads from scanners, not yet verified; "
             "an agent's audit has its own report. Medium, low and unrated ones are only counted: the JSON file of each repository has them, "
-            "with the `ruff`, `pyflakes` and `shellcheck` lint rows that are not counted here."]
+            "with the `ruff`, `pyflakes` and `shellcheck` lint rows that are not counted here. Rows that Perun hides as low value are in neither: `review_checks.sh --full --hygiene` shows them."]
     made = collections.Counter(e["used"] for e in repos.values() if e["state"] != "not")
     if any(made):  # result files of an older Perun record nothing: their page stays as it was
         page.append("")
@@ -417,7 +420,7 @@ def main():
     ap.add_argument("--page", action="store_true", help="only write the page of the newest run in --out again; no scan")
     ap.add_argument("--timeout", type=int, default=3600)
     ap.add_argument("--allow-partial", action="store_true", help="exit 0 even when a repo is PARTIAL (timed out)")
-    ap.add_argument("--noise-re", help="ERE of paths the code scanners and the jq check skip in the --full scan (replaces REVIEW_NOISE_RE's default; skipped files are NOT CHECKED rows); set only for a tree you own, e.g. its bench output corpus")
+    ap.add_argument("--noise-re", help="ERE of paths the code scanners skip in the --full scan (replaces REVIEW_NOISE_RE's default; each skipped folder is a NOT CHECKED row); set only for a tree you own, e.g. its bench output corpus")
     a = ap.parse_args()
     if a.page:
         return 0 if write_page(a.out) else 2

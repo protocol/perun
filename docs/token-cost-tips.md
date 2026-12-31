@@ -12,7 +12,7 @@ measured in this repository; adapt the settings to your own fleet and re-measure
    project never needs. See [`host-enforcement.md`](../.claude/skills/agentic-delivery/references/host-enforcement.md), "Per-turn token levers".
    `token_report.py` measures the lever: `tool_results` in `--json` counts main and lane tool results over 10,000 chars by tool
    (`by_tool`: Bash/PowerShell, Read, other) and estimates their carry (4 chars per token x turns resent until the next compaction x
-   0.1 cache-read weight, clamped to input-eq). Above 5% of session input-eq from Bash/PowerShell output past the cap it ranks a
+   the model's cache-read price, or its write price in the turn that stores it and after a pause; clamped to input-eq). Above 5% of session input-eq from Bash/PowerShell output past the cap it ranks a
    `cap Bash output with bashOutputMaxChars` row marked `estimate: true`; large Read and MCP results get info lines only, since the setting caps Bash output only.
 3. **Default to the cheapest tier that passes its gate.** Mechanical steps get the cheapest tier at
    low effort; build and audit lanes get mid; only verify and judge stages get top at high effort.
@@ -26,7 +26,7 @@ measured in this repository; adapt the settings to your own fleet and re-measure
 5. **Do not let every lane consult a stronger model.** Parallel lanes' own consults were the
    dominant top-tier spend, about the cost of 3 to 4 mid-tier lanes per consult. Omit the consult
    tool from lane toolsets. Same file, same section.
-6. **Cache inside one model.** Cache reads cost 0.1x base input on most models (writes 1.25x at a
+6. **Cache inside one model.** Cache reads cost 0.1x base input on most models and less on the newest (each price: `DEFAULT_RATES` in `token_report.py`; writes 1.25x at a
    5-minute TTL); switching models mid-task forfeits the cached prefix. See
    [`model-tiering.md`](../.claude/skills/deep-code-review/references/model-tiering.md), lever 2.
    A rebuild with no model change is a changed prefix (an MCP server connected or removed, a plugin, a whole-tool deny rule, fast mode, an effort change, many images); do those at a task boundary.
@@ -49,8 +49,11 @@ measured in this repository; adapt the settings to your own fleet and re-measure
     `agentic-delivery/scripts/spend_report.py`. See [`operating-discipline.md`](../.claude/skills/agentic-delivery/references/operating-discipline.md), item 9.
 11. **Compact on your schedule, not mid-task.** `/clear` between unrelated tasks, `/compact` at
     natural breaks, and set the auto-compact window (`/autocompact 200k`, or `autoCompactWindow` in settings; valid range
-    100K to 1M) so a long session compacts before it gets expensive. Every compaction rewrites the cached prefix, and `/context`
-    shows what fills the window. Docs: [Manage costs](https://code.claude.com/docs/en/costs), [Commands](https://code.claude.com/docs/en/commands), [Settings reference](https://code.claude.com/docs/en/settings-reference).
+    100K to 1M) so a long session compacts before it gets expensive. Every compaction rewrites most of what stays, and `/context`
+    shows what fills the window. The right window depends on that rest: with many tools and skills a session can hold 85,000 to 230,000
+    tokens right after a compaction, and from about 140,000 on 200k compacts again after a few model responses. `--advise` measures it and, when
+    compactions come within about 20 responses of each other, names a window of about 2.5 times that rest (rule `compact-window`; a fit on 15 sessions of one
+    machine). Further apart it saves less, and from about 40 responses on it can cost more. Cutting the fixed part helps every response and comes first. Docs: [Manage costs](https://code.claude.com/docs/en/costs), [Commands](https://code.claude.com/docs/en/commands), [Settings reference](https://code.claude.com/docs/en/settings-reference).
     After a gap longer than the cache lifetime the next turn re-reads the whole context uncached, and a `/compact` then reprocesses it uncached too,
     so `/compact` before stepping away or `/clear` if the next task is unrelated. `--advise` fires `idle-resume` on 2 or more main turns that re-wrote
     at least half of a 100,000-token-or-larger context after a gap over 1 hour (past the one-hour TTL, so a pin does not help). Docs: [Prompt caching](https://code.claude.com/docs/en/prompt-caching).

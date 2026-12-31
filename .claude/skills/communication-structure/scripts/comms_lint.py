@@ -8,7 +8,9 @@ weekday must fit its date, computed from the calendar), filler (AI-slop phrases)
 stand-ins "owner unassigned", "no deadline", "not stated"; a run of capital Xs inside a single-backtick span on one line, a
 mktemp template such as `drain.XXXXXX`, is not one), vague (numberless "significantly", "on track"). Advisory
 WARNs that never put a draft below the bar: hedge, length (over the table value), markers (check/hourglass lines),
-numbers (a figure in the first 4 content lines), verified, timezone, and ask (runs only with --source, only when the
+numbers (a figure in the first 4 content lines), verified, timezone, looked (kinds in ASKING only: the draft asks a
+person for a fact, a file, access or a name and nowhere says what was looked at; a request for approval, merge or
+review is not one), and ask (runs only with --source, only when the
 source has an ask, and flags a missing owner or date only if the source gives one: nothing demands what the input
 lacks). Optional per kind: vocab (status_vocab_lint), timezone
 (clock times carry a zone), structure (status_update_lint, leadership form), verified (PR: a check with a result),
@@ -51,7 +53,7 @@ REFERENCE = os.path.join(os.path.dirname(HERE), "references", "artifact-template
 MIN_WORDS = 60  # below this the structural rules would demand ceremony from a one-line body
 LEAD_WORDS, SENTENCE_WORDS, LONG_FORM_LABELS = 60, 35, 4
 STRUCTURAL = ("numbers", "ask", "markers", "verified", "command")
-ADVISORY = ("hedge", "ask", "markers", "length", "numbers", "verified", "timezone")  # WARN, never below the bar: a rule that demands what the input lacks taught stand-ins ("owner unassigned") that readers rejected
+ADVISORY = ("looked", "hedge", "ask", "markers", "length", "numbers", "verified", "timezone")  # WARN, never below the bar: a rule that demands what the input lacks taught stand-ins ("owner unassigned") that readers rejected
 BUDGET_SLACK = 1.5  # budget fails only above this multiple of the table value; between 1x and the slack it is a WARN (length)
 AUDIT_SECTIONS = ("Summary", "What changes for reviewers and users", "Changes by area", "How to verify", "Not fixed")  # the one home of the audit-pr heading names; the template in artifact-templates.md spells them out
 _, S_BEHAVIOR, S_AREAS, _, S_NOT_FIXED = AUDIT_SECTIONS
@@ -116,6 +118,17 @@ ASK = re.compile(r"^\W*(?:ask|asks|decision needed|decision|action required|acti
                  r"approval needed|approval|review ask|needed from [\w ]+)\b[^:\n]{0,40}(?::|\W*$)", re.I)
 IMPLICIT_ASK = re.compile(r"\b(?:please|needs? (?:your|you|a|an) |can you|could you|would you|approv(?:e|al)|sign[- ]?off|waiting (?:on|for)|"
                           r"blocked (?:on|by)|awaiting|your (?:review|input|call|decision))\b", re.I)
+ASKING = ("message", "status", "leadership", "incident", "decision")  # kinds read by a person who can be asked; a README or PR body instructs
+_THING = r"(?:files?|logs?|access|permissions?|names?|contact|link|url|path|number|id|value|version|config\w*|settings?|docs?|documents?|list|export|data|report|key|token|password|credentials?|invite|account|address|owner)"
+# a request for a fact, a file, access or a name; approve, merge, review, sign off and "your feedback" are not in it
+WANTS = re.compile(
+    r"\b(?:(?:can|could|would|will) (?:you|someone|anyone)(?: please)?|please)\s+(?:also\s+)?(?:(?:send|share|give|grant|forward|provide|tell|get|add me|invite|point(?! out)|find(?![^.?!\n]*\b(?:attached|enclosed|below)\b)|look up|dig up|export|attach)\b"
+    r"(?!(?: me| us)?(?: your| an?| the)? (?:approval|review|feedback|thoughts|sign[- ]?off|decision|input|ok\b|go[- ]ahead))(?!(?: me| us)? what you think\b| (?:this|it) with\b)|(?:let (?:me|us) know|confirm|check) (?:who|which|what(?! you think)|where|whether)\b)|"
+    r"(?<!how )\bdo(?:es)? (?:you|anyone|someone) (?:know|have)\b(?! (?:any |a )?(?:questions?|concerns?|feedback|objections?|thoughts|comments|minute|moment|second)\b)|\bwho (?:owns|has|knows|is the|maintains|manages|runs|can (?:give|grant|send))\b[^.?!\n]*\?|"
+    rf"\b(?:i|we) (?:still )?need (?:the |an? |your |read |write |admin )*(?:[\w-]+ )?{_THING}\b", re.I)
+YOUR_CALL = re.compile(r"\b(?:approv\w*|merg(?:e|ed|ing)|review\w*|sign[- ]?off)\b", re.I)  # a line that asks for one of these never warns
+LOOKED = re.compile(r"\b(?:looked|searched|grepped|checked|not found|no (?:trace|sign|mention|record|entry)|(?:could not|couldn['’]t|can['’]t|cannot|did not|didn['’]t) find|"
+                    r"nothing (?:in|on|under))\b", re.I)
 NONE = re.compile(r"^\W*(?:none|no (?:decision|action|ask)(?: needed| required)?|n/a|nothing)\b", re.I)
 STATE = re.compile(r"\b(?:verified|tested|measured|confirmed|merged|deployed|passing|passed|checked|reproduced)\b|\d+\s*(?:/|of)\s*\d+", re.I)
 CLOCK = re.compile(r"\b\d{1,2}:\d{2}\b")
@@ -470,7 +483,7 @@ def lint(kind, text, source=None, files=None):
             if "✅" in ln and not STATE.search(ln):
                 res["markers"].append(_hit(n, "✅ line names no evidence", "say merged, deployed, tested or verified on <surface>; otherwise use ⏳"))
     if "vocab" in res:
-        res["vocab"] = [_hit(n, f"'{p}' with no verified-on-<page> or journey: reference", "write 'merged', 'deployed, unverified', or add `verified-on-<page>`")
+        res["vocab"] = [_hit(n, f"'{p}' with no verified-on-<page> or journey: reference", "write 'merged', 'deployed, unverified', or add `verified-on-<page>`; the name of a column or label, not a claim, goes in backticks")
                         for n, p in status_vocab_lint.lint(text) if not re.search(r"nothing.*\blive", text.splitlines()[n - 1], re.I)]
     if "timezone" in res:
         res["timezone"] = [_hit(n, f"clock time '{m.group(0)}' has no time zone", "append the zone from the source (14:30 UTC); the source gives none: write 'zone not given'")
@@ -492,8 +505,13 @@ def lint(kind, text, source=None, files=None):
             for key, rx in CLAIMS:
                 if rx.search(ln) and key not in known:
                     res["grounded"].append(_hit(n, f"'{rx.search(ln).group(0)}' is not in the source", "keep only what the author stated; name the options and who decides"))
+    if kind in ASKING and not LOOKED.search(text):  # in `res` only on a hit, so other scores do not move
+        hit = next((n for n, ln in prose if not ln.lstrip().startswith(">") and not YOUR_CALL.search(ln) and WANTS.search(re.sub(r"`[^`]*`", "", ln))), None)
+        if hit:
+            res["looked"] = [_hit(hit, "asks a person for something, and nothing says what was looked at",
+                                  "before sending, look in the repository, closed tickets and pull requests, and the team chat; note it in your own notes and send the message as it is")]
     order = ("lead", "sections", "table", "numeric", "dri", "links", "budget", "length", "dates", "numbers", "ask", "markers", "verified", "structure", "command", "vocab", "timezone", "filler",
-             "placeholder", "vague", "grounded", "hedge")
+             "placeholder", "vague", "grounded", "hedge", "looked")
     rules = [{"rule": r, "ok": not res[r], "advisory": r in ADVISORY, "hits": res[r]} for r in order if r in res]
     return {"kind": kind, "ok": all(r["ok"] or r["advisory"] for r in rules), "score": [sum(r["ok"] for r in rules), len(rules)],
             "words": cwords, "lines": len(counted), "budget": [max_words, max_lines], "rules": rules}
@@ -528,6 +546,8 @@ def main(argv):
         if a.list:
             print("\n".join(f"{k}\t{w}\t{ln}\t{','.join(c)}" for k, (w, ln, c) in kinds.items()))
             return 0
+        if a.kind == "comment":  # an issue or PR comment is scored as a message
+            a.kind = "message"
         if a.kind not in kinds:
             print(f"usage: comms_lint.py --kind {{{','.join(kinds)}}} [--file F] [--source S] [--range R] [--json]", file=sys.stderr)
             return 2

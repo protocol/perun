@@ -319,6 +319,16 @@ def main(argv):
     bad, n = scan(root, "--fix" in argv)
     for b in bad:
         print(b, file=sys.stderr)
+    if not n and not bad:
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from file_count import file_count  # shared helper file_count.py
+        every = file_count(root)
+        if not every:
+            print(f"nothing checked: no files in {root}", file=sys.stderr)
+            return 2
+        print(f"nothing compared: no derived-number claim in the Markdown read ({every} files here; in git, untracked ones are not read)")
+        return 0
     print(f"derived_numbers: {n} claim(s), {len(bad)} finding(s)")
     return 1 if bad else 0
 

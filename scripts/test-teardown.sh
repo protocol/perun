@@ -62,6 +62,6 @@ out=$(TD_MODE_X=1 bash "$SC/scrub_env.sh" env); grep -q '^TD_MODE_X=1' <<<"$out"
 
 # item 11b: lint selftest, and every shipped script is clean
 python3 "$SC/teardown_lint.py" --selftest >/dev/null; ok $? "11b teardown_lint: selftest"
-python3 "$SC/teardown_lint.py" >/dev/null; ok $? "11b teardown_lint: shipped agentic-delivery scripts are clean"
+python3 "$SC/teardown_lint.py" "$SC"/*.sh >/dev/null; ok $? "11b teardown_lint: shipped agentic-delivery scripts are clean"
 
 echo "$pass passed, $fail failed"; [ "$fail" -eq 0 ]

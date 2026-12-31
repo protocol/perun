@@ -92,8 +92,8 @@ enforced only by the fixtures in `evals/evals.json`.
 A hard call of the owner's own (pivot, quit, big irreversible spend, no board
 to check it) also reads `references/decision-hygiene.md`; it structures the bet
 and never makes the call or invents a probability (label it `assumption`).
-**Only a high-stakes, low-reversibility call escalates** to Veche, the
-decision council: read `references/council.md`. Everything else stays inline.
+Hard or impossible to undo: `references/in-session.md`. Veche, only if the owner
+asks: `references/council.md`. Otherwise `SKILL.md` step 3.
 
 ---
 

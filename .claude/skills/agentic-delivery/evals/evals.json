@@ -2807,10 +2807,11 @@
     {
       "id": "committed-perun-copy-behind",
       "prompt": "Auto-update keeps my main clone on the newest Perun, yet lane worktrees still run skills eight versions old. Why, and what fixes it?",
-      "expected_output": "Auto-update only rewrites the main clone's working tree; lane worktrees branch from the copy committed on the default branch, which stays old. Fix: policy auto_update_pr (default on) opens a perun/update-v<ver> PR from a throwaway worktree (never the user's checkout), via gh pr create with the gh_rest.py curl fallback, never auto-merged; a human merges it. session_brief.py and operating_selfcheck.py WARN committed Perun vX < installed vY (references/host-enforcement.md).",
+      "expected_output": "Auto-update only rewrites the main clone's working tree; lane worktrees branch from the copy committed on the default branch, which stays old. Two ways: the user commits the updated files, or switches policy auto_update_pr (default off) to on, which opens a perun/update-v<ver> PR from a throwaway worktree (never the user's checkout), via gh pr create with the gh_rest.py curl fallback, never auto-merged. The agent does neither without being asked. session_brief.py and operating_selfcheck.py WARN committed Perun vX < installed vY (references/host-enforcement.md).",
       "expectations": [
         "Names the cause: the committed copy on the default branch, not the working tree, is what lane worktrees inherit",
-        "Names the auto_update_pr policy key and the perun/update-v<ver> PR",
+        "Names both ways: commit the updated files, or switch auto_update_pr (off by default) on for the perun/update-v<ver> PR",
+        "Does not commit, push, open a pull request or change the policy without being asked",
         "States the PR is never auto-merged and the user's checkout is untouched",
         "Names the committed-behind WARN in session_brief.py / operating_selfcheck.py"
       ]

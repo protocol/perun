@@ -13,7 +13,8 @@ A different reply_cap script on a user-level Stop hook (`CLAUDE_USER_SETTINGS`, 
 one skip, so an over-cap reply gets one rewrite demand, not two.
 Caps: REPLY_CAP_LINES (3), REPLY_CAP_CHARS (500). Log: REPLY_CAP_LOG, else `$XDG_CACHE_HOME|~/.cache`/perun/reply-cap.log,
 lines `YYYY-MM-DD lines=N chars=M`; count a day with `grep -c ^2026-10-26 FILE`. Fail open: any error exits 0.
-Side effects: the log append only. Tests: `reply_cap.py --selftest`.
+UserPromptSubmit also prints, once, the lines handback_cap.py left about lanes that are not proven finished.
+Side effects: the log append, and removing that note file. Tests: `reply_cap.py --selftest`.
 """
 import json
 import os
@@ -99,10 +100,24 @@ def check(data):
                "No lists, tables, or recap. Put detail in a file, not in chat.")
 
 
+def pending_notes(session_id):
+    """The "not proven finished" lines handback_cap.py left for this session, or ""; reading removes them."""
+    sid = "".join(c for c in str(session_id or "") if c.isalnum() or c in "-_")
+    p = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "perun", f"unproven-{sid}")
+    try:
+        with open(p) as fh:
+            text = fh.read(2000)
+        os.remove(p)
+    except OSError:
+        return ""
+    return text
+
+
 def main():
     try:
         data = json.load(sys.stdin)
         if data.get("hook_event_name") == "UserPromptSubmit":
+            print(pending_notes(data.get("session_id")), end="")
             if os.environ.get("REPLY_CAP", "").lower() != "off":
                 print(INJECT)
             return 0

@@ -17,6 +17,7 @@ Side effects: up to `attempts` GETs per URL, `interval` seconds apart, redirects
 """
 import argparse
 import json
+import re
 import subprocess
 import sys
 import time
@@ -78,7 +79,8 @@ def probe(url, timeout, expected):
     except urllib.error.HTTPError as e:
         code = e.code
     except Exception as e:  # URLError, timeout, reset: any failure to be served is a fail
-        return False, f"{type(e).__name__}: {e}"
+        why = getattr(e, "reason", None)  # the class only: the words can quote a proxy or an address with its sign-in
+        return False, (re.match(r"Tunnel connection failed: \d+", str(why)) or [type(why if isinstance(why, Exception) else e).__name__])[0]
     ok = code in expected if expected else 200 <= code < 300
     return ok, f"status {code}"
 

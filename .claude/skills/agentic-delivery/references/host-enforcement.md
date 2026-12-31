@@ -564,15 +564,14 @@ hand; `install.sh` never edits settings:
 
 Background auto-update (`scripts/perun_auto_update.py`) rewrites only the main clone's working tree. The Perun
 copy committed on the integration branch then stays old, so every lane worktree and fresh checkout (branched from
-it) runs old skills. With policy `auto_update_pr: on` (the default; `off` opts out) the same worker, after an update
-or an up-to-date check, opens a PR that commits the install marker's recorded managed files (skill files and slash commands; never untracked files or symlinks) to `perun/update-v<ver>`. It works in a throwaway detached worktree off `origin/<default>` (or `origin/<auto_update_pr_base>` when that policy key names the integration branch; a base missing on origin skips the PR, never guessed; the WARN below compares against the same base), so the user's
+it) runs old skills. This is off by default. With policy `auto_update_pr: on`, which opts in on that machine only, the same worker, after an update
+or an up-to-date check, opens a PR that commits the install marker's recorded managed files (skill files and slash commands; never untracked files or symlinks) to `perun/update-v<ver>`. It works in a throwaway worktree off `origin/<default>` (or `origin/<auto_update_pr_base>` when that policy key names the integration branch; a base missing on origin skips the PR, never guessed; the WARN uses the same base), so the user's
 checkout and uncommitted work are never touched; pushes without force; opens the PR with `gh pr create`, falling back
 to `gh_rest.py`'s curl path; never merges; commit/push hooks are never bypassed but time out after 30 min (`hooks timed out`, logged). It skips when the committed version already equals the installed one,
-when an open PR for the branch exists (a pushed branch with no PR only gets its PR retried), or when nothing differs, and logs the outcome to `auto-update.log`. Failures
+when an open PR for the branch exists (a pushed branch with no PR only gets its PR retried), or when nothing differs, and logs to `auto-update.log`. Failures
 stay silent to the agent and never block the session. Read-only detection: `session_brief.py` and
-`operating_selfcheck.py` WARN `committed Perun vX < installed vY: lanes in other worktrees run old skills;
-open/merge the perun/update PR` when `git show <default>:.claude/skills/deep-code-review/VERSION` is behind the
-working tree. Merging that PR is the human's call (protocol, not enforced).
+`operating_selfcheck.py` WARN `committed Perun vX < installed vY` when `git show <default>:.claude/skills/deep-code-review/VERSION` is behind the
+working tree. Without it, the user commits them; an agent only if asked. Merging a pull request is the human's call (protocol, not enforced).
 
 On a shared host run local hook and test runs under `nice -n 19` with capped workers (`pre-push-verify.sh` does; a test runner's worker count is at most a quarter of the cores), give any test fixture that spawns CPU load a guaranteed teardown that the orphan reaper's pattern also matches, and never let a throughput alarm recommend more trains or parallelism before it has read `load1`.
 

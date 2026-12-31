@@ -8,15 +8,15 @@ the main session has none and is never checked) records, per agent_id, the last 
 (an empty file under LANE_CWD_GUARD_STATE_DIR, default <tempdir>/claude-lane-cwd, mode 0700, opened O_NOFOLLOW; files older than 7 days are pruned; a state dir that is a symlink or not owned by this user is ignored: no record, no deny). A call
 is denied only when its agent has such a record AND the write target is a main checkout, so a subagent that never
 worked in a worktree (a reviewer, an explorer) is never denied. Target: the directory of an edit tool's `file_path`
-(a relative path is joined with the payload `cwd`), or, for a Bash command with a `git`, `/path/git` or `env K=V git` segment (split on `&&`, `||`, `;`, `|`, newline; a heredoc body is not parsed; a `( )` subshell's `cd` does not leak) that runs
-`add|commit|stash|reset|checkout|switch|restore|rm|mv|apply`, the `git -C <dir>` or `cd <dir> &&` directory, else
-`cwd` (`git -c k=v` is skipped; `stash list|show` is read-only; an unparseable command is allowed). Checkout kind
+(a relative path is joined with the payload `cwd`), or, for a Bash command with a `git` or `/path/git` segment, also behind shell words and wrappers (`if true; then CMD; fi`, `env K=V CMD`, `sudo CMD`, `timeout 60 CMD`; split on `&&`, `||`, `;`, `|`, newline; a heredoc body is not parsed; a `( )` subshell's `cd` does not leak) that runs
+`add|commit|stash|reset|checkout|switch|restore|rm|mv|apply`, the `git -C <dir>` or `cd <dir> &&` directory (a `cd` behind `then` or a wrapper only when the folder is there), else
+`cwd` (`git -c k=v` is skipped; `stash list|show` is read-only; of a text with an unclosed quote the commands before it are judged). Checkout kind
 comes from the nearest `.git`: a directory is the main checkout, a file whose gitdir has `/worktrees/` is linked;
 submodules (`/modules/`), bare repos and paths outside any repo are neither and are allowed. The deny is JSON
 `permissionDecision: "deny"` on stdout with exit 0, never exit 2; anything unreadable fails open. The reason tells the
 lane to hand back and ask for a fresh lane with a new worktree (`lane_worktree.sh <name>`).
-`PERUN_LANE_CWD_GUARD=off` disables it. Best effort, not a security boundary: `bash -c`, if/then, and
-`sudo`/`xargs`/`command`/`time` wrappers are not parsed and fail open. Known limit: a lane resumed under a new agent_id has no record and is not
+`PERUN_LANE_CWD_GUARD=off` disables it. Best effort, not a security boundary: `bash -c 'CMD'`, `eval 'CMD'`
+and `echo "$(CMD)"` are not parsed and fail open. Known limits: a folder that only the shell knows (`cd "$D"`) counts as one below `cwd`; a lane resumed under a new agent_id has no record and is not
 denied.
 """
 import json
@@ -27,6 +27,9 @@ import stat
 import sys
 import tempfile
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from shell_text import plain, unwrap, without_bodies
 
 WRITE = {"add", "commit", "stash", "reset", "checkout", "restore", "rm", "mv", "apply", "switch"}
 PRUNE_DAYS = 7
@@ -56,26 +59,26 @@ def kind(d):
 
 
 def bash_targets(cmd, cwd):
-    """Directories the git write commands in `cmd` act on (every `&&`/`||`/`;`/`|`/newline segment), [] when none or unparseable."""
-    # a heredoc body is data, so with `<<` only the first line is parsed; else each newline is a `;`
-    cmd = cmd.split("\n", 1)[0] if "<<" in cmd else cmd.replace("\n", " ; ")
+    """Directories the git write commands in `cmd` act on (every `&&`/`||`/`;`/`|`/newline segment), [] when none. A command that breaks off (an unclosed quote) is left out."""
+    lex = shlex.shlex(plain(without_bodies(cmd)).replace("\n", " ; "), posix=True, punctuation_chars=True)
+    lex.whitespace_split, lex.commenters = True, ""
+    toks = []
     try:
-        lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
-        lex.whitespace_split = True
-        toks = list(lex)
+        for t in lex:
+            toks.append(t)
     except ValueError:
-        return []
+        while toks and not set(toks[-1]) <= set("&|;"):  # the shell runs the commands before the broken one
+            toks.pop()
     base, out, stack, cur = cwd, [], [], []
 
     def seg(t):
         nonlocal base
+        first, t = t[:1], t[unwrap(t)[0]:]
         if len(t) > 1 and t[0] == "cd":
-            base = os.path.join(base, t[1])
+            d = os.path.join(base, t[1])
+            if first in (["cd"], ["if"]) or os.path.isdir(d):  # `if [ -d X ]; then cd X; fi` stays where it is when X is gone
+                base = d
             return
-        if t and t[0] == "env":
-            t = t[1:]
-        while t and re.match(r"\w+=", t[0]):
-            t = t[1:]
         if not t or os.path.basename(t[0]) != "git":
             return
         i, d = 1, base
@@ -98,7 +101,8 @@ def bash_targets(cmd, cwd):
         else:
             cur.append(t)
     seg(cur)
-    return out
+    # a continued line can hold the command of a launcher unknown here (`op run -- \`), so each line is read by itself too
+    return out + (bash_targets(re.sub(r"\\+\n", "\n", cmd), cwd) if "\\\n" in cmd else [])
 
 
 def _state(agent):

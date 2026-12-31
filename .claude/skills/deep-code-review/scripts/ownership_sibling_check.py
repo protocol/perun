@@ -204,7 +204,7 @@ def py_handlers(s, stores):
         if not (PY_ROUTE.search(deco) or first in ("request", "req")): continue
         client = {n for n, ann, dflt in params if n not in INFRA and "Request" not in ann and not re.search(r"\b(?:Depends|Security)\(", dflt)}
         body = "\n".join(([inline] if one else []) + lines[j + 1:e])
-        for a in re.finditer(r"^\s*([\w, ]+?)\s*=\s*(.*)$", body, re.M):
+        for a in re.finditer(r"^(?![^\S\n]*$)\s*([\w, ]+?)\s*=\s*(.*)$", body, re.M):  # no start on a blank line: a blanked docstring made that quadratic
             if re.search(PY_SRC, a.group(2)): client |= {x.strip() for x in a.group(1).split(",") if x.strip().isidentifier()}
         ctx = deco + "\n" + sig + "\n" + class_ctx(lines, i, ind)
         h = H(m.group(2), offs[j] + col if one else offs[j + 1], body, ctx, client, False)

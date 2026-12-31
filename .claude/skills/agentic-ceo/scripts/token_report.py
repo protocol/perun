@@ -22,7 +22,10 @@ track. The "input-equivalent" figure applies the documented prompt-caching
 MULTIPLIERS (cache read 0.1x, 5-minute cache write 1.25x, 1-hour cache
 write 2x, both relative to base input price; output tokens are priced on a
 separate, higher scale and are always reported separately, never folded
-into input-equivalent) — see `docs/standards-index.md` ("Claude docs —
+into input-equivalent; the 0.1x stands for every model, so caps and
+comparisons over time keep one measure, while the savings and what they are
+a share of use the model's own cache-read price, `own_ie`, or, for a context that a turn writes again
+after a pause, the cache-write price, `carried_price`) — see `docs/standards-index.md` ("Claude docs —
 Prompt caching"). The "top 5 most expensive" ranking adds raw output
 tokens on top of input-equivalent as a same-scale ranking proxy, not a
 second currency — a useful ORDERING, not a price.
@@ -102,7 +105,7 @@ PRICING (--rates TSV)
 Without `--rates`, the built-in `DEFAULT_RATES` table (official pricing page,
 read on `RATES_DATE`, logged in `docs/standards-index.md`) prices the report
 and the cost line says "priced with default rates as of <date>". Default rows
-match a model id exactly or with a `-YYYYMMDD` suffix; any other model stays UNPRICED, never guessed.
+match a model id exactly or with a `-YYYYMMDD` suffix; any other model stays UNPRICED, never guessed (the savings then count its cache reads at 0.1 of the input price).
 Haiku 5.5 is tiered per request: a turn whose prompt (input + cache writes + cache reads) is over 100,000
 tokens pays the higher rates, one at exactly 100,000 the lower ones. `--rates` replaces the table (flat, untiered).
 Rate card TSV, USD per 1M
@@ -114,7 +117,7 @@ A transcript model id matches the row whose model is its longest prefix
 (`claude-x` prices `claude-x-20260101`). With `--rates`, the report prints
 dollar cost for main, subagents and each listed lane; a model with no row is
 named as UNPRICED and its tokens add nothing to the dollar figure (so the
-figure is a floor). A bad rates file exits 2. JSON: `cost_usd`, `rates`
+figure is a floor); the savings take its cache-read price from the built-in table. A bad rates file exits 2. JSON: `cost_usd`, `rates`
 (`null` cost only when `build_report` is called with `rates=None`).
 
 NESTED SPEND: `usage.iterations[]` entries whose type is not `message` (e.g.
@@ -145,7 +148,7 @@ OUTCOME (--outcome DIR)
 (usage, timestamp and model fields; never message text). Per local Monday-start week it reports turns,
 input-equivalent tokens per turn, cache-hit % (`cache_read / prompt`), and the share of sessions that
 passed a lever trigger and later applied it. Triggers (fixed, not the full --advise rules): the main
-context reached AUTO_COMPACT_WINDOW -> `compact`, applied by a later observed context drop of over 50%;
+context reached AUTO_COMPACT_WINDOW -> `compact`, applied by a later compaction (see `_drops`);
 a turn ran on a TOP_TIER model -> `downshift`, applied by a later turn on a non-top-tier model. A session
 counts toward the week of its first turn. `--since DATE` adds `before` / `after` rows (turns split by
 their own timestamp, sessions by their first turn); without it there is no split. A `--since` with no UTC
@@ -179,9 +182,9 @@ naming its lever, then exits 1; prints one `token budget: ok` line and exits
                                       the whole startup for little work; an
                                       unmeasured heuristic, opt in via TSV)
   max_input_equivalent     3000000    cap reads (per lane)
-  max_startup_tokens       50000      trim brief (per lane; first-turn
+  max_startup_tokens       50000      trim brief or tools (per lane; first-turn
                                       context = spawn prompt + auto-loaded
-                                      files)
+                                      files + tool definitions)
 
 The defaults are STARTING VALUES to tune from your own `--json` output, not
 claims about what a lane should cost. The three per-lane maxima sit near the
@@ -238,7 +241,8 @@ Default text report is at most 20 lines (for up to a few models). `--json` print
 report (every subagent, not just the top 5) as one JSON object for
 machine consumption. `startup_remainder` is measured lane startup minus that file estimate (system prompt, tool/MCP definitions, skill
 listing, brief; not split further). `startup_files` prices each existing auto-loaded instruction file under `--project` (CLAUDE.md, AGENTS.md,
-.claude/CLAUDE.md, user-level CLAUDE.md, project memory MEMORY.md) at bytes/4 tokens x (1.25 per lane start + 0.1 per later lane turn).
+.claude/CLAUDE.md, user-level CLAUDE.md, project memory MEMORY.md) at bytes/4 tokens x (1.25 per lane start, less where
+its first turn read the start from the cache, + `read_price` per later lane turn).
 
 CONTRACT (exit codes)
 ----------------------
@@ -262,6 +266,7 @@ from __future__ import annotations
 import argparse
 import bisect
 import contextlib
+import functools
 import glob
 import json
 import math
@@ -316,7 +321,7 @@ BUDGET_METRICS = {
     "max_tool_calls": (150, "split lane: dispatch narrower lanes, each with its own tool-call cap"),
     "min_tool_calls": (0, "batch tasks: fold related tasks into one lane to amortize startup"),
     "max_input_equivalent": (3_000_000, "cap reads: read ranges and grep hits, not whole files"),
-    "max_startup_tokens": (50_000, "trim brief: shorter spawn prompt, fewer auto-loaded files"),
+    "max_startup_tokens": (50_000, "trim brief or tools: shorter spawn prompt, fewer auto-loaded files, an agent type with fewer tools"),
 }
 ORCHESTRATION_LEVER = "compact orchestrator: start a fresh session (beats /compact per SKILL)"
 DEFAULT_BUDGET = {
@@ -354,6 +359,7 @@ def read_jsonl(path: str):
                 yield obj
 
 
+BOUNDARY = b'"compact_boundary"'  # the `subtype` of the system line that Claude Code writes when it has compacted a session
 _TS_Z = re.compile(r'"timestamp":\s*"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?Z"')
 
 
@@ -369,7 +375,7 @@ def read_usage_entries(path: str, floor: str | None = None):
     floor = floor and floor.encode()
     with open(path, "rb", buffering=1 << 20) as fh:  # bytes, decoding only what is parsed: transcripts reach gigabytes
         for line in fh:
-            hit = b'"usage"' in line
+            hit = b'"usage"' in line or BOUNDARY in line
             if not hit and parsable:
                 continue
             if hit and floor and (m := _TS_Z_BYTES.search(line)) and m.group(1) < floor:
@@ -400,7 +406,7 @@ class OverCap(Exception):
 
 # Estimated memory of one kept entry and of one kept content block (an ESTIMATE, from tracemalloc over generated lines).
 ENTRY_COST, BLOCK_COST = 2000, 400
-_LEAN_TYPES = (b'"type":"assistant"', b'"type": "assistant"', b'"type":"user"', b'"type": "user"')
+_LEAN_TYPES = (b'"type":"assistant"', b'"type": "assistant"', b'"type":"user"', b'"type": "user"', BOUNDARY)
 _TS_Z_BYTES = re.compile(_TS_Z.pattern.encode())
 
 
@@ -478,6 +484,8 @@ def read_report_entries(path: str, since, room: list):
             except ValueError:  # no JSON, or no UTF-8 (a line cut inside a character): one bad line must not end the report
                 continue
             kind = e.get("type") if isinstance(e, dict) else None
+            if kind == "system" and e.get("subtype") == "compact_boundary":
+                out.append({k: e[k] for k in ("type", "subtype", "isSidechain", "compactMetadata") if k in e})
             if kind not in ("user", "assistant"):
                 continue
             msg = e.get("message") if isinstance(e.get("message"), dict) else {}
@@ -543,11 +551,14 @@ def extract_turns(entries: list, main: bool = False, seen: set | None = None) ->
     transcript) skips sidechain lines; a lane transcript is all sidechain, so lanes keep the default.
     With `seen` (a set shared across files), a requestId already in it marks that turn and its nested
     turns `dup`, and new ids are added: a resumed session copies earlier turns into its new transcript,
-    so a rollup must count each once.
+    so a rollup must count each once. The first real answer after a `compact_boundary` line carries `compacted`: its trigger, "auto" or "manual".
     """
     grouped: dict = {}
-    singleton_key = 0
+    singleton_key, after = 0, False
     for entry in entries:
+        if entry.get("subtype") == "compact_boundary" and not (main and entry.get("isSidechain")):
+            meta = entry.get("compactMetadata")
+            after = (meta.get("trigger") if isinstance(meta, dict) else None) or "unknown"
         if entry.get("type") != "assistant" or (main and entry.get("isSidechain")):
             continue
         usage = (entry.get("message") or {}).get("usage")
@@ -570,6 +581,8 @@ def extract_turns(entries: list, main: bool = False, seen: set | None = None) ->
             # usage: each non-"message" iteration becomes its own flagged turn below.
             grouped[key]["_iters"] = [i for i in usage.get("iterations") or []
                                       if isinstance(i, dict) and i.get("type") != "message"]
+            if existing.get("compacted") if existing else after and grouped[key]["model"] != "<synthetic>":
+                grouped[key]["compacted"], after = existing["compacted"] if existing else after, False
     turns = []
     for k, g in grouped.items():
         dup = seen is not None and k[0] == "req" and k[1] in seen
@@ -656,6 +669,13 @@ def load_rates(path: str) -> dict:
     return rates
 
 
+def _rate_key(model, rates: dict):
+    """The row of `rates` that prices `model`, or None. Default rows match exactly or with a -YYYYMMDD suffix (claude-opus-5 must not price a future
+    claude-opus-5-9); user rows keep the documented longest-prefix rule."""
+    ok = (lambda k: re.fullmatch(re.escape(k) + r"(-\d{8})?", str(model))) if rates is DEFAULT_RATES else (lambda k: str(model).startswith(k))
+    return None if model == "unknown" else max((k for k in rates if ok(k)), key=len, default=None)
+
+
 def price(by_model: dict, rates, ndigits: int | None = 4):
     """(USD, [unpriced models]) for a {model: totals} map; (None, []) without rates.
 
@@ -666,11 +686,7 @@ def price(by_model: dict, rates, ndigits: int | None = 4):
         return (None, [])
     usd, missing = 0.0, []
     for model, tot in by_model.items():
-        # Default rows match exactly or with a -YYYYMMDD suffix (claude-opus-5 must not price a future
-        # claude-opus-5-9); user rows keep the documented longest-prefix rule.
-        ok = (lambda k: re.fullmatch(re.escape(k) + r"(-\d{8})?", str(model))) if rates is DEFAULT_RATES \
-            else (lambda k: str(model).startswith(k))
-        match = None if model == "unknown" else max((k for k in rates if ok(k)), key=len, default=None)
+        match = _rate_key(model, rates)
         if match is None:
             missing.append(model)
             continue
@@ -826,11 +842,14 @@ def build_subagent_report(jsonl_path: str, since, seen: set | None = None, room:
     first = turns[0]
     startup = first["input_tokens"] + first["cache_write_5m"] + first["cache_write_1h"] + first["cache_read"]
     totals = sum_turns(turns)
+    own = own_ie(totals["input_equivalent"], turns)
     return {
         "label": meta.get("description") or stem,
         "agent_type": meta.get("agentType", "unknown"),
         "file": stem,
         "startup_tokens": startup,
+        "startup_cache_read": first["cache_read"],
+        "start_carry": sum(carried_price(t) for t in turns[1:] if not t.get("iter")),  # what one token of the start cost in the later turns
         "turns": sum(1 for t in turns if not t.get("iter")),
         "handback_chars": extract_handback_chars(entries),
         "tool_calls": extract_tool_calls(entries, since),
@@ -840,7 +859,8 @@ def build_subagent_report(jsonl_path: str, since, seen: set | None = None, room:
         "effort": meta.get("effort"),
         "consults": sum(1 for t in turns if t.get("iter")),
         "consult_by_model": model_stats([t for t in turns if t.get("iter")])[2],
-        "tool_results": tool_results(entries, turns, totals["input_equivalent"], since),
+        "tool_results": tool_results(entries, turns, own, since),
+        "own_ie": round(own, 2),
         "in_flight": not called and last_stop != "end_turn",
         "_turns": turns,  # build_report pops it for burn_blocks; never in the report
         **totals,
@@ -851,7 +871,10 @@ IDLE_GAP_S, IDLE_GAP_1H_S = 300, 3600
 IDLE_LEVER_SHARE, IDLE_LEVER_SAVING = 0.30, 0.05  # lever needs both: most 5m writes follow an idle gap and the saving is not noise
 MAIN_TIER_LEVER_SHARE = 0.40
 AUTO_COMPACT_WINDOW = 200_000  # the autoCompactWindow install.sh writes
-COMPACT_RESTART_TOKENS = 30_000  # ASSUMPTION: context right after a compaction (fixed prefix + summary); a real summary varies
+COMPACT_EARLY = 32_000  # the host starts a compaction about this far below the window (median start 166K at 200K, 265K at 300K; one machine, Dec 2026)
+COMPACT_SUMMARY_TOKENS, COMPACT_RESTART_MAX = 30_000, 120_000  # ASSUMPTION for a session that never compacted: its smallest context + the summary (17 sessions: median 33K,
+# 9K to 79K), and no more than the usual restart (same sessions: 85K to 144K, median 119K), because a resumed session starts with its old history
+TOO_FULL = "starts too full to estimate"  # never compacted and never at or below COMPACT_RESTART_MAX: a big fixed part or an old history, the file does not say which
 TOOL_RESULT_MIN_CHARS, CHARS_PER_TOKEN = 10_000, 4  # CHARS_PER_TOKEN is a rough ASSUMPTION, which is why the carry is an estimate
 BURN_DRIVER_SHARE = 0.40  # a block gets advice only when one spender carries at least this share of it
 BURN_SPIKE_X = 2.0  # lane advice needs the peak window at least this multiple of the median of the others
@@ -898,18 +921,49 @@ def lane_tail(subagents: list, cap: int = BUDGET_METRICS["max_tool_calls"][0], s
             "p90_tool_calls": calls[math.ceil(0.9 * len(calls)) - 1] if calls else 0}
 
 
+_user_rates: dict = {}  # the caller's own price list (`--rates`), if any; build_report sets it for each report
+
+
+@functools.cache
+def read_price(model) -> float:
+    """A cache read's price as a part of the model's input price, from the caller's own price list, else DEFAULT_RATES; CACHE_READ_MULT for a model without a row."""
+    for rates in (_user_rates, DEFAULT_RATES):
+        row = rates.get(_rate_key(model, rates))
+        if row and row["input_tokens"]:
+            return row["cache_read"] / row["input_tokens"]
+    return CACHE_READ_MULT
+
+
+def write_price(turn: dict) -> float:
+    """The cache-write price of this turn: the 1h one when it wrote more with that lifetime, else the 5m one."""
+    return CACHE_WRITE_1H_MULT if turn["cache_write_1h"] > turn["cache_write_5m"] else CACHE_WRITE_5M_MULT
+
+
+def carried_price(turn: dict) -> float:
+    """What this turn paid for one token that the context already held: `read_price`, or `write_price` when the turn wrote more than it read
+    (after a pause longer than the cache lifetime the whole context is written again)."""
+    again = turn["cache_write_5m"] + turn["cache_write_1h"] > turn["cache_read"]
+    return write_price(turn) if again else read_price(turn.get("model"))
+
+
+def own_ie(ie: float, turns: list) -> float:
+    """`ie`, the input-eq of `turns`, with each cache read at `read_price` instead of CACHE_READ_MULT. Every saving is a share of this: with the two
+    measures in one fraction, main and lanes on different models rank in the wrong order."""
+    return ie - sum((CACHE_READ_MULT - read_price(t.get("model"))) * t.get("cache_read", 0) for t in turns)
+
+
 def idle_rewrites(turns: list, main_ie: float) -> dict:
     """Main-thread 5m cache writes that follow a gap over 5 minutes (the cache had expired), and the 1h-TTL saving bound.
 
     Only main turns count (lane gaps are not measured, so lanes would add). The first turn has no predecessor and is
-    never a rewrite. `saving_ie_upper` = (5m-1h gap writes) x (5m write - cache read) - (1h - 5m write) x (all other
+    never a rewrite. `saving_ie_upper` = (5m-1h gap writes) x (5m write - `read_price`) - (1h - 5m write) x (all other
     5m writes), because a 1h pin would also make every other 5m write cost 2x. It is an UPPER BOUND, not a bill: it
     assumes every gap under 1h would have kept the cache alive and the account may pin 1h (usage-credit and API-key
     accounts get 5m; see agentic-delivery host-enforcement.md). Negative when a pin would lose.
     `cache_write_1h_share` is the share of main cache writes already at 1h (a pin is then moot).
     """
     live = [t for t in turns if not t.get("iter") and t["timestamp"] and t.get("model") != "<synthetic>"]
-    total = gap = gap_1h = w1h = 0
+    total = gap = gap_1h = w1h = kept = 0
     prev = None
     for t in live:
         w = t["cache_write_5m"]
@@ -919,9 +973,10 @@ def idle_rewrites(turns: list, main_ie: float) -> dict:
             dt = (t["timestamp"] - prev).total_seconds()
             if dt > IDLE_GAP_S:
                 gap += w
-                gap_1h += w if dt <= IDLE_GAP_1H_S else 0
+                if dt <= IDLE_GAP_1H_S:
+                    gap_1h, kept = gap_1h + w, kept + w * (CACHE_WRITE_5M_MULT - read_price(t.get("model")))
         prev = t["timestamp"]
-    saving = gap_1h * (CACHE_WRITE_5M_MULT - CACHE_READ_MULT) - (CACHE_WRITE_1H_MULT - CACHE_WRITE_5M_MULT) * (total - gap_1h)
+    saving = kept - (CACHE_WRITE_1H_MULT - CACHE_WRITE_5M_MULT) * (total - gap_1h)
     return {
         "idle_rewrite_tokens_5m": gap,
         "idle_rewrite_tokens_5m_to_1h": gap_1h,
@@ -933,9 +988,21 @@ def idle_rewrites(turns: list, main_ie: float) -> dict:
     }
 
 
-def _drops(ctx: list) -> list:
-    """Indices of turns whose context fell by over half from a size of at least ADV["drop_floor"]: an observed compaction."""
-    return [k for k in range(1, len(ctx)) if ctx[k - 1] >= ADV["drop_floor"] and ctx[k] < ctx[k - 1] / 2]
+def _drops(turns: list) -> list:
+    """Indices of the turns right after a compaction: marked by its boundary line, or (transcripts without one) a context that fell
+    by over half from at least ADV["drop_floor"]. The fall alone misses most: a big fixed part (tools, skills) keeps the restart above half."""
+    ctx = [_ctx(t) for t in turns]
+    return [k for k, c in enumerate(ctx) if turns[k].get("compacted") or (k and ctx[k - 1] >= ADV["drop_floor"] and c < ctx[k - 1] / 2)]
+
+
+def best_window(restart: int) -> int:
+    """The auto-compact window that costs the main thread least when a session holds `restart` tokens right after a compaction:
+
+    2.5 x `restart`, rounded to 50K, at least AUTO_COMPACT_WINDOW, at most 1M (the setting's maximum; the model's own limit also caps it). A fit, not a
+    law: replaying 15 sessions of one machine (Dec 2026) it cost on average 2 to 6% more than the cheapest window tried (cache reads at 0.1 and
+    at 0.05 of the input price), a fixed 200K 32 to 77%. Not in it: answer quality at a larger context, pauses longer than the cache lifetime, and Haiku 5.5's higher price over LONG_PROMPT.
+    """
+    return min(1_000_000, max(AUTO_COMPACT_WINDOW, round(restart * 2.5 / 50_000) * 50_000))
 
 
 def _tool_class(name) -> str:
@@ -946,19 +1013,20 @@ def tool_results(entries: list, turns: list, ie: float, since=None, main: bool =
     """Tool results over TOOL_RESULT_MIN_CHARS by tool class (`by_tool`: bash = Bash/PowerShell, read, other = MCP and the rest) with a bounded carry estimate. Reads content LENGTH only, never the text.
 
     A result stays in the context every later turn until the next observed compaction (`_drops`) or the end, so a class's
-    `carry_ie_upper` = sum(chars / 4 x min(turns left, turns to next compaction) x CACHE_READ_MULT): an ESTIMATE (4 chars/token) and an
+    `carry_ie_upper` = sum(chars / 4 x `carried_price` of each turn left before the next compaction, `write_price` for the first if it wrote that much): an ESTIMATE (4 chars/token) and an
     UPPER BOUND (ignores that a result may be cleared sooner), never a bill. For `bash` only the part past the cap (chars - TOOL_RESULT_MIN_CHARS)
     counts, since that is all `bashOutputMaxChars` would remove; `read` and `other` count whole results and are information only (no setting
     caps them). Each class and the scope total are clamped to `ie`, the scope's own input-eq, so none can exceed what was spent;
     `clamped` says when that happened. A result whose tool_use id is unknown is `other`. `main=True` skips sidechain lines.
     """
     live = [t for t in turns if not t.get("iter") and t["timestamp"] and t.get("model") != "<synthetic>"]
-    stamps = [t["timestamp"] for t in live]
-    ctx = [t["input_tokens"] + t["cache_write_5m"] + t["cache_write_1h"] + t["cache_read"] for t in live]
-    drops = _drops(ctx)
+    stamps, drops = [t["timestamp"] for t in live], _drops(live)
     names = {b["id"]: b.get("name") for e in entries if e.get("type") == "assistant" for b in (e.get("message") or {}).get("content") or []
              if isinstance(b, dict) and b.get("type") == "tool_use" and isinstance(b.get("id"), str)}
     raw = {k: {"count": 0, "chars": 0, "carry": 0.0} for k in ("bash", "read", "other")}
+    read = [0.0]  # read[n] = what one token costs that the first n turns all hold
+    for t in live:
+        read.append(read[-1] + carried_price(t))
     for e in entries:
         if e.get("type") != "user" or (main and e.get("isSidechain")) or not isinstance(e.get("message"), dict):
             continue
@@ -973,30 +1041,49 @@ def tool_results(entries: list, turns: list, ie: float, since=None, main: bool =
                 continue
             k = _tool_class(names.get(b.get("tool_use_id")))
             pos = bisect.bisect_right(stamps, ts)
-            held = min(len(live) - pos, next((d for d in drops if d >= pos), len(live)) - pos)
+            i = bisect.bisect_left(drops, pos)
+            end = drops[i] if i < len(drops) else len(live)
             r = raw[k]
             r["count"], r["chars"] = r["count"] + 1, r["chars"] + n
-            r["carry"] += (n - TOOL_RESULT_MIN_CHARS if k == "bash" else n) / CHARS_PER_TOKEN * max(held, 0) * CACHE_READ_MULT
+            if pos < end:
+                t, tokens = live[pos], (n - TOOL_RESULT_MIN_CHARS if k == "bash" else n) / CHARS_PER_TOKEN
+                stored = t["cache_write_5m"] + t["cache_write_1h"] >= tokens  # the first turn that holds the result writes it to the cache
+                r["carry"] += tokens * ((write_price(t) if stored else carried_price(t)) + read[end] - read[pos + 1])
     total = sum(r["carry"] for r in raw.values())
     return {"count": sum(r["count"] for r in raw.values()), "chars": sum(r["chars"] for r in raw.values()),
             "carry_ie_upper": round(min(total, ie), 2), "clamped": total > ie or any(r["carry"] > ie for r in raw.values()),
             "by_tool": {k: {"count": r["count"], "chars": r["chars"], "carry_ie_upper": round(min(r["carry"], ie), 2)} for k, r in raw.items()}}
 
 
-def compact_saving(turns: list, main_ie: float, window: int = AUTO_COMPACT_WINDOW, restart: int = COMPACT_RESTART_TOKENS) -> dict:
+def compact_saving(turns: list, main_ie: float, window: int | None = None, restart: int | None = None, whole: list | None = None) -> dict:
     """Counterfactual: what compacting at `window` would have saved on the main thread. UPPER BOUND, not a bill.
 
     Replays each main turn's context (input + cache writes + cache read). The simulated context starts as the observed one, grows by
-    the observed per-turn delta, and drops to `restart` (an ASSUMPTION, see COMPACT_RESTART_TOKENS) whenever it passes `window`.
-    `saving_ie_upper` = sum(0.1 x (observed - simulated)) as cache reads - 1.25 x `restart` per simulated compaction. Skipped
-    (`skipped` set, saving 0) when the session already compacts (an observed context drop of over 50%) or never passes `window`.
+    the observed per-turn delta, and drops to `restart` whenever it passes `window`. `restart` defaults to the median context right after this
+    session's own compactions, or, when it has none, to its smallest context + COMPACT_SUMMARY_TOKENS (at most COMPACT_RESTART_MAX); `window` defaults to `best_window(restart)`.
+    `whole` = every turn of the file: it is asked when `turns` (a window, or a resumed session without its copied part) hold no compaction.
+    `saving_ie_upper` = sum(`carried_price` x (observed - simulated)) - `write_price` x `restart` per simulated compaction. Skipped
+    (`skipped` set, saving 0) when the session already compacts (`observed` compactions, see `_drops`; the `automatic` ones, not typed by hand, start at a median of `start_tokens` and
+    come `answers_between` answers apart), never passes `window`, or never compacted and never was at or below COMPACT_RESTART_MAX (TOO_FULL).
     Not modelled: quality lost to compaction, the summarizer call itself, or the cache write for the turn's own new tokens.
     """
-    ctx = [t["input_tokens"] + t["cache_write_5m"] + t["cache_write_1h"] + t["cache_read"]
-           for t in turns if not t.get("iter") and t["timestamp"] and t.get("model") != "<synthetic>"]
-    out = {"window": window, "restart_tokens": restart, "compactions": 0, "saving_ie_upper": 0.0,
-           "saving_share_of_main_ie": 0.0, "skipped": None}
-    if _drops(ctx):
+    real = lambda ts: [t for t in ts if not t.get("iter") and t["timestamp"] and t.get("model") != "<synthetic>"]  # noqa: E731
+    turns, full = real(turns), False
+    ctx, drops = [_ctx(t) for t in turns], _drops(turns)
+    own = [k for k in drops if k and turns[k].get("compacted") != "manual"]
+    med = lambda xs: round(statistics.median(xs)) if xs else None  # noqa: E731
+    if restart is None:
+        source = turns if drops else real(whole or turns)
+        sizes, cuts = [_ctx(t) for t in source], _drops(source)
+        full = not cuts and min(sizes, default=0) > COMPACT_RESTART_MAX
+        restart = med([sizes[k] for k in cuts]) if cuts else min(min(sizes, default=0) + COMPACT_SUMMARY_TOKENS, COMPACT_RESTART_MAX)
+    window = window or best_window(restart)
+    out = {"window": window, "restart_tokens": restart, "compactions": 0, "saving_ie_upper": 0.0, "saving_share_of_main_ie": 0.0, "skipped": None,
+           "observed": len(drops), "automatic": len(own), "start_tokens": med([ctx[k - 1] for k in own]),
+           "answers_between": med([b - a for a, b in zip(own, own[1:])])}
+    if full:
+        out["skipped"] = TOO_FULL
+    elif drops:
         out["skipped"] = "already compacts"
     elif max(ctx, default=0) <= window:
         out["skipped"] = "never passes window"
@@ -1005,14 +1092,14 @@ def compact_saving(turns: list, main_ie: float, window: int = AUTO_COMPACT_WINDO
         for i, c in enumerate(ctx):
             sim = c if i == 0 else max(sim + c - ctx[i - 1], min(c, restart))  # a partial drop can not take it below the restart size
             if sim > window:
-                sim, out["compactions"], saving = restart, out["compactions"] + 1, saving - CACHE_WRITE_5M_MULT * restart
-            saving += CACHE_READ_MULT * (c - sim)
+                sim, out["compactions"], saving = restart, out["compactions"] + 1, saving - write_price(turns[i]) * restart
+            saving += carried_price(turns[i]) * (c - sim)
         out["saving_ie_upper"] = round(saving, 2)
         out["saving_share_of_main_ie"] = round(saving / main_ie, 4) if main_ie else 0.0
     return out
 
 
-def _active_window(blk: dict, cur: dict, prior: list, now, limit) -> dict:
+def _active_window(blk: dict, cur: dict, prior: list, now, limit, window: int = AUTO_COMPACT_WINDOW) -> dict:
     """The live-window figures and advice for `burn_blocks` (see its docstring). `blk` is the raw window, `cur` its summary."""
     rem = (blk["end"] - now).total_seconds() / 60
     elapsed = (now - blk["first"]).total_seconds() / 60
@@ -1033,8 +1120,8 @@ def _active_window(blk: dict, cur: dict, prior: list, now, limit) -> dict:
         d = cur["driver"]
         pace = (f"on pace for {a['projected']} weighted by the reset in {a['remaining_min']} min"
                 + (f", over your {limit} limit (reached in ~{a['eta_min']} min)" if limit else f", {x}x the median of earlier windows"))
-        if not d["lane"] and cur["main_ctx_avg"] > AUTO_COMPACT_WINDOW:
-            fix = f"main context averages {cur['main_ctx_avg']} (over the {AUTO_COMPACT_WINDOW} window): /compact at a task boundary, or /clear and resume from a handoff note"
+        if not d["lane"] and cur["main_ctx_avg"] > window:
+            fix = f"main context averages {cur['main_ctx_avg']} (over the {window} window): /compact at a task boundary, or /clear and resume from a handoff note"
         elif d["lane"] and d["share"] >= BURN_DRIVER_SHARE:
             fix = f"lane '{d['who']}' drives {d['share'] * 100:.0f}%: trim or split it before the next dispatch"
         else:
@@ -1043,7 +1130,7 @@ def _active_window(blk: dict, cur: dict, prior: list, now, limit) -> dict:
     return a
 
 
-def burn_blocks(main_turns: list, lanes: list, now=None, limit=None) -> dict:
+def burn_blocks(main_turns: list, lanes: list, now=None, limit=None, window: int = AUTO_COMPACT_WINDOW) -> dict:
     """Spend per 5-hour window (UTC, opened at the first turn's hour) with burn rate and the window's top spender. Counts only; no text read.
 
     `lanes` is [(label, turns)]. Each block has `weighted` (input-eq + output, the tool's one measure), `burn_per_min` (weighted over the
@@ -1051,7 +1138,7 @@ def burn_blocks(main_turns: list, lanes: list, now=None, limit=None) -> dict:
     (main, or the costliest lane's label, with its share of the block). `peak` is the costliest block; `spike_x` is its weighted over the
     median of the others (None with fewer than 2 others). The window is MODELLED on the public tools: the account's real quota window may
     open elsewhere, so a block is a pace signal, not a limit. `advice` is set only for the peak block, from measured fields: main-driven with
-    average context over AUTO_COMPACT_WINDOW -> /compact or /clear + handoff; and, only when `spike_x` is at least BURN_SPIKE_X: one lane at
+    average context over `window` -> /compact or /clear + handoff; and, only when `spike_x` is at least BURN_SPIKE_X: one lane at
     BURN_DRIVER_SHARE or more -> split or trim it; no spender at BURN_DRIVER_SHARE with BURN_FANOUT_LANES+ lanes open at once ->
     dispatch fewer lanes per wave. `peak_lanes` counts lanes by their first-to-last turn inside the block only (idle lanes and lanes
     from other windows do not count).
@@ -1062,7 +1149,7 @@ def burn_blocks(main_turns: list, lanes: list, now=None, limit=None) -> dict:
     (projected over the median of the earlier windows, None with fewer than 2 earlier) and, only with a caller-supplied `limit` (weighted
     tokens per window; no public figure exists, so it is never guessed), `pct_limit` and `eta_min` to reach it at the current rate (0 once
     over). `advice` is set when the window is on pace past `limit`, or, with no limit, at BURN_SPIKE_X or more of the earlier median:
-    main-driven with context over AUTO_COMPACT_WINDOW -> /compact or /clear + handoff; one spender at BURN_DRIVER_SHARE or more in a lane ->
+    main-driven with context over `window` (the report passes the one that fits this session, see `best_window`) -> /compact or /clear + handoff; one spender at BURN_DRIVER_SHARE or more in a lane ->
     trim it; otherwise pause lanes and move routine turns to a cheaper tier until the reset.
     """
     live = lambda ts: [t for t in ts if t["timestamp"] and t.get("model") != "<synthetic>"]  # noqa: E731
@@ -1092,7 +1179,7 @@ def burn_blocks(main_turns: list, lanes: list, now=None, limit=None) -> dict:
     res = {"window_s": BLOCK_S, "blocks": out, "peak": None, "spike_x": None, "advice": None, "active": None}
     now = now or datetime.now(timezone.utc)
     if blocks and blocks[-1]["first"] <= now < blocks[-1]["end"]:
-        res["active"] = _active_window(blocks[-1], out[-1], [b["weighted"] for b in out[:-1]], now, limit)
+        res["active"] = _active_window(blocks[-1], out[-1], [b["weighted"] for b in out[:-1]], now, limit, window)
     if out:
         pk = res["peak"] = max(out, key=lambda b: b["weighted"])
         rest = sorted(b["weighted"] for b in out if b is not pk)
@@ -1104,9 +1191,9 @@ def burn_blocks(main_turns: list, lanes: list, now=None, limit=None) -> dict:
                 res["advice"] = (f"peak block {pk['start']}: {pk['lane_share'] * 100:.0f}% of it came from lanes, up to {pk['peak_lanes']} open at once "
                                  f"(burn {pk['burn_per_min']} weighted/min, largest spender only {d['share'] * 100:.0f}%): dispatch fewer lanes per wave "
                                  "and check your quota before the next wave")
-        elif not d["lane"] and pk["main_ctx_avg"] > AUTO_COMPACT_WINDOW:
+        elif not d["lane"] and pk["main_ctx_avg"] > window:
             res["advice"] = (f"peak block {pk['start']}: main thread drove {d['share'] * 100:.0f}% at {pk['burn_per_min']} weighted/min with average context "
-                             f"{pk['main_ctx_avg']} (over the {AUTO_COMPACT_WINDOW} window): run /compact at a task boundary, or /clear and resume from a handoff note")
+                             f"{pk['main_ctx_avg']} (over the {window} window): run /compact at a task boundary, or /clear and resume from a handoff note")
         elif d["lane"] and spike:
             res["advice"] = (f"peak block {pk['start']}: lane '{d['who']}' alone drove {d['share'] * 100:.0f}% ({pk['peak_lanes']} lanes open at once, "
                              f"{pk['lane_share'] * 100:.0f}% of the block from lanes): split or trim that lane before the next dispatch")
@@ -1129,6 +1216,41 @@ def tier_split(main_by_model: dict, sub_by_model: dict, rates) -> dict:
     return {"main": rows(main_by_model), "subagents": rows(sub_by_model),
             "main_share_of_total_ie": round(main_ie / total, 4) if total else 0.0,
             "main_top_tier_share_of_total_ie": round(top / total, 4) if total else 0.0}
+
+
+MID_TIER = "sonnet"  # the price rows that count as the middle model the main-tier advice recommends
+
+
+def mid_tier_saving(top_by_model: dict, rates) -> dict | None:
+    """What the given top-tier {model: totals} would have cost less on a middle model, token kind by token kind, at `rates`.
+
+    Returns {"low", "high" (USD), "low_model", "high_model"}: the dearest and the cheapest middle-model row bound the
+    range. None (never a guess) without top-tier usage, with any of those models unpriced, without a middle-model row,
+    or when the dearest one would not save anything. Same token counts assumed; quality is not measured.
+    """
+    usd, miss = price(top_by_model, rates, None)
+    mids = [m for m in rates or {} if MID_TIER in m]
+    if not top_by_model or miss or usd is None or not mids:
+        return None
+    cost = {m: sum(price({m: t}, rates, None)[0] for t in top_by_model.values()) for m in mids}
+    dear, cheap = max(mids, key=cost.get), min(mids, key=cost.get)
+    if usd <= cost[dear]:
+        return None
+    return {"low": round(usd - cost[dear], 4), "high": round(usd - cost[cheap], 4), "low_model": dear, "high_model": cheap}
+
+
+def mid_tier_text(s: dict, rates_label: str) -> str:
+    """One sentence for a `mid_tier_saving` result; `rates_label` is the report's `rates` value."""
+    one = s["low_model"] == s["high_model"]
+    amount = _usd(s["low"]) if s["low"] == s["high"] else f"{_usd(s['low'])} to {_usd(s['high'])}"
+    models = s["low_model"] if one else f"a middle model ({s['low_model']} to {s['high_model']})"
+    at = "at the --rates prices" if rates_label == "--rates file" else "at list price"
+    return f"estimated saving {amount} if the same work had run on {models} with the same token counts, {at}; not measured for quality"
+
+
+def _top_turns_by_model(turns: list) -> dict:
+    """{model: totals} of the top-tier turns, leaving out `iterations[]` consults (moving the session would not move them)."""
+    return model_stats([t for t in turns if not t.get("iter") and any(k in (t.get("model") or "") for k in TOP_TIER)])[2]
 
 
 # A trim lever compares a realistic saving, not the file's whole cost: trimming or splitting an instruction file rarely removes more than
@@ -1169,23 +1291,30 @@ def instruction_candidates(project) -> list:
     return rows
 
 
+def _start_ie(lane: dict, tokens: float) -> float:
+    """Upper bound on what `tokens` of a lane's start (at most all of it) cost it: 1.25 as far as its first turn can have written them (5m writes assumed), `carried_price` in each
+    later turn (`start_carry`). The rest of them the first turn read from a cache that was already there (`startup_cache_read`), so they cost a read there too."""
+    tokens = min(tokens, lane["startup_tokens"])  # a file estimated larger than the start was not all loaded
+    read = max(tokens - lane["startup_tokens"] + lane.get("startup_cache_read", 0), 0)
+    return CACHE_WRITE_5M_MULT * (tokens - read) + read_price(lane.get("model")) * read + lane.get("start_carry", 0) * tokens
+
+
 def startup_files(project, subagents: list, session_ie: float) -> list:
     """Price each auto-loaded instruction file across lanes, largest first (empty when `project` is None or no lane ran).
 
     Size = file bytes / 4 (an ESTIMATE; bytes stand in for chars, no content is read). Upper bound on input-eq the file contributes =
-    tokens x (1.25 per lane start + 0.1 per later lane turn), summed over lanes. Missing files are skipped. `if_loaded` marks files a
+    `_start_ie`, summed over lanes. Missing files are skipped. `if_loaded` marks files a
     lane may not load (AGENTS.md, project memory); the user-level file is read from CLAUDE_CONFIG_DIR or ~/.claude.
     """
     if project is None or not subagents:  # build_report also passes None under --since: lane starts fall before the window
         return []
-    weight = CACHE_WRITE_5M_MULT * len(subagents) + CACHE_READ_MULT * sum(max(s["turns"] - 1, 0) for s in subagents)
     rows, seen = [], set()
     for label, path, maybe in instruction_candidates(project):
         if not os.path.isfile(path) or os.path.realpath(path) in seen:
             continue
         seen.add(os.path.realpath(path))
         tokens = est_tokens(os.path.getsize(path))
-        ie = round(tokens * weight, 2)
+        ie = round(sum(_start_ie(s, tokens) for s in subagents), 2)
         rows.append({"file": label, "tokens_est": tokens, "ie_upper": ie, "if_loaded": maybe,
                      "share_of_session_ie": round(ie / session_ie, 4) if session_ie else 0.0})
     return sorted(rows, key=lambda r: -r["ie_upper"])
@@ -1195,15 +1324,15 @@ def startup_remainder(subagents: list, files: list):
     """Measured lane startup minus the instruction-file estimate: the part file trimming cannot reach (None when no lane ran).
 
     Per lane = max(startup_tokens - sum of file tokens_est, 0), so it is a lower bound when an "if loaded" file was not loaded. It is
-    the system prompt, tool/MCP definitions, skill listing and brief together; no split inside it is attempted. Input-eq uses the
-    same weights as `startup_files` (1.25 at the start + 0.1 per later turn); shares are of lane startup tokens and lane input-eq.
+    the system prompt, tool/MCP definitions, skill listing and brief together; no split inside it is attempted. Input-eq is the whole
+    start less the files (`_start_ie` of both), so the two add up to the start; shares are of lane startup tokens and lane input-eq.
     """
     if not subagents:
         return None
-    ftok, w = sum(f["tokens_est"] for f in files), lambda s: CACHE_WRITE_5M_MULT + CACHE_READ_MULT * max(s["turns"] - 1, 0)
+    ftok = sum(f["tokens_est"] for f in files)
     rem = sum(max(s["startup_tokens"] - ftok, 0) for s in subagents)
     start = sum(s["startup_tokens"] for s in subagents)
-    ie, lane_ie = sum(max(s["startup_tokens"] - ftok, 0) * w(s) for s in subagents), sum(s["input_equivalent"] for s in subagents)
+    ie, lane_ie = sum(_start_ie(s, s["startup_tokens"]) - _start_ie(s, ftok) for s in subagents), sum(s["input_equivalent"] for s in subagents)
     return {"label": "system prompt, tool/MCP definitions, skill listing, brief", "tokens": rem, "ie_upper": round(ie, 2),
             "share_of_startup": round(rem / start, 4) if start else 0.0, "share_of_lane_ie": round(ie / lane_ie, 4) if lane_ie else 0.0}
 
@@ -1225,6 +1354,9 @@ def build_report(session_path: str, since, top: int = 5, rates=None, cap: int = 
     `max_keep` (bytes) switches to the lean, streamed read (`read_report_entries`), which keeps at most about that much and
     raises OverCap beyond it; `seen` may then be partly filled, so pass a copy. None parses every line, as before.
     """
+    _user_rates.clear()
+    _user_rates.update({} if rates is DEFAULT_RATES else rates or {})
+    read_price.cache_clear()
     room = None if max_keep is None else [max_keep]
     main_entries = list(read_jsonl(session_path)) if room is None else read_report_entries(session_path, since, room)[0]
     all_main = extract_turns(main_entries, main=True, seen=seen)
@@ -1259,14 +1391,17 @@ def build_report(session_path: str, since, top: int = 5, rates=None, cap: int = 
     for s in subagents:
         s["cost_usd"], s["unpriced_models"] = price(s["by_model"], rates)
 
-    mt, lane_trs = tool_results(main_entries, main_turns, main_totals["input_equivalent"], since, main=True), [s["tool_results"] for s in subagents]
+    # the savings and what they are a share of: cache reads at each model's own price; everything else stays at CACHE_READ_MULT
+    own_main, own_lanes = own_ie(main_totals["input_equivalent"], main_turns), [{**s, "input_equivalent": s["own_ie"]} for s in subagents]
+    session_ie = own_main + sum(s["own_ie"] for s in subagents)
+    mt, lane_trs = tool_results(main_entries, main_turns, own_main, since, main=True), [s["tool_results"] for s in subagents]
     sum_tr = lambda xs: {**{k: sum(x[k] for x in xs) for k in ("count", "chars", "carry_ie_upper")}, "clamped": any(x["clamped"] for x in xs),  # noqa: E731
                          "by_tool": {c: {k: sum(x["by_tool"][c][k] for x in xs) for k in ("count", "chars", "carry_ie_upper")} for c in ("bash", "read", "other")}}
     all_tr, lanes_tr = sum_tr([mt, *lane_trs]), sum_tr(lane_trs)
-    session_ie = main_totals["input_equivalent"] + sub_input_eq
     pct_ie = lambda v: round(v / session_ie, 4) if session_ie else 0.0  # noqa: E731
     requested, project = project is not None, None if since else project  # a windowed lane's first turn is not its start, so start weights and startup would be wrong
-    sf = startup_files(project, subagents, main_totals["input_equivalent"] + sub_input_eq)
+    sf = startup_files(project, subagents, session_ie)
+    compact = compact_saving(main_turns, own_main, whole=all_main)
     report = {
         "session": session_path,
         "since": since.isoformat() if since else None,
@@ -1278,16 +1413,18 @@ def build_report(session_path: str, since, top: int = 5, rates=None, cap: int = 
         "main_models": main_models,
         "main_by_model": main_by_model,
         "subagents_by_model": sub_by_model,
-        "tier_split": tier_split(main_by_model, sub_by_model, rates),
-        "idle_rewrites": idle_rewrites(main_turns, main_totals["input_equivalent"]),
-        "auto_compact": compact_saving(main_turns, main_totals["input_equivalent"]),
-        "burn_blocks": burn_blocks(main_turns, [(s["label"], s.pop("_turns")) for s in subagents], now, limit),
+        "tier_split": {**tier_split(main_by_model, sub_by_model, rates),
+                       "main_mid_tier_saving": mid_tier_saving(_top_turns_by_model(main_turns), rates)},
+        "own_ie": round(session_ie, 2),
+        "idle_rewrites": idle_rewrites(main_turns, own_main),
+        "auto_compact": compact,
+        "burn_blocks": burn_blocks(main_turns, [(s["label"], s.pop("_turns")) for s in subagents], now, limit, compact["window"]),
         "tool_results": {**all_tr, "main": mt, "lanes": lanes_tr, "share_of_session_ie": pct_ie(all_tr["carry_ie_upper"]),
                          "bash_share_of_session_ie": pct_ie(all_tr["by_tool"]["bash"]["carry_ie_upper"])},
-        "lane_tail": lane_tail(subagents, cap, shipped_lane_cap()),
+        "lane_tail": lane_tail(own_lanes, cap, shipped_lane_cap()),
         "startup_files_skipped": "--since" if since and requested else None,
         "startup_files": sf,
-        "startup_remainder": None if project is None else startup_remainder(subagents, sf),
+        "startup_remainder": None if project is None else startup_remainder(own_lanes, sf),
         "rates": None if rates is None else f"default as of {RATES_DATE}" if rates is DEFAULT_RATES else "--rates file",
         "cost_usd": None if rates is None else {
             "main": cost["main"][0], "main_unpriced": cost["main"][1],
@@ -1474,12 +1611,12 @@ def lever_ranking(report: dict) -> list:
 
     Reuses `idle_rewrites` (1h pin), `auto_compact`, `lane_tail` (shipped cap, else reference cap), `tool_results` (Bash/PowerShell output
     past the cap) and `startup_files` figures; the one new arithmetic is the startup-trim row (top file `ie_upper` x TRIM_FRACTION). Each row is an UPPER BOUND, not a bill, and carries `estimate` (true where the saving is
-    estimated: the tool-result and startup-trim rows), with `share_of_session_ie` = saving / (main + lane input-eq). The orchestrator-tier lever has no computed
-    saving, so it lists after the ranked ones with `saving_usd` None (rendered UNPRICED), never zero. Orchestration-share and
+    estimated: the tool-result and startup-trim rows, and the orchestrator-tier row when it has a dollar figure), with `share_of_session_ie` = saving / `own_ie` (main + lanes). The orchestrator-tier lever saves
+    dollars, not input-eq, so it lists after the ranked ones; its `saving_usd` is `mid_tier_saving`'s range, or None (rendered UNPRICED), never zero. Orchestration-share and
     fresh-session levers compute no number and are absent. Empty list when nothing fires.
     """
     i, lt, ts = report["idle_rewrites"], report["lane_tail"], report["tier_split"]
-    session_ie = report["main"]["input_equivalent"] + report["subagents_totals"]["input_equivalent"]
+    session_ie = report["own_ie"]
     rows, m = [], _muted(report)
     if _pin_fires(i) and "pin" not in m:
         rows.append(("pin main cache to 1h", i["idle_rewrite_saving_ie_upper"]))
@@ -1497,7 +1634,8 @@ def lever_ranking(report: dict) -> list:
             "estimate": n.startswith("trim ") or n == TOOL_LEVER}
            for n, v in sorted(rows, key=lambda r: -r[1])]
     if ts["main_top_tier_share_of_total_ie"] > MAIN_TIER_LEVER_SHARE:
-        out.append({"lever": "orchestrator tier", "saving_ie": None, "share_of_session_ie": None, "saving_usd": None, "estimate": False})
+        out.append({"lever": "orchestrator tier", "saving_ie": None, "share_of_session_ie": None, "saving_usd": ts.get("main_mid_tier_saving"),
+                    "estimate": ts.get("main_mid_tier_saving") is not None})
     return out
 
 
@@ -1527,8 +1665,8 @@ def _gap_tier_lines(report: dict) -> list:
                    "agentic-delivery host-enforcement.md, 'Cache lifetime is the sibling spend control'")
     ac = report["auto_compact"]
     if _compact_fires(ac) and "compact" not in m:
-        out.append(f"Lever: auto-compact the main thread at {ac['window']} tokens (`/autocompact {ac['window'] // 1000}k`, `autoCompactWindow` or CLAUDE_CODE_AUTO_COMPACT_WINDOW): {ac['compactions']} simulated compaction{'' if ac['compactions'] == 1 else 's'} dropping to an assumed "
-                   f"{ac['restart_tokens']} tokens; at most {ac['saving_ie_upper']} input-eq = {ac['saving_share_of_main_ie'] * 100:.1f}% of main input-eq "
+        out.append(f"Lever: auto-compact the main thread at {ac['window']} tokens (`/autocompact {ac['window'] // 1000}k`, `autoCompactWindow` or CLAUDE_CODE_AUTO_COMPACT_WINDOW): {ac['compactions']} simulated compaction{'' if ac['compactions'] == 1 else 's'} dropping to about "
+                   f"{ac['restart_tokens']} tokens (an estimate: its smallest context + {COMPACT_SUMMARY_TOKENS} for the summary, at most {COMPACT_RESTART_MAX}); at most {ac['saving_ie_upper']} input-eq = {ac['saving_share_of_main_ie'] * 100:.1f}% of main input-eq "
                    "(upper bound; quality lost to compaction is not modelled)")
     shipped = lt["shipped_cap"]
     if _tail_fires(lt) and "tail" not in m:
@@ -1548,7 +1686,7 @@ def _gap_tier_lines(report: dict) -> list:
         out.append("Startup files not priced under --since: a windowed lane's first turn is not its start, so start weights would be wrong")
     if sr:
         out.append(f"Startup remainder ({sr['label']}; estimate = measured lane startup minus the file estimate; tokens are a lower bound "
-                   f"if an 'if loaded' file was not loaded; input-eq uses cache-write weights): "
+                   f"if an 'if loaded' file was not loaded; input-eq counts what the first turn wrote at the cache-write price): "
                    f"{pct(sr['share_of_startup'])} of lane startup, {pct(sr['share_of_lane_ie'])} of lane input-eq")
         if sr["share_of_startup"] > 0.5 and sr["share_of_lane_ie"] >= REMAINDER_LEVER_SHARE:
             out.append("Lever: the remainder dominates lane startup, so trimming files saves little; cut it with the MCP-unused / tool-search advice "
@@ -1566,16 +1704,19 @@ def _gap_tier_lines(report: dict) -> list:
             out.append(f"Large non-Bash, non-Read results ({bt['other']['count']}, {bt['other']['chars']} chars): check MCP output size (`MAX_MCP_OUTPUT_TOKENS`); `bashOutputMaxChars` does not cap them")
     if _tool_fires(report) and "tooloutput" not in m:
         out.append("Lever: cap Bash output (`bashOutputMaxChars`, start at 10000; docs/token-cost-tips.md tip 2): the Bash carry above counts only the part past "
-                   "the cap and is an ESTIMATE (4 chars/token x turns resent until compaction x 0.1 cache-read weight, clamped to input-eq)")
+                   "the cap and is an ESTIMATE (4 chars/token x turns resent until compaction x the model's cache-read price, or its write price in the turn that stores it and after a pause; clamped to input-eq)")
     if ts["main_top_tier_share_of_total_ie"] > MAIN_TIER_LEVER_SHARE:
         out.append(f"Lever: orchestrator tier: main on a top-tier model carries {pct(ts['main_top_tier_share_of_total_ie'])} of all input-eq; "
                    "default main to a mid tier and escalate for a named hard step (model-tiering.md, 'Route delivery lanes by work type and stage')")
     rank = report["lever_ranking"]
     if rank:
-        out.append("Top levers (est. upper-bound saving, not a bill; share = of main + lane input-eq):")
+        out.append("Top levers (est. upper-bound saving, not a bill; each alone, so do not add them; "
+                   f"share = of main + lane input-eq, {report['own_ie']:.0f} here; "
+                   f"cache reads count at the model's own price ({CACHE_READ_MULT} where none is known), in totals, --limit and the baseline at {CACHE_READ_MULT}):")
         for n, r in enumerate(rank, 1):
             out.append(f"  {n}. {r['lever']}: " + (f"at most {r['saving_ie']} input-eq = {pct(r['share_of_session_ie'])}{' (estimate)' if r.get('estimate') and '(estimate' not in r['lever'] else ''}" if r["saving_ie"] is not None
-                       else "saving " + _usd(r["saving_usd"]) + " (dollar-only, listed after ranked levers)"))
+                       else (mid_tier_text(r["saving_usd"], report["rates"]) if r["saving_usd"] else "saving UNPRICED")
+                       + " (dollar-only, listed after ranked levers)"))
     return out
 
 
@@ -1685,7 +1826,7 @@ TIPS = "docs/token-cost-tips.md"
 TOP_TIER = ("opus", "fable")
 # Starting values, not claims about what a session should cost: tune from --json. Rules read only usage fields,
 # model ids, tool NAMES, timestamps and settings keys; never message or tool-result text.
-ADV = {"drops": 2, "drop_floor": 100_000, "jump": 30_000, "jumps": 3, "cache_turns": 10, "switches": 2,
+ADV = {"drops": 2, "compact_answers": 20, "drop_floor": 100_000, "jump": 30_000, "jumps": 3, "cache_turns": 10, "switches": 2,
        "mech_out_per_call": 100, "short_calls": 3, "short_lanes": 5, "mcp_unused": 2,
        "main_top_share": 0.5, "main_top_usd": 20.0,
        "resumes": 2, "busts": 2, "bust_gap_s": 150, "bust_read": 0.05, "effort_turns": 10, "effort_out_turn": 1500, "effort_out_share": 0.30}
@@ -1752,10 +1893,20 @@ def _r_ctx_drops(f):
 
 
 def _r_ctx_window(f):
-    peak = max(f["ctx"], default=0)
-    if peak > CONTEXT_HANDOFF_THRESHOLD and not f["isset"]("autoCompactWindow", "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+    peak = max(f["ctx"], default=0)  # silent when `compact_saving` says that a window would have cost this session more
+    if peak > CONTEXT_HANDOFF_THRESHOLD and f["compact"]["saving_ie_upper"] >= 0 and not f["isset"]("autoCompactWindow", "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
                                                            "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"):
         return f"peak main context {peak} tokens and no auto-compact window set", (None, [])
+
+
+def _r_compact_window(f):
+    c = f["compact"]
+    # only compactions that the window started, soon after each other (the saving shrinks with the distance and is gone at about 40 answers),
+    # that leave more than half, and a clearly larger window: a smaller step is not worth it
+    if (c["automatic"] > ADV["drops"] and c["answers_between"] <= ADV["compact_answers"] and c["restart_tokens"] * 2 > c["start_tokens"]
+            and c["window"] - COMPACT_EARLY > c["start_tokens"] * 4 / 3):
+        return (f"{c['automatic']} automatic compactions, {c['answers_between']} answers apart (median): each starts at about {c['start_tokens']} tokens "
+                f"and leaves {c['restart_tokens']}"), (None, [])
 
 
 def _cache(f):
@@ -1831,14 +1982,17 @@ def _r_main_tier(f):
     # Decided from the main's measured per-model usage, not from the model setting (it may name the top tier itself).
     if f["share"] <= ORCHESTRATION_FLAG_THRESHOLD:
         return None
-    top = model_stats([t for t in f["turns"] if any(k in (t.get("model") or "") for k in TOP_TIER)])[2]
+    top = _top_turns_by_model(f["turns"])
     usd, miss = _stake(top, f["rates"])
     total, _ = _stake(model_stats(f["turns"])[2], f["rates"])
     # Unpriced top-tier or total spend: no share can be computed, stay silent (never guess).
     if usd is None or miss or not total or usd < ADV["main_top_usd"] or usd / total < ADV["main_top_share"]:
         return None
+    saving = mid_tier_saving(top, f["rates"])
+    label = None if f["rates"] is DEFAULT_RATES else "--rates file"
     return (f"main-session turns on a top tier carry {usd / total:.0%} of the priced spend of this session's main turns; "
-            f"orchestration share {f['share']:.0%}", (usd, miss))
+            f"orchestration share {f['share']:.0%}; "
+            + (mid_tier_text(saving, label) if saving else "saving not stated: the price table has no cheaper middle model"), (usd, miss))
 
 
 def _ctx(t: dict) -> int:
@@ -1926,7 +2080,11 @@ ADVICE_RULES = [
      TIPS + " tip 8"),
     ("ctx-drops", _r_ctx_drops, "If these were auto-compactions mid-task, run /compact yourself at natural breaks and /clear between unrelated tasks; drops you triggered that way need no change.",
      TIPS + " tip 11"),
-    ("ctx-window", _r_ctx_window, "Run /autocompact 200k (or set autoCompactWindow) so a long session compacts before it gets expensive; /context shows what fills it.",
+    ("ctx-window", _r_ctx_window, lambda f: "Run /compact once at a natural break, then this report again (without --since): it measures what stays and names a window that fits; /context shows what fills it."
+     if f["compact"].get("skipped") == TOO_FULL else f"Run /autocompact {f['compact']['window'] // 1000}k (or set autoCompactWindow) so a long session compacts before it gets expensive; /context shows what fills it.",
+     TIPS + " tip 11"),
+    ("compact-window", _r_compact_window, lambda f: f"The window is small for what stays after each compaction. Cut the fixed part first (`context_audit.py`, unused MCP servers in /mcp), "
+     f"or run /autocompact {f['compact']['window'] // 1000}k (autoCompactWindow in a settings file holds for every session that reads it). It has no effect beyond your model's own context; a larger context can lower answer quality and costs more after long pauses, so compare a day of work (this report with --since; without it the old compactions still count).",
      TIPS + " tip 11"),
     ("idle-resume", _r_idle_resume, "Before stepping away for over an hour, run /compact while the cache is warm (after the gap the summary request reprocesses the full history uncached), or /clear when the next task is unrelated (/rename first, /resume to return).",
      TIPS + " tip 11"),
@@ -1955,7 +2113,7 @@ def advise(report: dict, since, rates, project: str = ".") -> dict:
     cfg, env, mcp, bad = load_settings(project)
     f = {"turns": turns, "rates": rates, "cfg": cfg, "env": env, "mcp": mcp, "bad": bad,
          "ctx": [t["input_tokens"] + t["cache_write_5m"] + t["cache_write_1h"] + t["cache_read"] for t in turns],
-         "share": report["orchestration_share"], "lanes": report["all_subagents"], "used": _mcp_servers_used(report["session"]),
+         "share": report["orchestration_share"], "compact": report["auto_compact"], "lanes": report["all_subagents"], "used": _mcp_servers_used(report["session"]),
          "isset": lambda *names: bool(bad) or any(n in cfg or n in env for n in names)}
     fired = []
     for i, (rid, check, rec, doc) in enumerate(ADVICE_RULES):
@@ -1985,7 +2143,7 @@ def fix_plan(report: dict, f: dict) -> dict:
     if _pin_fires(report["idle_rewrites"]) and not f["isset"](*LEVER_KEYS["pin"]):
         p["promptCacheTtl"] = "1h"
     ac = report["auto_compact"]
-    if _compact_fires(ac) and not f["isset"](*LEVER_KEYS["compact"]):
+    if (_compact_fires(ac) or _r_ctx_window(f)) and ac.get("skipped") != TOO_FULL and not f["isset"](*LEVER_KEYS["compact"]):
         p["autoCompactWindow"] = ac["window"]
     if _r_tool_out(f) and not f["isset"]("bashOutputMaxChars", "BASH_MAX_OUTPUT_LENGTH"):
         p["bashOutputMaxChars"] = BASH_OUTPUT_START
@@ -2428,7 +2586,7 @@ def session_levers(turns: list) -> tuple:
     over = next((k for k, c in enumerate(ctx) if c >= AUTO_COMPACT_WINDOW), None)
     if over is not None:
         hit.append("compact")
-        done += ["compact"] * any(k > over for k in _drops(ctx))
+        done += ["compact"] * any(k > over for k in _drops(turns))
     top = next((k for k, m in enumerate(models) if is_top(m)), None)
     if top is not None:
         hit.append("downshift")
@@ -2884,7 +3042,7 @@ def _selftest() -> int:
         expected = [
             "BREACH orchestrator max_orchestration_share=0.3951 > 0.2 -> compact orchestrator",
             "BREACH lane=agent-thin min_tool_calls=1 < 5 -> batch tasks",
-            "BREACH lane=agent-thin max_startup_tokens=60000 > 50000 -> trim brief",
+            "BREACH lane=agent-thin max_startup_tokens=60000 > 50000 -> trim brief or tools",
             "BREACH lane=agent-wide max_tool_calls=6 > 5 -> split lane",
             "BREACH lane=agent-wide max_input_equivalent=3001000 > 3000000 -> cap reads",
         ]

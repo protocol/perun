@@ -9,7 +9,8 @@ Checks (see references/work-tracking.md):
 
 Usage: tracker_check.py [--key ACME] [--project ID] [--days 14] [--stale-days 14] [--json]
 Env: TRACKER_KEY, TRACKER_PROJECT (flag defaults), LINEAR_API_KEY (read-only, never printed), LINEAR_API_URL.
-Fail-open: a missing gh or key prints a "not checked" line and exits 0; findings never change the exit code.
+Fail-open: a missing gh or key prints a "not checked" line and exits 0; findings never change the exit code. With anything not
+checked, an empty result reads "no findings in what was checked".
 Side effects: none (reads only; gh gets </dev/null).
 """
 import argparse
@@ -123,7 +124,7 @@ def main(argv=None):
         for n in res["not_checked"]:
             print("NOT CHECKED: " + n)
         if not res["findings"]:
-            print("tracker_check: no findings")
+            print("tracker_check: no findings" + (" in what was checked" if res["not_checked"] else ""))
     return 0
 
 

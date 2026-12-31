@@ -43,6 +43,10 @@ import re
 import sys
 import warnings
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # `python3 -I` leaves the script folder out
+from dep_risk import redact  # noqa: E402
+
 AGENT_USES = re.compile(r"uses:\s*['\"]?(anthropics/claude-code(-base)?-action|anthropics/claude-code-security-review|openai/codex-action|"
                         r"google-github-actions/run-gemini-cli|github/copilot[\w./-]*)", re.I)
 AGENT_RUN = re.compile(r"\b(claude(-code)?\s+(?:[^\n]*?\s)?(-p|--print)\b|codex\s+(?:[^\n]*?\s)?exec\b|gemini\s+(?:[^\n]*?\s)?(-p|--prompt)\b|copilot\s+(?:[^\n]*?\s)?(-p|--prompt)\b)")
@@ -132,14 +136,14 @@ def scan(path, text):
             m = UNTRUSTED.search(lines[i])
             if m and live(i) and (i, "u") not in seen:
                 seen.add((i, "u"))
-                rows.append((path, i + 1, "agent-untrusted-input", f"outsider-written text `{m.group(0)[:60]}` reaches an AI-agent step; {reach}. "
+                rows.append((path, i + 1, "agent-untrusted-input", f"outsider-written text `{redact(m.group(0))[:60]}` reaches an AI-agent step; {reach}. "
                              "Pass it as data (file or env) the prompt names, never inline, and cut the token and secrets to what the agent needs"))
 
         def broad(i, what):
             if (i, "b") in seen:
                 return
             seen.add((i, "b"))
-            rows.append((path, i + 1, "agent-broad-tools", f"agent step uses `{what[:50]}`: sandbox or approval off, or an unrestricted tool or trigger; {reach}. "
+            rows.append((path, i + 1, "agent-broad-tools", f"agent step uses `{redact(what)[:50]}`: sandbox or approval off, or an unrestricted tool or trigger; {reach}. "
                          "Allow named tools only and keep the trigger to repo writers"))
 
         for a, b in agents:
@@ -586,8 +590,15 @@ def check(path, relevant=False):
 def main():
     relevant = "--relevant" in sys.argv[1:]
     seen = set()
-    for path in (p.rstrip("\n") for p in sys.stdin if p.strip()):
+    paths = [p.rstrip("\n") for p in sys.stdin if p.strip()]
+    if not paths:
+        print("nothing checked: no paths on stdin", file=sys.stderr)
+        return 2
+    matched = 0
+    for path in paths:
         rows = check(path, relevant)
+        unit = path[:-6] + ".service" if path.endswith(".timer") else path  # check() reads a timer's service
+        matched += bool(rows) or candidate(unit if os.path.exists(unit) else path)
         if relevant:
             if rows:
                 print(path, flush=True)
@@ -596,7 +607,10 @@ def main():
             if r not in seen:  # a timer and its service name the same file
                 seen.add(r)
                 print("\t".join(map(str, r)), flush=True)
+    if not matched:
+        print("not applicable: 0 of %d files" % len(paths), file=sys.stderr)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

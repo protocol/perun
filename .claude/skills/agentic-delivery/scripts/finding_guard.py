@@ -45,7 +45,7 @@ API_FLAGS = ("-f", "-F", "--field", "--raw-field", "--input")
 
 
 WRAP = ("env", "command", "xargs", "sudo", "nohup", "time")
-HEREDOC = re.compile(r"(<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n).*?\n[ \t]*\2[ \t]*(?=\n|$)", re.S)
+HEREDOC = re.compile(r"(<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n).*?(?:(?<=\n)|\n)[ \t]*\2[ \t]*(?=\n|$)", re.S)
 FALLBACK = re.compile(r"(?:^|[;&|(\n])\s*(?:\w+=\S*\s+|env\s+|command\s+|xargs\s+|sudo\s+|nohup\s+|time\s+)*"
                       r"gh\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*issue\s+create\b")
 

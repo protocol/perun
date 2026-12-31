@@ -1393,6 +1393,11 @@ jobs:
         else:
             if empty_findings != []:
                 failures.append(f"root-without-workflows-dir: expected [], got {empty_findings}")
+        with contextlib.redirect_stderr(io.StringIO()):
+            rc = main([empty_root])
+        if rc != ERROR:
+            failures.append(f"root-with-no-files: main() exit {rc}, want {ERROR}")
+        open(os.path.join(empty_root, "README.md"), "w").close()
         with contextlib.redirect_stdout(io.StringIO()):
             rc = main([empty_root])
         if rc != OK:
@@ -1486,8 +1491,17 @@ def main(argv: list[str] | None = None) -> int:
         if not advisory:
             blocking += 1
 
-    if not findings:
+    if not findings and load_workflows(args.root):
         print("ci_cost_lint: ok (no findings)")
+    elif not findings:
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from file_count import file_count
+        every = file_count(args.root)
+        if not every:
+            print(f"nothing checked: no files in {args.root}", file=sys.stderr)
+            return ERROR
+        print(f"not applicable: 0 of {every} files")
 
     if args.advise:
         import ci_cost_advisor  # sibling: prices what this lint flags, reusing this module's parser

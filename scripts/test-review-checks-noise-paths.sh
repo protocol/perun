@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # review_checks.sh --full keeps semgrep, bandit and ruff-security off whole files under mocks/, fixtures/, e2e/, __mocks__/ and testdata/ (REVIEW_NOISE_RE replaces the ERE,
-# empty turns it off) and reports each skipped file as a not-checked row; a diff review never skips a file. bandit/ruff-security run without B404/S404 only. Stub tools log argv; hermetic.
+# empty turns it off) and names each skipped folder in a not-checked row; a diff review never skips a file. bandit/ruff-security run without B404/S404 only. Stub tools log argv; hermetic.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RC="$ROOT/.claude/skills/deep-code-review/scripts/review_checks.sh"
@@ -36,7 +36,7 @@ r=0; for f in $KEEP; do has "$f" semgrep && has "$f" bandit || r=1; done; chk $r
 r=0; for f in $NOISE; do ! has "$f" semgrep && ! has "$f" bandit || r=1; done; chk $r "--full: semgrep and bandit skip all five noise dirs, nested too"
 r=0; grep -q -- '--select S' "$T/log.ruff" && grep -q 'app/main.py' "$T/log.ruff" && ! grep -q -- '--select S.*\(mocks/\|fixtures/\|e2e/\|testdata/\)' "$T/log.ruff" || r=1; chk $r "--full: ruff-security skips the noise dirs"
 r=0; for t in semgrep bandit ruff-security; do grep -q "$t skipped 6 file" "$T/err" || r=1; done; chk $r "--full: each tool names its skipped count on stderr"
-r=0; for f in $NOISE; do grep -q "\"file\": \"$f\"" "$T/out" || r=1; done; chk $r "--full: every skipped file is a NOT CHECKED row in the report"
+r=0; for f in $NOISE; do grep -q "\"file\": \"${f%/*}/\"" "$T/out" || r=1; done; chk $r "--full: every skipped file lies under a folder that a NOT CHECKED row names"
 r=0; has '-s B404' bandit && ! has B603 bandit && grep -q -- '--ignore S404 ' "$T/log.ruff" || r=1; chk $r "bandit skips only B404 and ruff-security ignores only S404 (B603/S603 stay on)"
 MODE=--full run REVIEW_NOISE_RE=
 r=0; has mocks/m.py semgrep && has fixtures/f.py bandit && has testdata/t.py bandit || r=1; chk $r "--full: REVIEW_NOISE_RE empty scans the noise dirs too"

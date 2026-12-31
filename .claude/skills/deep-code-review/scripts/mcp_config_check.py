@@ -106,9 +106,14 @@ def scan(path, text):
 
 
 def main():
-    for p in sys.stdin.read().split("\n"):
-        if not CFG.search(p):
-            continue
+    paths = [p for p in sys.stdin.read().split("\n") if p]
+    if not paths:
+        print("nothing checked: no paths on stdin", file=sys.stderr)
+        return 2
+    configs = [p for p in paths if CFG.search(p)]
+    if not configs:
+        print("not applicable: 0 of %d files" % len(paths), file=sys.stderr)
+    for p in configs:
         try:
             text = open(p, encoding="utf-8").read()
         except (OSError, ValueError) as e:
@@ -116,7 +121,8 @@ def main():
             continue
         for r in scan(p, text):
             print("%s\t%d\t%s\t%s" % r, flush=True)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

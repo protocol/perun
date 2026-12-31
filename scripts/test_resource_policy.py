@@ -90,12 +90,12 @@ class ShareLearning(unittest.TestCase):
         self.calls = self.d / "calls.log"
         gh = self.d / "gh"
         gh.write_text(f'#!/usr/bin/env bash\necho "$*" >>"{self.calls}"\n'
-                      f'case "$2" in list) cat "{self.d}/existing.json";; create) echo https://example.com/i/9;; esac\n')
+                      f'case "$2" in list) cat "{self.d}/existing.json";; create) echo "https://github.com/$4/issues/9";; esac\n')
         gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
         (self.d / ".banlist.local.txt").write_text("# local\nZzzUnlikelyTerm\n")
         (self.d / "existing.json").write_text("[]")
         self.env = {**os.environ, "PERUN_POLICY": str(self.pol), "GH": str(gh), "BANLIST_DIR": str(self.d),
-                    "PERUN_LEDGER": str(self.ledger), "PERUN_RATE_FILE": str(self.d / "rate")}
+                    "PERUN_LEDGER": str(self.ledger), "PERUN_RATE_FILE": str(self.d / "rate"), "GH_HOST": ""}
 
     def share(self, text, *extra):
         return run([sys.executable, str(CT / "share_learning.py"), "--text", text, *extra], env=self.env)
@@ -122,7 +122,7 @@ class ShareLearning(unittest.TestCase):
             self.assertNotIn(leak, sent)
         self.assertIn("--repo protocol/perun", sent)
         rec = json.loads(self.ledger.read_text().splitlines()[-1])
-        self.assertEqual((rec["status"], rec["url"]), ("created", "https://example.com/i/9"))
+        self.assertEqual((rec["status"], rec["url"]), ("created", "https://github.com/protocol/perun/issues/9"))
         self.assertNotIn("pr create", sent)
 
     def share_notty(self, text, *extra):

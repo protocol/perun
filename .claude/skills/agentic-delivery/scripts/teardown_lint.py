@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""teardown_lint.py [FILE.sh ...] | --selftest -- flag shell scripts that can leave work running after they exit.
+"""teardown_lint.py FILE.sh ... | --selftest -- flag shell scripts that can leave work running after they exit.
 
 WHY: two dev servers outlived their deleted worktree by 30 minutes because the script that started them had no EXIT
 trap, and a poll loop with no deadline kept running after its parent died. Rules (operating-discipline.md item 11b):
@@ -13,7 +13,7 @@ LIMITS (a heuristic, not a proof): rule 1 checks that a trap exists, not that it
 matching counts keywords per line and can be fooled by heredocs, `case` arms and `eval` strings; a loop that is bounded
 only by its caller or by a command's own timeout needs `teardown-lint: allow`. Only `.sh` files are read; Python
 and other languages are not linted. Escape: a `teardown-lint: allow` comment anywhere in the file. No FILE args:
-lints every `*.sh` next to this script. Prints `file:line: message` per finding and exits 1 on any; reads files only.
+`nothing checked`, exit 2. Prints `file:line: message` per finding and exits 1 on any; reads files only.
 """
 import re
 import sys
@@ -88,7 +88,10 @@ def selftest() -> int:
 def main(argv: list[str]) -> int:
     if argv == ["--selftest"]:
         return selftest()
-    files = [Path(a) for a in argv] or sorted(Path(__file__).resolve().parent.glob("*.sh"))
+    files = [Path(a) for a in argv]
+    if not files:
+        print("nothing checked: no FILE given", file=sys.stderr)
+        return 2
     found = [m for f in files for m in lint(f)]
     print("\n".join(found))
     return 1 if found else 0

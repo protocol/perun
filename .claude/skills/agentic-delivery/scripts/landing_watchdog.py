@@ -19,7 +19,7 @@ subagent's own spawn) stays silent. It only warns, never denies, and shares the 
 
 WIP cap: the same `gh pr list` call also counts open non-draft PRs into the branch (a draft cannot be drained by review or
 landing). Ceiling: the call asks for `--base <branch> --limit 100`, so PRs into other branches are not counted and above 100
-the count stops at 100. When that count exceeds policy `wip_cap` (integer >= 0; opt-in, default 0 = off), a second line is added:
+a full page of 100 prints its counts as "at least N". When that count exceeds policy `wip_cap` (integer >= 0; opt-in, default 0 = off), a second line is added:
 "WIP: N open PRs > cap M. Drain (review, land) before spawning." It is independent of the stall line, warn-only, and
 shares the same throttle, cache and CLI (`check` exits 1 for either line).
 
@@ -63,7 +63,8 @@ first argument, an unquoted `>=` is a shell redirect; N and H integers >= 1, H d
 unexpired decision is unmet by the median PR count of the >= 2 ledger trains started since it (train_yield.py stamps each train with its start time, else its end time; a
 record with neither never counts), so a decision the runner never applied does not read as a slow train. Residuals: any landing supersedes a live marker, so a hand merge,
 or a landing stage that hangs after its first merge, silences the stuck line (the stall line still fires once nothing merges for the window); markers come only from the
-current heads of open PRs, so a re-push or a close mid-run drops one, and a failed second call reads as no markers; the `createdAt` fallback is the post time, not the run
+current heads of open PRs, so a re-push or a close mid-run drops one, and a failed second call reads as no markers in the hooks (silent),
+while `check` says `train marker not read`; the `createdAt` fallback is the post time, not the run
 start; train_size reads the local ledger only, so another host's trains are not seen. Warn-only; shares the throttle, cache and CLI; fails open.
 
 Throttle: the remote is asked (one `git fetch` of the default branch, one `gh pr list`, and one `gh api graphql` while an open PR carries a train marker) at most once per 15 minutes
@@ -73,7 +74,8 @@ session and again when it changes or after 15 minutes; a spawn always gets it, a
 hanging or failing remote is not retried on every prompt.
 
 CLI: `landing_watchdog.py check [--minutes N]` ignores the throttle and the mode, prints the stall line or
-`landing ok: ...` or `landing unknown: <why>`; exit 0 ok, 1 stalled, 2 unknown.
+`landing ok: ...` or `landing unknown: <why>`; exit 0 ok, 1 stalled, 2 unknown. A listed train marker that
+could not be read adds `train marker not read`: exit 2, or 1 when there is a stall or other line.
 Mode: env PERUN_LANDING_WATCHDOG=off|warn, else policy `landing_watchdog` (`perun_policy.py set landing_watchdog off`),
 default `warn`. Only `warn` exists: the hook advises and never blocks a prompt.
 Fail open: no git repo, no origin, no gh, no auth, a failed fetch (a stale remote ref would fake a stall), bad stdin,
@@ -230,14 +232,14 @@ def pct(xs, q):
     return s[max(0, math.ceil(q / 100 * len(s)) - 1)]
 
 
-def _age(ages, limits):
+def _age(ages, limits, total=None):
     """The ready-PR age line, or None. `ages` is hours each green PR has waited."""
     t50, t90 = limits
     if not ages or not (t50 or t90):
         return None
     p50, p90 = pct(ages, 50), pct(ages, 90)
     if (t50 and p50 > t50) or (t90 and p90 > t90):
-        return AGE.format(a=p50, t=t50, b=p90, u=t90, k=len(ages))
+        return AGE.format(a=p50, t=t50, b=p90, u=t90, k=total if total is not None else len(ages))
     return None
 
 
@@ -279,11 +281,12 @@ def p0_exempt(prs, cwd, now):
     return 0
 
 
-def _stages(prs, branch, cwd):
+def _stages(prs, branch, cwd, unread=None):
     """The train's progress markers on the open PRs into `branch` (their current heads), as statuses with a `description` and `createdAt`; [] when there are none.
 
     `gh pr list --json statusCheckRollup` exports a status's context, state and start time but not its description (checked on gh 2.99), and the stage, run id and
-    time live there. So when its output shows a marker, one `gh api graphql` call reads them; no marker, no extra call. Fails open: any gh or shape problem gives []."""
+    time live there. So when its output shows a marker, one `gh api graphql` call reads them; no marker, no extra call. Fails open: any gh or shape problem gives [], and appends to
+    `unread` when given, so `check` can tell that apart from no marker."""
     if not any(_stage(s) for p in prs for s in p.get("statusCheckRollup") or []):
         return []
     try:
@@ -291,6 +294,8 @@ def _stages(prs, branch, cwd):
         return [s for p in out["data"]["repository"]["pullRequests"]["nodes"] for c in p["commits"]["nodes"]
                 for s in (c["commit"]["statusCheckRollup"] or {}).get("contexts", {}).get("nodes", []) if _stage(s)]
     except Exception:  # no marker is read, no line is added
+        if unread is not None:
+            unread.append(True)
         return []
 
 
@@ -312,21 +317,31 @@ def _marks(stages, now=None):
     return out
 
 
+class _Cut(int):
+    """A count from a `gh pr list` answer as long as its --limit: the list is cut, so it prints as "at least N"."""
+
+    def __format__(self, spec):
+        return "at least " + int.__format__(self, spec)
+
+
 def probe(cwd, minutes, allow_forks=False):
-    """(branch, merged_count, green_count, open_non_draft_count, green_ages_hours, train_markers, landed_at). `landed_at` is the epoch second of the newest first-parent
+    """(branch, merged_count, green_count, open_non_draft_count, green_ages_hours, train_markers, landed_at, markers_unread). `landed_at` is the epoch second of the newest first-parent
     commit on origin/<branch>, None when that local `git log` fails. Raises on any other git/gh problem; callers fail open."""
     branch = default_branch(cwd)
     _run(["git", "fetch", "-q", "origin", branch], cwd, timeout=20)
     merged = _run(["git", "log", "--first-parent", f"--since={minutes} minutes ago", "--format=%H", "origin/" + branch], cwd)
     prs = json.loads(_run(["gh", "pr", "list", "--state", "open", "--base", branch, "--limit", "100",
                            "--json", "isDraft,mergeable,isCrossRepository,statusCheckRollup,createdAt,body,labels"], cwd, timeout=30))
+    num = _Cut if len(prs) >= 100 else int
     now = time.time()
+    unread = []
+    stages = _stages(prs, branch, cwd, unread)
     ages = [a for a in (_age_h(p, now) for p in prs if green(p, allow_forks)) if a is not None]
     try:
         landed = int(_run(["git", "log", "-1", "--first-parent", "--format=%ct", "origin/" + branch], cwd))
     except Exception:  # fail open: no landing time, the markers alone judge
         landed = None
-    return branch, len(merged.split()), sum(green(p, allow_forks) for p in prs), sum(not p.get("isDraft") for p in prs) - p0_exempt(prs, cwd, now), ages, _marks(_stages(prs, branch, cwd), now), landed
+    return branch, len(merged.split()), num(sum(green(p, allow_forks) for p in prs)), num(sum(not p.get("isDraft") for p in prs) - p0_exempt(prs, cwd, now)), ages, _marks(stages, now), landed, bool(unread)
 
 
 def settings():
@@ -393,14 +408,15 @@ def _lanes(cwd, branch, cfg, now=None, allow_forks=False):
     for pr in gh("merged", "mergedAt,files", 100):
         for l in _lane(pr, globs) if pr.get("mergedAt") else []:
             last[l] = max(last.get(l, 0), _ts(pr["mergedAt"]))
-    for pr in gh("open", "isDraft,mergeable,isCrossRepository,statusCheckRollup,files", 1000):  # high cap: a truncated list would hide a stalled lane's ready PRs
+    opened = gh("open", "isDraft,mergeable,isCrossRepository,statusCheckRollup,files", 1000)  # high cap: a truncated list would hide a stalled lane's ready PRs
+    for pr in opened:
         for l in _lane(pr, globs) if green(pr, allow_forks) else []:
             ready[l] = ready.get(l, 0) + 1
     out = []
     for l, k in ready.items():
         age = (now - last[l]) / 3600 if l in last else None
         if age is None or age > limit:  # age == limit is not yet stalled
-            out.append(LANE.format(l=l, k=k, h="none in the last 100 merged" if age is None else f"{age:.1f} h ago", t=limit))
+            out.append(LANE.format(l=l, k=_Cut(k) if len(opened) >= 1000 else k, h="none in the last 100 merged" if age is None else f"{age:.1f} h ago", t=limit))
     return "\n".join(out) or None
 
 
@@ -582,7 +598,7 @@ def _all(cwd, probed, minutes, cap, ages_lim=None, lanes=None):
     except Exception:  # fail open: lane lines never drop the others
         lane = None
     stuck, idle = _runs(rest[1] if len(rest) > 1 else [], rest[2] if len(rest) > 2 else None, minutes)
-    return "\n".join(x for x in (_stall(b, merged, k, n_open, minutes, cap, idle), extra, lane, _train_yield(cwd), stuck, _decision(cwd), _lkg(cwd), _red(cwd), _installer(cwd), _age(rest[0] if rest else [], ages_lim if ages_lim is not None else age_limits())) if x) or None
+    return "\n".join(x for x in (_stall(b, merged, k, n_open, minutes, cap, idle), extra, lane, _train_yield(cwd), stuck, _decision(cwd), _lkg(cwd), _red(cwd), _installer(cwd), _age(rest[0] if rest else [], ages_lim if ages_lim is not None else age_limits(), _Cut(len(rest[0])) if rest and isinstance(k, _Cut) else None)) if x) or None
 
 
 def _event(data):
@@ -663,6 +679,9 @@ def check(argv):
     except Exception as e:
         print(f"landing unknown: {e}")
         return 2
+    if probed[7]:  # a stall or other line keeps exit 1; without one, "ok" would rest on a read that failed
+        print(f"{line}\ntrain marker not read" if line else "landing unknown: train marker not read")
+        return 1 if line else 2
     print(line or f"landing ok: {merged} merged to {b} in {minutes} min, {k} green PRs waiting")
     return 1 if line else 0
 

@@ -1,0 +1,56 @@
+# Settings files a scanner reads from the project it scans; they can switch its findings off.
+# Columns, tab-separated: scanner (tool name of review_checks.sh, "-" = no row), git pathspec, text the file must hold (optional).
+# review_checks.sh names such a file of a scan; org_audit_driver.py deletes it in its temporary clone, but not one with a third column: a shared
+# project file, or one that a right result needs (allowed licences, names of own runners: without them every crate and every such job is a false finding).
+-	.gitleaks.toml
+-	.gitleaks-allow
+-	.gitleaksignore
+-	:(icase).semgrep.yml
+-	:(icase).semgrep
+-	.semgrepignore
+-	zizmor.yml
+-	.github/zizmor.yml
+-	.trufflehogignore
+shellcheck	:(glob)**/.shellcheckrc
+shellcheck	:(glob)**/shellcheckrc
+ruff	:(glob)**/ruff.toml
+ruff	:(glob)**/.ruff.toml
+ruff	:(glob)**/pyproject.toml	ruff
+trivy	.trivyignore
+trivy	trivy.yaml
+trivy	trivy-secret.yaml
+osv-scanner	:(glob)**/osv-scanner.toml
+hadolint	.hadolint.yaml
+hadolint	.hadolint.yml
+checkov	.checkov.yaml
+checkov	.checkov.yml
+kube-linter	.kube-linter.yaml
+kube-linter	.kube-linter.yml
+actionlint	.github/actionlint.yaml	:
+actionlint	.github/actionlint.yml	:
+cfn-lint	.cfnlintrc
+cfn-lint	.cfnlintrc.yaml
+cfn-lint	.cfnlintrc.yml
+grype	.grype.*
+grype	.grype/config.*
+tfsec	:(glob)**/.tfsec/config.yml
+tfsec	:(glob)**/.tfsec/config.yaml
+tfsec	:(glob)**/.tfsec/config.json
+tflint	:(glob)**/.tflint.hcl
+tflint	:(glob)**/.tflint.json
+ansible-lint	.ansible-lint
+ansible-lint	.ansible-lint.yml
+ansible-lint	.ansible-lint.yaml
+ansible-lint	.config/ansible-lint.yml
+ansible-lint	.config/ansible-lint.yaml
+solhint	.solhintignore
+staticcheck	:(glob)**/staticcheck.conf
+brakeman	config/brakeman.ignore
+brakeman	config/brakeman.yml
+retire	.retireignore
+retire	.retireignore.json
+cargo-audit	.cargo/audit.toml
+cargo-deny	deny.toml	[
+cargo-deny	.deny.toml	[
+cargo-deny	.cargo/deny.toml	[
+cargo-deny	.config/deny.toml	[

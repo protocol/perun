@@ -118,7 +118,7 @@ class Flow(unittest.TestCase):
     def test_check_cli_reports_flow_line(self):
         orig = (lw.probe, lw.flow_limits, lw.wip_cap)
         self.addCleanup(lambda: [setattr(lw, n, v) for n, v in zip(("probe", "flow_limits", "wip_cap"), orig)])
-        lw.probe, lw.flow_limits, lw.wip_cap = (lambda c, m: ("main", 1, 2, 2)), (lambda: (6, 0)), (lambda: 0)
+        lw.probe, lw.flow_limits, lw.wip_cap = (lambda c, m: ("main", 1, 2, 2, [], [], None, False)), (lambda: (6, 0)), (lambda: 0)
         buf = io.StringIO()
         old, sys.stdout = sys.stdout, buf
         try:

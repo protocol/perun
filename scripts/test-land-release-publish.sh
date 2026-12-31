@@ -158,9 +158,12 @@ size-budget-raise: kept in code
 
 **Test on hidden cases: not run for this version.** Results so far: [Does it work?](https://github.com/protocol/perun/blob/vVER/README.md#does-it-work)
 
+This page covers the versions after PREV, up to VER.
+
 Full changelog: https://github.com/acme/example/blob/main/CHANGELOG.md
 W
-sed -i.bak "s/vVER/v$(cat "$R/.claude/skills/deep-code-review/VERSION")/" "$WORK/want"
+ver=$(cat "$R/.claude/skills/deep-code-review/VERSION")
+sed -i.bak "s/vVER/v$ver/; s/PREV, up to VER/${ver%%.*}.$(( $(echo "$ver" | cut -d. -f2) - 1 )).0, up to $ver/" "$WORK/want"
 [ $rc -eq 0 ] && diff "$WORK/want" "$STUB_LOG.notes"; ok $? "release text: one list per heading in fixed order, marker lines gone, nothing else lost"
 grep -qF "size-budget-raise: $row 1→2" "$R/CHANGELOG.md" && [ "$(grep -c '^### Added' "$R/CHANGELOG.md")" -gt 1 ]; ok $? "CHANGELOG.md keeps its fragments and marker lines"
 pub >/dev/null && cmp -s "$WORK/want" "$STUB_LOG.notes"; ok $? "a second publish gives the same text"
