@@ -1,0 +1,86 @@
+# Facts for docs/tool-coverage.md that the hub wiring does not hold. Read on 31 December 2026; sources in
+# docs/standards-index.md. License: the tool's own license file. Network: how review_checks.sh runs it, or its README.
+# `-` = the value comes from the hub (tool hub table or install hint). `not stated` = no source says it.
+# tool	what it covers	license	network	install
+actionlint	-	MIT	not stated	-
+agent-injection	-	MIT (part of Perun)	none	comes with Perun (needs python3)
+ansible-lint	-	GPL-3.0	none (run with `--offline`)	-
+attempt-limit	JavaScript and other web code: password and one-time-code checks with no attempt limit	MIT (part of Perun)	none	comes with Perun (needs python3)
+bandit	-	Apache-2.0	not stated	-
+bash-n	Shell scripts: syntax errors	not stated	not stated	not stated
+brakeman	-	Brakeman Public Use License (commercial use needs a paid license)	not stated	-
+bundler-audit	-	GPL-3.0	none (its README: no network connection needed)	-
+cargo-audit	-	Apache-2.0 OR MIT	none (run with `--no-fetch`; needs a local advisory database)	-
+cargo-deny	-	Apache-2.0 OR MIT	none (run with `--offline`)	-
+cfn-lint	-	MIT-0	not stated	-
+checkov	-	Apache-2.0	no rule or update downloads (`--skip-download`)	-
+codeql	-	GitHub CodeQL Terms and Conditions (not open source)	no query downloads (`--no-download`)	release download from github.com/github/codeql-cli-binaries
+committed-data	Tracked files with many distinct email addresses (likely a committed data export)	MIT (part of Perun)	none	comes with Perun (needs python3)
+cosign	-	Apache-2.0	none (run with `--offline=true`)	-
+cost-limit	HTTP endpoints that cost money or are unbounded, with no rate or quota limit	MIT (part of Perun)	none	comes with Perun (needs python3)
+cppcheck	-	GPL-3.0	not stated	-
+csrf-cookie	Cookie-session handlers with no CSRF defence; session cookies without Secure, HttpOnly or SameSite	MIT (part of Perun)	none	comes with Perun (needs python3)
+dep-currency	Dependency manifests and lockfiles: stale, end-of-life and known-vulnerable versions	MIT (part of Perun)	package registries, OSV, KEV and endoflife.date; skipped with `REVIEW_OFFLINE=1`	comes with Perun (needs python3)
+dep-risk	-	MIT (part of Perun)	none	comes with Perun (needs python3)
+detect-secrets	-	Apache-2.0	no live check of found secrets (`--no-verify`)	-
+devskim	-	MIT	not stated	-
+eslint-security	-	Apache-2.0	not stated	-
+flawfinder	-	GPL-2.0	not stated	-
+fuzz	Go native fuzz targets, only with `--fuzz`; runs the project's code	BSD-3-Clause	not stated	comes with Go: go.dev/doc/install
+gitleaks	Secrets in the changed files (all tracked files with `--full`)	MIT	not stated	`brew install gitleaks`
+gitleaks-history	Secrets in the git history	MIT	not stated	`brew install gitleaks`
+go-vet	Go: suspicious constructs	BSD-3-Clause	may download Go modules; none with `REVIEW_OFFLINE=1`	comes with Go: go.dev/doc/install
+gosec	-	Apache-2.0	reads the Go module cache; `go vet` may fill it first	-
+govulncheck	-	BSD-3-Clause	vulnerability database; skipped with `REVIEW_OFFLINE=1`	-
+grype	-	Apache-2.0	no database update; needs a local database	-
+guarddog	-	Apache-2.0	not stated	`uv tool install guarddog`
+hadolint	-	GPL-3.0	not stated	-
+header-config	Web apps whose repository config names no security response headers	MIT (part of Perun)	none	comes with Perun (needs python3)
+http-timeout	-	MIT (part of Perun)	none	comes with Perun (needs python3)
+insecure-defaults	-	MIT (part of Perun)	none	comes with Perun (needs python3)
+invisible-chars	Text files: NUL, control and hidden characters	MIT (part of Perun)	none	comes with Perun (needs python3)
+jq	JSON files: syntax errors	MIT	not stated	release download from github.com/jqlang/jq/releases
+kics	-	Apache-2.0	none (runs behind a dead proxy)	-
+kube-linter	-	Apache-2.0	not stated	-
+kube-score	-	MIT	not stated	-
+kubescape	-	Apache-2.0	none (`--keep-local`, locally downloaded frameworks)	-
+licensee	-	MIT	not stated	-
+line-leads	-	MIT (part of Perun)	none; DNS lookups with `REVIEW_DEAD_HOSTS=1`	comes with Perun (needs python3)
+mcp-config	-	MIT (part of Perun)	none	comes with Perun (needs python3)
+migration-lock	-	MIT (part of Perun)	none	comes with Perun (needs python3)
+mobsfscan	-	LGPL-3.0	not stated	-
+njsscan	-	LGPL-3.0	not stated	-
+node-check	JavaScript files: syntax errors	MIT, with bundled parts under their own licenses	not stated	nodejs.org/en/download
+nuclei	-	MIT	sends requests to the address in `REVIEW_DAST_URL`	`go install -v github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest`
+osv-scanner	Dependency lockfiles: known vulnerabilities	Apache-2.0	online lookup at OSV; a local database with `REVIEW_OSV_DB_DIR`	`go install github.com/google/osv-scanner/v2/cmd/osv-scanner@latest`
+ownership	Handlers that load a record by a client-sent id without the owner check a sibling handler has	MIT (part of Perun)	none	comes with Perun (needs python3)
+pii-data	Personal data kept or sent in the clear	MIT (part of Perun)	none	comes with Perun (needs python3)
+pipefail-sigpipe	Shell scripts: `| grep -q` or `| head` in a condition under `pipefail`	MIT (part of Perun)	none	comes with Perun (needs python3)
+pmd	-	BSD-style (PMD's own license text)	not stated	-
+privileged-route	Admin and other privileged HTTP routes	MIT (part of Perun)	none	comes with Perun (needs python3)
+psalm	-	MIT	not stated	-
+py_compile	Python files: syntax errors	Python Software Foundation license (see CPython LICENSE)	not stated	comes with Python
+pyflakes	Python: lint errors, when ruff is not installed	MIT	not stated	`pip install pyflakes`
+retire	-	Apache-2.0	no advisory download (local file in `REVIEW_RETIRE_JSREPO`)	-
+route-auth	HTTP handlers with no sign-in check	MIT (part of Perun)	none	comes with Perun (needs python3)
+rubocop	-	MIT	not stated	-
+ruff	Python: lint errors	MIT	not stated	`pipx install ruff`
+ruff-security	-	MIT	not stated	-
+scorecard	-	Apache-2.0	none (only its offline checks, behind a dead proxy)	-
+semgrep	Many languages: security rules	LGPL-2.1	downloads the p/default rules (metrics off); none with `REVIEW_OFFLINE=1`	`pipx install semgrep`
+shellcheck	Shell scripts: bugs and quoting	GPL-3.0	not stated	`brew install shellcheck`
+sibling-sweep	A call changed in the diff whose sibling calls were left unchanged	MIT (part of Perun)	none	comes with Perun (needs python3)
+skillspector	-	Apache-2.0	no model calls (`--no-llm`); its README says it queries OSV.dev	-
+slither	-	AGPL-3.0	not stated	-
+sobelow	-	Apache-2.0	no version check (`--private`)	-
+solhint	-	MIT	not stated	-
+sql-policy	-	MIT (part of Perun)	none	comes with Perun (needs python3)
+staticcheck	-	MIT	reads the Go module cache; `go vet` may fill it first	-
+syft	-	Apache-2.0	no update check	-
+tenant-scope	Prisma server code: tenant records reached by `id` alone	MIT (part of Perun)	none	comes with Perun (needs python3)
+tflint	-	MPL-2.0	not stated	-
+tfsec	-	MIT	no module downloads (`--no-module-downloads`)	-
+trivy	Dependency lockfiles: known vulnerabilities	Apache-2.0	no database download (`--offline-scan`); needs a local database	`brew install trivy`
+trufflehog	Secrets (a second detector set)	AGPL-3.0	none (`--no-verification --no-update`)	`brew install trufflehog`
+tsc	TypeScript: type errors	Apache-2.0	not stated	`npm install -D typescript`
+zizmor	-	MIT	none (run with `--offline`)	-
