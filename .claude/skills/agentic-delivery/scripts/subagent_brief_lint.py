@@ -10,6 +10,9 @@ one heavy-use audit: Monitor absent in subagents, the shell tool is `Bash`, not 
 - a lowercase built-in tool name used as a tool name (`bash tool`, `the read tool`, `tool: grep`); the real names are
   `Bash`, `Read`, `Edit`, `Write`, `Grep`, `Glob`. Prose such as "a bash script" or "bash -c" is not flagged.
 
+A brief with none of those also gets advice lines (`ADVICE`: added context, exit 0, never a block): a wait for a
+clock time or another run without saying it must not wait in the background.
+
 Default: ADVISORY, not a hard gate. Exit 2 with the fix on stderr, ONCE per distinct brief (a stamp in
 `$XDG_CACHE_HOME/perun/brief-lint/`, default `~/.cache`); resending the same brief unchanged passes by design, so the
 guard cannot wedge a session. `BRIEF_LINT_MODE=warn` prints
@@ -25,6 +28,27 @@ import sys
 from pathlib import Path
 
 LOWER = re.compile(r"(?<![\w/.-])(bash|read|edit|write|grep|glob)(?:`|\")?\s+tool\b|\btool[:=\s]+[`\"']?(bash|read|edit|write|grep|glob)\b(?![\w.-])|\b(?i:call|use|run|invoke)\s+`(bash|read|edit|write|grep|glob)`")
+
+
+# Advice rules: (the brief asks for this, unless it already says this, the line to add). Text in "double quotes" is
+# someone's words, not a request, and is not matched.
+ADVICE = (
+    (r"\b(?:after|not before|wait(?:ing)? (?:until|for)|start(?:ing)? at)\s+(?:about\s+)?\d{1,2}:\d{2}\b"
+     r"|\b(?:when|once|after|wait(?:ing)? (?:for|until))\s+(?:the\s+)?(?:other|another|his|their)\b[^.\n]{0,40}?"
+     r"\b(?:run|release|session|lane)\b[^.\n]{0,30}?\b(?:end(?:s|ed)?|finish(?:es|ed)?|over|done|merged)\b"
+     r"|\bonce the (?:release )?(?:run|release|session|lane)\b[^.\n]{0,20}?\b(?:ended|finished|merged|over)\b",
+     r"(?:no|never|do not|don't)\s+(?:wait|sleep|job)[^.\n]{0,40}background|name the open step|(?:do not|don't|never) wait",
+     'the brief waits for a time or another run; add "no wait in the background: hand in and name the open step"'),
+)
+
+
+def advice(prompt):
+    text = re.sub(r'"[^"\n]*"', '""', prompt)
+    return [line for asks, says, line in ADVICE if re.search(asks, text, re.I) and not re.search(says, prompt, re.I)]
+
+
+def _context(msg):
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": msg}}))
 
 
 def _allowed(agent_type):
@@ -64,10 +88,13 @@ def main():
         return 0
     found = problems(prompt, ti.get("subagent_type") or "")
     if not found:
+        lines = advice(prompt)
+        if lines:
+            _context("Subagent brief advice (nothing is blocked): " + "; ".join(lines) + ".")
         return 0
     msg = "Subagent brief names tools the lane lacks: " + "; ".join(dict.fromkeys(found)) + ". Fix the brief."
     if os.environ.get("BRIEF_LINT_MODE") == "warn":
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": msg}}))
+        _context(msg)
         return 0
     try:
         d = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "perun" / "brief-lint"
