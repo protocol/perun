@@ -8,6 +8,9 @@ import unittest
 RUNNER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "semgrep-live-tests.sh")
 FAKE = '#!/bin/sh\necho "$*" >>"$SEEN"\n'
 CALLS = "semgrep --config r.yml -- 'a b.py'\nsemgrep scan --json -- x.py\n"
+# a job count already given must not be repeated (semgrep exits 2); behind -- it is a file name, not an option
+OWN = ["-j 2 x.py", "-j2 x.py", "--jobs 2 x.py", "scan --jobs=2 x.py"]
+CALLS += "".join(f"semgrep {c}\n" for c in OWN) + "semgrep -- -j\n"
 
 
 class InnerJobs(unittest.TestCase):
@@ -25,7 +28,8 @@ class InnerJobs(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             with open(seen, encoding="utf-8") as fh:
                 got = sorted(fh.read().split("\n")[:-1])
-        self.assertEqual(got, ["--jobs 1 --config r.yml -- a b.py"] * 3 + ["scan --jobs 1 --json -- x.py"] * 3)
+        self.assertEqual(got, sorted(["--jobs 1 --config r.yml -- a b.py"] * 3 + ["scan --jobs 1 --json -- x.py"] * 3
+                         + ["--jobs 1 -- -j"] * 3 + OWN * 3))
 
 
 if __name__ == "__main__":

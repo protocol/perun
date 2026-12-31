@@ -78,7 +78,9 @@ jq -e '.model == "sonnet" and ([.hooks.PreToolUse[].hooks[].command] | (map(sele
 [ "$(cat "$GS".bak.* | head -1)" = "$mine" ]; ok $? "global guards: the oldest backup is the user's file"
 before="$(cat "$GS")"; HOME="$G" bash "$ROOT/install.sh" --global-guards >/dev/null 2>&1; [ "$(cat "$GS")" = "$before" ]; ok $? "global guards: a second run changes nothing"
 # run the three lines as the host does, in a project without Perun; the commands are only text
-mkdir -p "$WORK/shop"; hooks() { local c rc=0; while IFS= read -r c; do jq -cn --arg c "$1" --arg d "$WORK/shop" '{tool_name:"Bash",cwd:$d,tool_input:{command:$c}}' | (cd "$WORK/shop" && HOME="$G" CLAUDE_PROJECT_DIR="$WORK/shop" sh -c "$c" >/dev/null 2>&1) || rc=$?; done < <(jq -r '.hooks.PreToolUse[].hooks[].command | select(endswith("for every project"))' "$GS"); return $rc; }
+mkdir -p "$WORK/shop"
+# the call is a here-string: a hook may end without reading it, and a pipe would then turn pipefail red
+hooks() { local c j rc=0; j=$(jq -cn --arg c "$1" --arg d "$WORK/shop" '{tool_name:"Bash",cwd:$d,tool_input:{command:$c}}'); while IFS= read -r c; do (cd "$WORK/shop" && HOME="$G" CLAUDE_PROJECT_DIR="$WORK/shop" sh -c "$c" >/dev/null 2>&1) <<<"$j" || rc=$?; done < <(jq -r '.hooks.PreToolUse[].hooks[].command | select(endswith("for every project"))' "$GS"); return $rc; }
 hooks 'git commit --no-verify -m x'; [ $? -eq 2 ]; ok $? "global guards: a skipped git hook is refused in a project without Perun"
 hooks 'rm -rf ~'; [ $? -eq 2 ]; ok $? "global guards: a deletion of the home folder is refused there"
 hooks 'git add src/approvals/index.ts && npm test' && [ -z "$(ls -A "$WORK/shop")" ]; ok $? "global guards: everyday work passes and nothing is written into the project"

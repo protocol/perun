@@ -4,7 +4,8 @@
 # or a line holding the word SKIP) counts as failed, whatever it exits with. Runs them all, prints each log in name order, then
 # "FAILED <file>" for each failure, and exits 1; an empty list also exits 1. $1 = directory to search (default: this
 # script's own). Writes only a temporary log folder, removed on exit.
-# The pool already uses every core, so each semgrep a test starts gets --jobs 1 through a wrapper first on PATH.
+# The pool already uses every core, so each semgrep a test starts gets --jobs 1 through a wrapper first on PATH,
+# unless it gives a job count itself before --: semgrep exits 2 when the option is repeated.
 # ponytail: one worker per online core (4 if unknown); a marked test must not share files with another one.
 set -u
 dir=${1:-$(dirname "$0")}
@@ -16,7 +17,7 @@ done
 logs=$(mktemp -d "${TMPDIR:-/tmp}/semgrep-live.XXXXXX") || exit 1
 trap 'find "$logs" -depth -delete' EXIT
 if real=$(type -P semgrep); then
-  mkdir "$logs/bin" && printf '#!/bin/sh\ncase ${1-} in scan) shift; exec %q scan --jobs 1 "$@" ;; esac\nexec %q --jobs 1 "$@"\n' "$real" "$real" >"$logs/bin/semgrep" &&
+  mkdir "$logs/bin" && printf '#!/bin/sh\nfor a; do case $a in --) break ;; -j|-j[0-9]*|--jobs|--jobs=*) exec %q "$@" ;; esac; done\ncase ${1-} in scan) shift; exec %q scan --jobs 1 "$@" ;; esac\nexec %q --jobs 1 "$@"\n' "$real" "$real" "$real" >"$logs/bin/semgrep" &&
     chmod +x "$logs/bin/semgrep" && PATH="$logs/bin:$PATH" || exit 1
 fi
 for i in "${!files[@]}"; do printf '%s\0%s\0' "$i" "${files[$i]}"; done |
