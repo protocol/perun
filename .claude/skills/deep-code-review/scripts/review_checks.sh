@@ -15,6 +15,7 @@
 # Suppression: semgrep, bandit, ruff-security and zizmor run with inline ignore comments off, and the last two without repository configuration (ruff --isolated, zizmor --no-config); the ruff lint pass is unchanged. A row whose line asks to
 # be hidden is shown and counted on the closing lines; with reason text it is marked "suppressed-with-reason: low" (diff mode: only when the diff adds neither line). opengrep is the exception (not-checked row).
 # The repository's own semgrep rules (.semgrep.yml or .semgrep) run as a second call that only adds rows (ids "repo.*"); if it fails, one not-checked row says so.
+# REVIEW_SEMGREP_EXTRA adds local rule packs on top (':' separated, never downloaded).
 # semgrep uses REVIEW_SEMGREP_CONFIG (the operator's rules, alone), else the bundled taint rules plus the p/default pack (never `--config auto`; the local snapshot provision_tools.sh --print warms stands in for the registry pack when present).
 # If that pack errors or hangs to the timeout, that 200-file chunk reruns with the bundled rules alone (the later chunks too, unless an earlier pack run succeeded) and the run says so, so it never reads as a
 # full clean: `semgrep(bundled-only)` under analyzers ran (and under partial and fixable in the closing line), `semgrep p/default pack (<why>)` under NOT RUN and a not-checked row, with the fix named (a warm
@@ -1314,6 +1315,22 @@ PY
     e=1; ! sgsoft=1 sgrun --config "$sgrepo" || [ "$rc" != 0 ] || { e=0; SG_CFG=$sgrepo sjson semgrep "$ans" >"$tsv" 2>/dev/null || e=$?; }
     case $e in 0|3) while IFS=$'\t' read -r p l r m; do [ "$r" = not-checked ] || add semgrep "$p" "$l" "repo.$r" "$m"; done <"$tsv" ;; esac
     case $e in 0|5) ;; *) sgbad=1 ;; esac # 5: the repository rules match no language of these files
+  done
+  # REVIEW_SEMGREP_EXTRA: local rule packs (folders or files, ':' separated), one more call each; like the repository rules they only add rows
+  # (ids "ext.<folder>."). Only YAML files with a top-level rules: key load; folders ee, jh and doc (not under the pack's open licence), hidden ones and *.test.yml are left out.
+  IFS=: read -r -d '' -a sgxd <<<"${REVIEW_SEMGREP_EXTRA:-}" || true
+  for x in ${sgxd[@]+"${sgxd[@]}"}; do
+    x=${x%$'\n'}; [ -n "$x" ] && [ ${#sg[@]} -gt 0 ] || continue
+    xn=${x%/}; xn=${xn##*/}; xn=${xn//[^A-Za-z0-9._-]/_}; xc=() xl= xbad=
+    while IFS= read -r p; do grep -q '^rules:' "$p" 2>/dev/null && { xc+=(--config "$p"); xl+=$p$'\n'; }; done < <(find -H "$x" \( -name ee -o -name jh -o -name doc -o -name '.?*' \) ! -path "$x" -prune -o -type f \( -name '*.yml' -o -name '*.yaml' \) ! -name '*.test.y*ml' -print 2>/dev/null)
+    [ ${#xc[@]} -gt 0 ] || xbad="no rule files at that local path"
+    for ((i = 0; i < ${#sg[@]}; i += 200)); do
+      [ ${#xc[@]} -gt 0 ] || break
+      e=1; ! sgsoft=1 sgrun "${xc[@]}" || [ "$rc" != 0 ] || { e=0; SG_CFG=$xl sjson semgrep "$ans" >"$tsv" 2>/dev/null || e=$?; }
+      case $e in 0|3) while IFS=$'\t' read -r p l r m; do [ "$r" = not-checked ] || add semgrep "$p" "$l" "ext.$xn.$r" "$m"; done <"$tsv" ;; esac
+      case $e in 0|5) ;; *) xbad="scan failed or was partial" ;; esac
+    done
+    [ -z "$xbad" ] || { add semgrep "" 0 not-checked "extra rule pack $xn did not run completely ($xbad); the bundled rules are not affected"; nr+="${nr:+, }semgrep extra pack $xn"; }
   done
   ran=$sgwas
   [ -z "$sgbad" ] || add semgrep "$sgrepo" 0 not-checked "repository semgrep rules did not run completely; the bundled rules are not affected"
