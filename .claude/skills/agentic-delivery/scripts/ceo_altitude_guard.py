@@ -260,6 +260,11 @@ def main() -> int:
     except Exception:  # fail open: a broken guard must never block work
         return 0
     if out:
+        try:  # record that the rail fired; this never changes the verdict
+            import rail_log
+            rail_log.fired("ceo_altitude_guard")
+        except Exception:
+            pass
         print(json.dumps({"hookSpecificOutput": out}))
     return 0
 

@@ -1,0 +1,1 @@
+- You can now run more CodeQL queries in a review: set `REVIEW_CODEQL_QUERIES` to extra packs or suites, such as the security-extended suite or a community pack you fetched once. The default queries still run if the extra ones are missing. It has been tested with a stand-in program only; no real query pack was run.

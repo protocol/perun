@@ -213,4 +213,11 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    rc = main()
+    if rc == 2:
+        try:  # record that the rail fired; this never changes the verdict
+            import rail_log
+            rail_log.fired("bypass_guard")
+        except Exception:
+            pass
+    sys.exit(rc)

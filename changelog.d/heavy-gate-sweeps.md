@@ -1,0 +1,1 @@
+- The heavy-run limit now also holds for test runs written after `then`, `do` or `else`, behind `gtimeout` or `env -S`, and for a loop or `xargs` that runs many test scripts. A single test file still runs freely.

@@ -1,0 +1,1 @@
+- The shell pipe check (`pipefail-sigpipe`) now also reports `jq` piped into a command held in a variable, such as `jq ... | sh -c "$hook"`, under `pipefail`: that reader may end without reading, which turns the status red on some runs only.

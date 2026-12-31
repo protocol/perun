@@ -1,0 +1,1 @@
+- Security reviews now ask where else a leaked or restricted value lives, whether a new access rule holds on every route to it, and who can write a value that is read back.

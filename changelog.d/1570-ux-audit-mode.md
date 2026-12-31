@@ -1,0 +1,1 @@
+- Asking for a UX or product audit now has its own method: main tasks first, a quick smoke pass, six lenses (heuristics, accessibility, flows, copy, instrumentation, design system), findings ranked by user harm with evidence, and an explicit NOT CHECKED list (#1570).

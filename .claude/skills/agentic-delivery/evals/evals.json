@@ -3371,6 +3371,28 @@
         "Recommends checking the sum of the host's own recent stage p95s against the budget before the first stage and refuses with the predicted-versus-budget reason (predicted 73 vs 60 budget) or hands off to a host that fits",
         "Recommends recording predicted and actual time in the receipt so a drifting budget shows in the numbers"
       ]
+    },
+    {
+      "id": "nested-pools-share-one-allowance",
+      "prompt": "One test job was admitted with three slots. Its outer pool starts three checks and each check starts its own pool of three workers. Every runner respects its worker setting, but the host slows to a crawl. Cancelling the job and resubmitting makes it worse for a while. What should the review ask and change?",
+      "expected_output": "Asks what bounds the total expensive work under one grant, names the multiplication to nine, and bounds it by passing the remaining allowance down, sharing permits or parallelizing one level, with permits held until cleanup finishes",
+      "expectations": [
+        "Says the pools multiply, so nine expensive tasks can run under a grant of three",
+        "Proposes passing the remaining allowance down, shared permits, or one level of parallelism",
+        "Says a coordinator waiting for children releases its last permit first, so shared permits cannot deadlock",
+        "Says a permit is kept until cleanup finishes, including on failure or cancellation, and checks the peak during teardown"
+      ]
+    },
+    {
+      "id": "live-runner-unreaped-children",
+      "prompt": "A test runner signals its helper processes in teardown and immediately starts the next synchronous check, then awaits the helpers at the end of the suite. The orphan scan says orphans=0. A process listing during the second check shows the helpers in state Z under the runner. Is teardown fine, and what should change?",
+      "expected_output": "Says no: the live parent has not collected its exited children and the orphan scan does not cover them. Registers an exit waiter at spawn and awaits it with a bound in cleanup before the next blocking step",
+      "expectations": [
+        "Says orphans=0 does not show exited children whose parent is still alive",
+        "Registers the exit waiter at spawn and awaits the exit in cleanup before the next blocking check, also when an assertion failed",
+        "Bounds the wait, reports a timeout with the owning test, and handles launch failure and already-exited children",
+        "Does not kill or claim unrelated or reused PIDs; only the parent can collect its child"
+      ]
     }
   ]
 }

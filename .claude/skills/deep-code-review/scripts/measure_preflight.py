@@ -8,6 +8,8 @@ a missing installed entry is exempt only if the committed one is optional, devOp
 not committed counts), when either lockfile is unreadable or has no "packages" key (fail closed), or when a given
 generated dev-types dir (relative to root) exists. Prints each difference, then PASS, or FAIL plus the line
 `scope-limit: measured without a passing preflight`. Read-only.
+Also prints one WARNING (exit code unchanged) when `node --version` has another major than the release image (last
+`FROM node:N` of DIR/Dockerfile) or DIR/.nvmrc. No pin, a non-numeric pin or no local node: silent.
 
 --check-rows FILE: every line starting `measurement:` is a row and must carry `preflight: PASS` or the exact
 line `scope-limit: measured without a passing preflight`; exits 1 naming each row with neither (a `preflight: FAIL`
@@ -16,6 +18,8 @@ row counts), 2 when FILE is unreadable. A file with no row passes. Row format: r
 import argparse
 import json
 import os
+import re
+import subprocess
 import sys
 
 PFX = "node_modules/"
@@ -26,6 +30,26 @@ def pkgs(path):
     with open(path) as f:
         p = json.load(f)["packages"]
     return {k: v for k, v in p.items() if k.startswith(PFX)}
+
+
+def node_warnings(root):
+    """One line per pin file (Dockerfile, .nvmrc) whose Node major differs from the local `node --version`."""
+    pins = []
+    for name, rx in (("Dockerfile", r"(?im)^FROM\s+(?:--\S+\s+)*(?:\S+/)?node:(\d+)"), (".nvmrc", r"\A\s*v?(\d+)")):
+        try:
+            with open(os.path.join(root, name), encoding="utf-8", errors="replace") as f:
+                found = re.findall(rx, f.read())
+        except OSError:
+            continue
+        if found:
+            pins.append((name, found[-1]))
+    if not pins:
+        return []
+    try:
+        local = re.match(r"v(\d+)", subprocess.run(["node", "--version"], capture_output=True, text=True, timeout=10).stdout)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [f"WARNING: local Node {local[1]} differs from Node {v} in {name}" for name, v in pins if local and v != local[1]]
 
 
 def check_rows(path):
@@ -69,7 +93,7 @@ def main(argv=None):
             bad.append(f"differs: {k} installed {h.get('version')} committed {w.get('version')} (integrity may differ)")
     bad += [f"installed but not committed: {k}" for k in have if k not in want and not have[k].get("link")]
     bad += [f"dev-types dir exists: {d}" for d in a.dev_types if os.path.exists(os.path.join(a.root, d))]
-    for b in bad:
+    for b in bad + node_warnings(a.root):
         print(b)
     print("FAIL" if bad else "PASS")
     if bad:

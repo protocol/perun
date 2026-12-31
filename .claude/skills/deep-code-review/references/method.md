@@ -325,12 +325,12 @@ a higher bar: (a) **search by behaviour, not one idiom** — enumerate the encod
 concept can take (a focus ring is `ring` / `outline` / `stroke` / `box-shadow` / a
 rendered overlay; navigation is a route / query param / hash / id-keyed overlay; state is
 a class / data-attr / ARIA / component state) and grep all of them, since one pattern is
-one hypothesis, not a survey; (b) **confirm the absence at runtime** — render it and look
-(principle 2: *an absence is evidence only after a positive control fires*); if you could
+no survey; (b) **confirm the absence at runtime** (render and look;
+principle 2: *an absence is evidence only after a positive control fires*); if you could
 not boot (memory pressure, no build), the finding is **`unverified` — unconfirmed-absent**,
-not a gap; (c) when it leaves for a downstream builder, the brief instructs the builder to
-**re-confirm the gap before building** and report back if the capability already exists;
-(d) a disproven absence is **reported back loudly** to whoever holds the inventory, or the
+not a gap. A shell error line in the output voids the absence; (c) a downstream builder's brief tells it to
+**re-confirm the gap before building** and report a capability that already exists;
+(d) a disproven absence is **reported loudly** to whoever holds the inventory, or the
 same false gap is re-briefed to the next lane. The verification surface a finding names
 (`report-format.md`, *name the procedure*) includes, for an absence, the search space it
 covered.

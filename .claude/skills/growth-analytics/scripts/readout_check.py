@@ -11,11 +11,15 @@ pre-registered input is absent prints SKIP (never a default). Keys:
             (reported unadjusted, never Holm-adjusted)
   sample_size: "planned_sample_size" (total, both arms; checks only observed n >= plan)
   run-length: "planned_days"
+  arms:     "factor": name of the setting under test, "effective": {"control": {...}, "variant": {...}}
+            (each arm's settings as printed by the running system at the end of the run, not copied
+            from the command line); optional "live": {name: value} constants of the live system
+            (the factor itself is ignored there)
 
 Prints one `PASS|FAIL|SKIP <rule>: <detail>` line per rule in a fixed order; no clock, no network.
 SRM and Holm are standard checks the skill does not name: mechanized conventions, not skill doctrine.
-Exit: 0 no FAIL and at least one PASS, 1 any FAIL, 2 bad input (`ERROR <reason>`, no traceback),
-3 every rule SKIPped (`INCONCLUSIVE: nothing pre-registered`).
+Exit: 1 any FAIL, 2 bad input (`ERROR <reason>`, no traceback), 3 no FAIL and every rule except `arms`
+SKIPped (`INCONCLUSIVE: nothing pre-registered`), else 0.
 """
 from __future__ import annotations
 
@@ -122,7 +126,34 @@ def days(r: dict) -> tuple[str, str]:
     return ("PASS" if ran >= plan else "FAIL"), f"ran {ran} days, planned {plan}"
 
 
-RULES = (("srm", srm), ("holm", holm), ("sample_size", sample_size), ("run-length", days))
+def _same(a: object, b: object) -> bool:
+    return a == b and isinstance(a, bool) == isinstance(b, bool)  # JSON true is not 1
+
+
+def compared(r: dict) -> tuple[str, str]:
+    """The `arms` rule: the factor differs between the arms, everything else is equal and live."""
+    missing = [k for k in ("factor", "effective") if k not in r]
+    if missing:
+        a = _arms(r)
+        hint = "; both arms have the same counts, check that the treatment was applied" if a["control"] == a["variant"] else ""
+        return "SKIP", f"no {' or '.join(missing)}{hint}"
+    f, eff, live = r["factor"], r["effective"], r.get("live", {})
+    if not isinstance(eff, dict) or set(eff) != set(ARMS) or not all(isinstance(eff[k], dict) for k in ARMS):
+        raise ValueError("effective must have exactly the keys control and variant, each an object")
+    if not isinstance(live, dict):
+        raise ValueError("live must be an object of name: value")
+    c, v = (eff[k] for k in ARMS)
+    if not isinstance(f, str) or f not in c or f not in v:
+        raise ValueError("factor must name a setting present in both arms of effective")
+    bad = [f"{f} is {json.dumps(c[f])} in both arms, nothing was compared"] if _same(c[f], v[f]) else []
+    bad += [f"{k} differs between the arms" for k in sorted((set(c) | set(v)) - {f})
+            if k not in c or k not in v or not _same(c[k], v[k])]
+    bad += [f"{k} is not the live value {json.dumps(x)}" for k, x in live.items()
+            if k != f and not all(k in s and _same(s[k], x) for s in (c, v))]
+    return ("FAIL" if bad else "PASS"), "; ".join(bad) or f"{f}: {json.dumps(c[f])} vs {json.dumps(v[f])}, no other difference"
+
+
+RULES = (("srm", srm), ("holm", holm), ("sample_size", sample_size), ("run-length", days), ("arms", compared))
 
 
 def main(argv: list[str]) -> int:
@@ -147,7 +178,7 @@ def main(argv: list[str]) -> int:
         print(f"{status} {name}: {detail}")
     if any(s == "FAIL" for _, s, _ in results):
         return 1
-    if all(s == "SKIP" for _, s, _ in results):
+    if all(s == "SKIP" for name, s, _ in results if name != "arms"):
         print("INCONCLUSIVE: nothing pre-registered")
         return 3
     return 0

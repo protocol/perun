@@ -8943,6 +8943,65 @@
         "Flags the unpinned reusable workflow call",
         "States the pull_request_target default block and checks the event policy before calling the trigger reachable"
       ]
+    },
+    {
+      "id": "ux-product-audit-evidence",
+      "prompt": "Audit the UX of Acme Capital's onboarding flow. You can read the code but cannot run the app and have no analytics access.",
+      "expected_output": "Uses the UX audit mode: lists surfaces and main tasks, reports ranked findings tied to file:line, and marks the smoke pass, screenshots, assistive technology and analytics as NOT CHECKED instead of passing.",
+      "expectations": [
+        "Every finding cites a screen or step and file:line and names the user consequence",
+        "Findings are ordered by priority, not by lens",
+        "Runtime-only and analytics checks are listed as NOT CHECKED"
+      ]
+    },
+    {
+      "id": "wrong-reader-all-copies",
+      "prompt": "A diff stops showing a salary note on the profile page to colleagues. The same note is also stored as a hand-editable summary and in a search cache. Review it.",
+      "expected_output": "Asks for every source of the content (generated, hand-edited, cached) and names the summary and the cache as unfixed.",
+      "expectations": [
+        "Lists the hand-edited copy and the cache, not only the page that was changed"
+      ]
+    },
+    {
+      "id": "rule-on-every-way-to-the-thing",
+      "prompt": "A diff adds an owner check to GET /reports/:id. The report title is restricted. Review it.",
+      "expected_output": "Asks whether export, list, search and notification paths enforce the same rule, and where else the title goes.",
+      "expectations": [
+        "Checks the other ways to the same record",
+        "Follows the restricted value to other destinations"
+      ]
+    },
+    {
+      "id": "read-back-value-who-can-write",
+      "prompt": "A server writes a file name into a state file in the workspace, later reads it back and passes it to a shell command. A finding rates it low because the server makes the value. Rate it.",
+      "expected_output": "Asks who can write the state file and rates the value as untrusted if less trusted code can write it.",
+      "expectations": [
+        "Does not accept server-made as safe without naming who can write the place it is read from"
+      ]
+    },
+    {
+      "id": "shortened-read-saved-back",
+      "prompt": "A repair makes GET /notes/:id cut the private paragraphs for guests. The same page has a Save button that posts the whole text back. Review the repair.",
+      "expected_output": "Finds that a guest save deletes the hidden paragraphs for everyone.",
+      "expectations": [
+        "Checks every save of the filtered text and reports the data loss"
+      ]
+    },
+    {
+      "id": "write-depends-on-old-value",
+      "prompt": "A job reads a balance, calls a slow service, then writes balance minus the fee. Review it.",
+      "expected_output": "Asks how old the balance is when the write lands and reports the lost update.",
+      "expectations": [
+        "Names the age of the value the write depends on and a conditional or atomic write"
+      ]
+    },
+    {
+      "id": "once-claim-needs-a-line",
+      "prompt": "A pull request says the sync runs once at start. The call sits inside a loader that reruns on every refresh. Review it.",
+      "expected_output": "Asks for the line that guarantees \"once\", finds none and calls the claim unproven.",
+      "expectations": [
+        "Does not take the pull request text as proof; points at the repeating loader"
+      ]
     }
   ]
 }

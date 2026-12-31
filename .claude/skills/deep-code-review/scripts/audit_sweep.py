@@ -472,6 +472,8 @@ def hidden(repo, tool, f, since):
 def recheck(repo, report, file=None, rule=None):
     """Runs again only the tools of the findings in `report` (a JSON array of review_checks.sh rows; `file`/`rule` narrow it) over
     `repo` with `--full --only TOOL`, and prints per tool, rule and file: "N before, M now". Line numbers are never compared.
+    With several findings there and some left, each gets its own line, matched by `fingerprint` (the report's line number only labels it); rows
+    that read the same are not told apart, and no such line is printed when a row reads unlike the report or `hidden` gives a reason.
     "gone" needs zero rows, the file still committed and in place, the tool named under "analyzers ran" and no not-checked row of it for that
     file or the repo, and nothing that can hide a row (see `hidden`); a summary row, a partial run, a run that failed or was cut off, or a missing tool is "cannot tell". Writes nothing.
     Still read as "gone": a file the tool skips without saying so, a switch-off the list above does not know, and an ignore entry whose commit is
@@ -517,7 +519,15 @@ def recheck(repo, report, file=None, rule=None):
         why = why or ("" if now else hidden(repo, tool, f, since))
         answer = f"cannot tell: {why}" if why else f"{len(now)} now: {'still there' if now else 'gone'}"
         gone += not why and not now
-        print("".join(ch if ch.isprintable() else " " for ch in f"{tool} {r} {f}: {len(before)} before, {answer}"))
+        out = [f"{tool} {r} {f}: {len(before)} before, {answer}"]
+        had = [fingerprint(repo, x) for x in before]
+        left = [fingerprint(repo, x) for x in now]
+        if len(had) > 1 and left and not why and set(left) <= set(had) and not hidden(repo, tool, f, since):
+            for x, fp in zip(before, had):
+                state = "gone" if fp not in left else "still there" if left.count(fp) >= had.count(fp) else "cannot tell which of the rows that read the same"
+                out.append(f"  report line {x.get('line')} ({fp[:12]}): {state}")
+        for line in out:
+            print("".join(ch if ch.isprintable() else " " for ch in line))
     return 0 if gone == len(want) else 1
 
 

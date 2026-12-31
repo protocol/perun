@@ -1,0 +1,1 @@
+- When a re-check after a fix still finds some of several findings of one rule in a file, it now says which of them is gone and which is still there. Findings that read exactly the same cannot be told apart, and it says so.

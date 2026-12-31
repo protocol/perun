@@ -16,7 +16,7 @@ Copilot, and OWASP: no new URL, version, or date the reviewer did not fetch (pri
 fabrication).
 ## Routed depth — load on trigger
 
-This file holds what every UI review needs: the read-first stance, every data state, encoding and colour-alone, self-evidence and density, the named-standard rule, the 🚩 grep, and the pre-ship checklist. Depth lives in sub-files; load one only when its trigger matches the target or the diff:
+This file holds what every UI review needs. Depth lives in sub-files; load one only when its trigger matches the target or the diff:
 
 | Load | When the target or diff … |
 |---|---|
@@ -27,6 +27,7 @@ This file holds what every UI review needs: the read-first stance, every data st
 | `ux-components.md` | renders one concept in more than one place: a shared component or design token, a design-system migration, sibling view variants, a shared search or view-switch across layouts, or one component at single-entity and aggregate scope, or the pre-ship one-component-per-concept box is being ruled |
 | `ux-interaction.md` | adds or changes an interactive control: an input's read-back, a completion message, rich text, a filter or facet option, an in-page anchor, a disabled or hydration-gated control, a disclosure default, change history, or hover / focus parity across instances |
 | `ux-sweep.md` | is a FULL (or broad DIFF) review of a runnable UI, rests a finding on screenshots, compares surfaces for consistency, answers an owner's "feels like a prototype", or ships an export / print / share path |
+| `ux-audit-mode.md` | is a UX or product audit of an app |
 | `ux-gates.md` | claims a UI change verified on screenshot evidence, sets or reviews auto-merge policy for UI changes, imprints a UX gate (Phase 6), or is a parity task (gate 4, the parity differ) |
 
 
@@ -228,7 +229,7 @@ only some destructure and branch on its readiness/error field alongside the valu
 - [ ] Verified live in the running product, in more than the happy-path state — **including the default state a user lands on** (signed-out / no-role / default route / local default), not only a mock or a hand-picked persona view?
 - [ ] Any "matches / exact / parity" claim checked against the **default served state of the tree under review** as the canonical surface (not whichever tree happens to hold the port — name url · branch · sha, `report-format.md`) — and if it rests on a non-default surface, does it **name** that surface and say the default was not checked?
 - [ ] "Looks the same" backed by a **rendered-appearance** diff of the default state vs the reference (screenshot / computed styles), **not** section-presence, DOM order, a passing test, or loaded data — and stating **which axis** (structure / styling / content / data) the evidence covers, without "fixing" data to answer a styling complaint?
-- [ ] Parity task: differences classified **structural vs cosmetic** (structural parity first; a structural divergence **never** called "close / 1:1"); every "matches" claim gated on a **mechanical differ** (diff image + structured mismatch list attached, not an assertion); reference read at its **highest fidelity** (running build > source > screenshot); **no mock sample value copied** into the product; and the differ run **both ways** (design→app and app→design), both lists **resolved** (design→app empty; each app→design entry restyled into the target language, decoration removed, or owner-adjudicated — an app-only element is a finding to resolve, never a silent bonus)?
+- [ ] Parity task: differences classified **structural vs cosmetic** (structural parity first; a structural divergence **never** called "close / 1:1"); every "matches" claim gated on a **mechanical differ** (e.g. agentic-delivery's `shot_diff.py`; diff image + mismatch list attached, not an assertion); reference read at its **highest fidelity** (running build > source > screenshot); **no mock sample value copied**; and the differ run **both ways** (design→app and app→design), both lists **resolved** (design→app empty; each app→design entry restyled into the target language, decoration removed, or owner-adjudicated — an app-only element is a finding to resolve, never a silent bonus)?
 - [ ] Parity **delta** established by rendering **both sides at the same viewport width** (a one-sided crop is a hypothesis, never the evidence), and each app-only / design-only element's **state confirmed on the other side** (present-but-collapsed / disabled-by-data / in-a-menu) before it is called a delta?
 - [ ] Did **not reconfigure the default** (persona / seed / flag / env) and then claim "verified on the default" — checked the pre-existing default and disclosed any change to it?
 - [ ] Every styling / placement delta enumerated in **one** side-by-side pass and fixed against that inventory — not piecemeal-fix-then-redeclare-done?

@@ -31,7 +31,7 @@ def run(drop=(), **over):
         with open(p, "w") as f:
             json.dump(r, f)
         o = subprocess.run([sys.executable, SCRIPT, p], capture_output=True, text=True)
-    status = {ln.split()[1].rstrip(":"): ln.split()[0] for ln in o.stdout.splitlines() if ln.split()[0] in ("PASS", "FAIL", "SKIP")}
+    status = {ln.split()[1].rstrip(":"): ln.split()[0] for ln in o.stdout.splitlines() if ln.split()[0] in ("PASS", "FAIL", "SKIP") and ln.split()[1] != "arms:"}  # arms: test_ga_readout_arms.py
     return o.returncode, status, o.stdout + o.stderr
 
 

@@ -1515,7 +1515,27 @@ def _num(value) -> str:
     return str(int(value)) if float(value).is_integer() else str(value)
 
 
-def check_budget(report: dict, budget: dict) -> list:
+def tool_list(kind: str, project: str) -> str:
+    """The tool list of lane type `kind`, as its agent file states it; "" when unknown (never guessed).
+
+    The file is KIND.md in the agents folder of `project`, else of the home directory. A file with neither
+    `tools:` nor `disallowedTools:` gives every tool, as does the built-in `general-purpose`. Reads only.
+    """
+    if not re.fullmatch(r"[\w.-]+", kind):
+        return ""
+    for base in (project, os.path.expanduser("~")):
+        try:
+            with open(os.path.join(base, ".claude", "agents", kind + ".md"), encoding="utf-8", errors="replace") as fh:
+                front = re.match(r"---\n(.*?)\n---", fh.read(), re.S)
+        except OSError:
+            continue
+        rows = re.findall(r"^(tools|disallowedTools):(.*(?:\n[ \t]*-.*)*)", front[1] if front else "", re.M)
+        lists = [f"{key}: " + ", ".join(v.strip(" \t-[]") for v in value.split("\n") if v.strip()) for key, value in rows]
+        return "".join(c for c in "; ".join(lists) if c.isprintable())[:200] or "all tools"
+    return "all tools" if kind == "general-purpose" else ""
+
+
+def check_budget(report: dict, budget: dict, project: str = ".") -> list:
     """Return one breach line per exceeded cap: orchestrator first, then lanes by file.
 
     Pure and deterministic: same report + budget, same lines in the same order.
@@ -1536,7 +1556,11 @@ def check_budget(report: dict, budget: dict) -> list:
             is_floor = metric.startswith("min_")
             if (value < cap) if is_floor else (value > cap):
                 op = "<" if is_floor else ">"
-                lines.append(f"BREACH lane={lane['file']} {metric}={_num(value)} {op} {_num(cap)} -> {lever}")
+                kind = lane.get("agent_type", "unknown") if metric == "max_startup_tokens" else "unknown"
+                ran = "" if kind == "unknown" else f" (this lane ran as `{kind}`)"  # the type brings the tool list
+                tools = tool_list(kind, project) if ran else ""
+                ran += f"; its tool list: {tools}" if tools else ""
+                lines.append(f"BREACH lane={lane['file']} {metric}={_num(value)} {op} {_num(cap)} -> {lever}{ran}")
     return lines
 
 
@@ -2813,7 +2837,7 @@ def main(argv=None) -> int:
             for reason in reasons:
                 print(f"COULD_NOT_CHECK: {reason}", file=sys.stderr)
             return ERROR
-        breaches = check_budget(report, budget)
+        breaches = check_budget(report, budget, args.project)
         if not breaches:
             print(f"token budget: ok ({report['subagents_count']} lanes, "
                   f"orchestration share {report['orchestration_share'] * 100:.1f}%)")

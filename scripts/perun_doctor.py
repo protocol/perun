@@ -378,7 +378,7 @@ def disk_free(repo):
         return "INFO", "could not read free space: not checked"
     return ("FAIL" if free < fail_gb else "WARN" if free < warn_gb else "OK",
             f"{free:.1f} GiB free on the repo's volume (warn < {warn_gb:g}, fail < {fail_gb:g}; PERUN_DISK_WARN_GB / PERUN_DISK_FAIL_GB)" + note
-            + (". List finished lane worktrees and merged branches: bash .claude/skills/agentic-delivery/scripts/reclaim_disk.sh (add --apply to remove them)" if free < warn_gb else ""))
+            + (f". List finished lane worktrees and merged branches: bash '{SRC}/.claude/skills/agentic-delivery/scripts/reclaim_disk.sh' (--apply removes them)" if free < warn_gb else ""))
 
 
 def check(repo, home):

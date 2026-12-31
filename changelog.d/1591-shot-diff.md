@@ -1,0 +1,1 @@
+- A new `shot_diff.py REFERENCE.png SHOT.png` lists where a screenshot differs from the design picture. It is run by hand; no guard asks for it yet (#1591).

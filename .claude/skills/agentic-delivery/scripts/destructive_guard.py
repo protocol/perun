@@ -39,10 +39,16 @@ except BaseException as e:
 
 if _script:
     try:
-        _rc = main()
+        _rc = main()  # noqa: F821 (defined by the core executed above)
     except SystemExit as e:
         _rc = e.code
     except BaseException as e:
         print(f"Blocked: destructive guard crashed ({type(e).__name__}), so the command was not vetted.", file=sys.stderr)
         _rc = 2
+    if _rc != 0:
+        try:  # record that the rail fired; this never changes the verdict
+            import rail_log
+            rail_log.fired("destructive_guard")
+        except Exception:
+            pass
     sys.exit(_rc if _rc in (0, 2) else 2)  # Claude Code allows on any exit but 2, so every failure blocks

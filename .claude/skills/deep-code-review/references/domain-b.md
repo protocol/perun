@@ -32,6 +32,7 @@ unwalked domain.
 - **A05 Injection** — detect: trace every untrusted value to each interpreter
   sink. 🚩 string-built SQL/shell/template/LDAP, `innerHTML`, unparameterized
   query.
+  A value read back is input too: who can write that file or table?
 - **A06 Insecure Design** — detect: walk Phase 0's abuse row for the money /
   write / secret rows and name the missing control. 🚩 no rate limit on a paid or
   mutating action, business rule enforced only client-side, no approval on an
@@ -49,9 +50,11 @@ unwalked domain.
   path *returns*, not what it logs. 🚩 a gate that fails **open** on error, a
   `catch` that returns success/empty-200, an exception message carrying upstream
   internals (cross-ref F).
-- **Gates fail closed; prefer allow-lists to deny-lists** (asymmetric failure: a
-  forgotten deny entry ships the leak silently; a forgotten allow entry blocks
-  loudly). When a gate's own config input is absent **or empty/whitespace-only**,
+- **A value reaches the wrong reader?** List every source of that content: generated,
+  hand-edited, cached. A new access rule must hold on every way to the same thing;
+  follow the restricted value everywhere else it goes.
+- **Gates fail closed; prefer allow-lists to deny-lists** (a forgotten
+  deny entry leaks silently). When a gate's own config input is absent **or empty/whitespace-only**,
   **refuse rather than pass** — a non-empty result is not proof the layer ran.
   Enforce an **egress allow-list that a test scans the source against**, so the
   security doc can't drift from the code.
@@ -61,11 +64,8 @@ unwalked domain.
   enable when any check reads OPEN** — or is it merely present in the source? When
   the proof is unavailable or the environment is misconfigured, the feature must
   **fail closed (disabled)**, not silently proceed on the assumption the gate is
-  wired. An unproven gate that *reads* as safe is itself the finding — this is what
-  separates defense-in-depth theatre from a real fail-closed posture, and it
-  extends principle 2 ("what a project enforces is verified against the enforcement
-  artifact, not the doc") to runtime. Cross-ref C (tool-authz proven live) and F
-  (subsystem proven to execute).
+  wired. An unproven gate that *reads* as safe is itself the finding (principle 2, at
+  runtime; cross-ref C, F).
 - **Before rating a "sensitive/gated data exposed" finding, establish the actual
   exposure boundary** — is the data-carrying artifact tracked in version control,
   served on an unauthenticated route, or in a client bundle? Pin severity to that

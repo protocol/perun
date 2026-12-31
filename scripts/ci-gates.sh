@@ -23,7 +23,7 @@
 #   binaries <root>                    no git-tracked file at a banned image/media/archive/build-output extension (allowlist: scripts/binaries-allowlist.tsv)
 #   mustload --config <file> <root>      every SKILL.md load-map archetype's MUST-LOAD token-est total is within its frozen mustload-budgets.tsv ceiling; the Phase 0-2 floor equals its pin exactly, and every " when " ref is a pinned phase-conditional row
 #   rules --baseline <file> [--base <ref>] [--list] <root>
-#                                        every MUST/NEVER/ALWAYS (or bold "Never") rule line in a SKILL.md must sit in a paragraph that names a mechanism (scripts/, ci-gates, evals, hook) or says "advisory"; unenforced rules not in the baseline FAIL (ratchet); --base: baseline rows added vs <ref> need a `rule-baseline-raise:` commit marker
+#                                        every MUST/NEVER/ALWAYS (or bold "Never") rule line in a SKILL.md or AGENTS.md (where a repeated rule number also fails) must sit in a paragraph that names a mechanism (scripts/, ci-gates, evals, hook) or says "advisory"; unenforced rules not in the baseline FAIL (ratchet); --base: baseline rows added vs <ref> need a `rule-baseline-raise:` commit marker
 #   tests-wired --allowlist <file> <root>
 #                                        every scripts/test_*.py and scripts/test-*.sh is run by CI (named in scripts/ci-tests.d/*.sh, .github/workflows/*.yml or a test they run) or listed in <file> with a reason; a stale row FAILS
 #   rails [--audit] <root>               every guard/hook script (name ends _guard/_gate/_cap/_hook, or a hook template wires it) carries `# rail: owner=..., why=..., review=YYYY-MM-DD`; a missing or empty field or a bad date FAILS; --audit lists rails past their review date (never removes one)
@@ -1560,7 +1560,7 @@ cmd_mustload() {
 }
 
 # ---------------------------------------------------------------------------
-# rules — rule-enforcement lint. A "hard rule" is a line in a SKILL.md with
+# rules — rule-enforcement lint. A "hard rule" is a line in a SKILL.md or in the project's AGENTS.md with
 # uppercase MUST/NEVER/ALWAYS or a bold leading "Never". It is enforced when
 # its blank-line-bounded paragraph names a mechanism (scripts/, ci-gates,
 # evals, hook) or is marked advisory/enforced. Heuristic by design (prose
@@ -1570,9 +1570,9 @@ cmd_mustload() {
 # ---------------------------------------------------------------------------
 rules_scan() {
   local f
-  for f in "$1"/.claude/skills/*/SKILL.md; do
+  for f in "$1"/.claude/skills/*/SKILL.md "$1"/AGENTS.md; do
     [ -f "$f" ] || continue
-    # awk-v-ok: one SKILL.md path
+    # awk-v-ok: one SKILL.md or AGENTS.md path
     awk -v P="${f#"$1"/}" '
       function flush(  i) {
         if (!(para ~ /scripts\/|ci-gates|evals?\/|evals\.json|[Hh]ook|[Aa]dvisory|[Ee]nforced/))
@@ -1587,6 +1587,20 @@ rules_scan() {
           sub(/^[[:space:]]+/, "", t); rl[++n] = substr(t, 1, 160) } }
       END { flush() }' "$f"
   done | LC_ALL=C sort -u
+}
+
+# A rule number used twice under one heading of AGENTS.md (outside code fences). "1." is exempt: markdown
+# auto-numbering writes every item as 1, and a second list under one heading restarts there.
+rules_dupes() {
+  [ -f "$1/AGENTS.md" ] || return 0
+  awk '
+    /^[[:space:]]*(```|~~~)/ { m = $0; sub(/^[[:space:]]*/, "", m); m = substr(m, 1, 3)
+      if (fence == "") fence = m; else if (m == fence) fence = ""; next }
+    fence != "" { next }
+    /^#/ || /^1[.)] / { split("", seen); next }
+    /^[0-9]+[.)] / { n = $0; sub(/[.)].*/, "", n)
+      if (n + 0 > 1 && (n in seen)) printf "AGENTS.md:%d duplicate rule number %s (first on line %d)\n", NR, n, seen[n]
+      else seen[n] = NR }' "$1/AGENTS.md"
 }
 
 cmd_rules() {
@@ -1605,6 +1619,8 @@ cmd_rules() {
   cur="$(rules_scan "$root")"
   if [ "$list" -eq 1 ]; then printf '%s\n' "$cur"; return 0; fi
   [ -n "$baseline" ] && [ -f "$baseline" ] || die "rules: --baseline <file> is required and must exist (fail closed)"
+  local dup; dup="$(rules_dupes "$root")"
+  [ -z "$dup" ] || { printf '%s\n' "$dup" >&2; die "rules: duplicate rule number(s) in AGENTS.md"; }
   # comm in the C locale like the sorts that feed it: a UTF-8 collation orders these rows differently and comm then sees unsorted input
   new="$(LC_ALL=C comm -23 <(printf '%s\n' "$cur") <(LC_ALL=C sort -u "$baseline"))"
   if [ -n "$new" ]; then
@@ -1876,16 +1892,22 @@ print(f"guard-registry: ok ({hooks} hooks, {len(guards) - hooks} gates)")
 if report:
     cutoff = today - datetime.timedelta(days=days)
 
-    def fires(path):
+    def fires(path, name):
         """(fires since the cutoff, newest dated line) of a readable log that holds a dated line, else None = unknown (an emptied or rotated log too)."""
         try:
             with open(os.path.expanduser(os.path.expandvars(path)), encoding="utf-8", errors="replace") as fh:
-                dated = [d for d in (day(l[:10]) for l in fh.read().splitlines()) if d]
+                lines = fh.read().splitlines()
         except OSError:
             return None
+        if os.path.basename(path) == "rail-fire.log":  # one shared log (rail_log.py): `<day> <guard>` lines and `<day> since`
+            last = {w[1]: day(w[0]) for w in (l.split() for l in lines) if len(w) == 2}
+            if last.get(name):
+                return (int(last[name] >= cutoff), last[name])
+            return (0, "never") if last.get("since") and last["since"] <= cutoff else None
+        dated = [d for d in (day(l[:10]) for l in lines) if d]
         return (sum(d >= cutoff for d in dated), max(dated)) if dated else None
 
-    seen = {g: fires(r[3]) if r[3] else None for g, r in rows.items()}
+    seen = {g: fires(r[3], g.rsplit("/", 1)[-1][:-3]) if r[3] else None for g, r in rows.items()}
     late = [g for g in sorted(rows) if rows[g][2] < today]
     quiet = [g for g in sorted(rows) if seen[g] is not None and seen[g][0] == 0]
     print(f"guard-registry: report {today}, fire window {days} days")

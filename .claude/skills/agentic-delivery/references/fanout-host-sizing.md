@@ -72,6 +72,12 @@ load (`stage_run.py` does, capped at 3x); a worker count may not be fixed by it.
 
 A fan-out's worker count has a floor that scales with the core count (`perun_policy.py` `slot_floor`: an eighth of the cores, never a fixed 2 or 8): when the host is too busy to give the floor, wait for it (`fanout_workers`, `PERUN_FANOUT_WAIT_SECS`) instead of shrinking; a 2-worker run froze for an hour at load 39 on an 88-vCPU host. `xargs -P` takes the core count, never a literal (`scripts/test_host_scaling.py`).
 
+**When a check starts another pool, what bounds the total expensive work under this one grant?** Three slots running three
+checks of three workers each is nine tasks under one admitted job. Pass the remaining allowance down, share permits, or
+parallelize one level only. A coordinator waiting for children releases its last permit first. A worker keeps its permit
+until its cleanup finishes, also on failure or cancellation: check the peak during teardown, that a cancelled job cannot
+report success, and count expensive workers apart from idle supervisors. A pattern: no script enforces it.
+
 ## Escalate a lane, don't just retry it
 
 **Escalate a lane, don't just retry it.** After two equivalent failures on the

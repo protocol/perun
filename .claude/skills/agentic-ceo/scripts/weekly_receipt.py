@@ -36,11 +36,14 @@ def _run(cmd):
     return r.stdout if r.returncode == 0 else None
 
 
-def count_lines(path):
+def count_lines(path, flag):
+    """Non-blank lines of the file, or a str: why the count is unknown."""
+    if not path:
+        return f"no {flag} file"
     try:
         return sum(1 for ln in Path(path).read_text(encoding="utf-8").splitlines() if ln.strip())
-    except (OSError, TypeError):
-        return None
+    except (OSError, UnicodeError):
+        return f"{flag} file not readable"
 
 
 def window_since(days):
@@ -48,25 +51,25 @@ def window_since(days):
 
 
 def session_tokens(session, days):
-    """Input-equivalent + output tokens (main + subagents), the same measure token_ratchet uses, or None."""
+    """Input-equivalent + output tokens (main + subagents), the same measure token_ratchet uses, or a str: why it is unknown."""
     if not session:
-        return None
+        return "no --session log"
     try:
         return tr.report_weighted_tokens(tr.build_report(session, window_since(days)))
     except (OSError, ValueError, KeyError):
-        return None
+        return "--session log not readable"
 
 
 def spend_total(path):
-    """Sum of spend_report.py --json totals plus count of unpriced rows, or None."""
+    """Sum of spend_report.py --json totals plus count of unpriced rows, or a str: why it is unknown."""
     if not path:
-        return None
+        return "no --spend export"
     out = _run([sys.executable, str(SPEND), path, "--json"])
     try:
         d = json.loads(out)
         return sum((Decimal(v["total"]) for v in d.values()), Decimal(0)), sum(v["unpriced_rows"] for v in d.values())
     except (TypeError, ValueError, KeyError):
-        return None
+        return "--spend export not readable"
 
 
 def github_windows(repo, days, get=None):
@@ -110,17 +113,20 @@ def card(a, get=None):
     prs = tr.pr_count(window_since(a.days), a.repo)
     toks = session_tokens(a.session, a.days)
     spend = spend_total(a.spend)
-    findings, holds = count_lines(a.findings), count_lines(a.holds)
-    u = lambda v: "unknown" if v is None else v  # noqa: E731
-    if toks is None or not prs:
-        per = None
+    findings, holds = count_lines(a.findings, "--findings"), count_lines(a.holds, "--holds")
+    u = lambda v: f"unknown ({v})" if isinstance(v, str) else v  # noqa: E731
+    if isinstance(toks, str):
+        per, shown = None, u(toks)
+    elif not prs:
+        per, shown = None, "unknown (no merge commit counted in git)"
     else:
         per = int(toks / prs)
+        shown = f"{per:,} (merge commits in git: {prs})"
     if per is None or not a.baseline:
         vs = "unknown (needs session tokens, at least 1 merge commit in git and --baseline)"
     else:
         vs = f"{(per - a.baseline) * 100 // a.baseline:+d}% vs baseline {a.baseline:,} (ESTIMATE: one session log, not every session)"
-    sp = "unknown" if spend is None else f"${spend[0]} ({spend[1]} unpriced rows excluded)"
+    sp = u(spend) if isinstance(spend, str) else f"${spend[0]} ({spend[1]} unpriced rows excluded)"
     merged = windows[0]["merged"]
     if isinstance(merged, str):  # a squash merge leaves no merge commit: git's count is a lower bound, and 0 says nothing
         landed, source = f"at least {prs}" if prs else f"unknown ({merged})", "git, merge commits only"
@@ -136,7 +142,7 @@ def card(a, get=None):
         f"PR lead time:       {lead}   [source: the same pull requests]",
         f"Gate pass rate:     {gates}   [source: GitHub Actions]",
         f"Review findings:    {u(findings)}   [source: --findings file, one per line]",
-        f"Tokens per PR:      {u(per if per is None else f'{per:,} (merge commits in git: {prs})')}; {vs}   [source: token_report.py]",
+        f"Tokens per PR:      {shown}; {vs}   [source: token_report.py]",
         f"Spend:              {sp}   [source: spend_report.py on your export]",
         f"Heavy-job holds:    {u(holds)}   [source: --holds file, one per line]",
         "unknown = no data supplied or readable; nothing here is guessed.",

@@ -2,6 +2,8 @@
 
 Read this when the fast path in `SKILL.md` is not enough: you are choosing the North Star, reading the funnel, writing the event taxonomy or the stage call, designing or reading an experiment, making a recompute-then-decide call, or need the definition of done, the anti-rationalization table, the standards list or the verification cases. It is the previous `SKILL.md` body, moved here unchanged; the hard rules and routing stay in `SKILL.md`.
 
+For an A/B readout: Print the effective settings from the running system at the end of each arm.
+
 Decide what to measure, and read it honestly, once the product is being built
 or shipped. The failure this kills is a dashboard full of numbers that rise
 while the business does not: vanity metrics, instrument-everything noise, and

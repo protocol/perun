@@ -15,6 +15,7 @@
 # Suppression: semgrep, bandit, ruff-security and zizmor run with inline ignore comments off, and the last two without repository configuration (ruff --isolated, zizmor --no-config); the ruff lint pass is unchanged. A row whose line asks to
 # be hidden is shown and counted on the closing lines; with reason text it is marked "suppressed-with-reason: low" (diff mode: only when the diff adds neither line). opengrep is the exception (not-checked row).
 # The repository's own semgrep rules (.semgrep.yml or .semgrep) run as a second call that only adds rows (ids "repo.*"); if it fails, one not-checked row says so.
+# REVIEW_SEMGREP_EXTRA adds local rule packs on top (':' separated, never downloaded).
 # semgrep uses REVIEW_SEMGREP_CONFIG (the operator's rules, alone), else the bundled taint rules plus the p/default pack (never `--config auto`; the local snapshot provision_tools.sh --print warms stands in for the registry pack when present).
 # If that pack errors or hangs to the timeout, that 200-file chunk reruns with the bundled rules alone (the later chunks too, unless an earlier pack run succeeded) and the run says so, so it never reads as a
 # full clean: `semgrep(bundled-only)` under analyzers ran (and under partial and fixable in the closing line), `semgrep p/default pack (<why>)` under NOT RUN and a not-checked row, with the fix named (a warm
@@ -31,6 +32,7 @@
 # Built-in too, base mode only (a --full scan has no diff): sibling_sweep.py lists the unchanged call sites, in non-test code, of a function whose call arguments the diff changed elsewhere (tool `sibling-sweep`,
 # rule `unchanged-sibling-call`, message starts "lead:"): the sibling route a fix may have missed. Leads to open, never findings; a name with more than 25 call sites is skipped; scope and ceilings are in its docstring.
 # gitleaks and the JSON check run once per changed file in diff mode, but as one batched scan/process under --full or when the diff exceeds REVIEW_BATCH_MIN files (default 200; findings are identical, filtered to the changed files).
+# REVIEW_DEAD_HOSTS=1 (opt-in) also asks the name service whether the host of each web address in a changed file exists (line_leads.py; rule dead-host). It sends those host names to the resolver.
 # REVIEW_OFFLINE=1 makes no registry or advisory network call (the semgrep p/default pack download, a cached snapshot still runs; dep-currency: registry.npmjs.org, proxy.golang.org, endoflife.date, OSV, KEV; the npm/pnpm/pip audit fallback; govulncheck's vuln DB): each is a not-checked row "offline", REVIEW_OSV is ignored, go gets GOPROXY=off, REVIEW_EXPLOIT_RANK and REVIEW_SCORECARD are ignored. Only the exact value 1 turns it on. org_audit_driver.py sets it whenever ORG_AUDIT_TOKEN is set.
 # `--full` scans every tracked file (base = git's empty tree) instead of a diff; it also runs tenant_scope_check.py (SKIPPED without a *.prisma) and route_auth_map.py. route_auth_map.py also runs on a diff review that touches code, over HEAD and the merge-base: a route is listed unless the merge-base already lists it (same file after a git rename, severity, method, path, router object and imported wrapper name, counted per route; `new`: true); rows that name no single route are listed, except that rows for Go, Java, Kotlin, PHP or Django files the diff does not touch are counted in one row, and a failed base run is a not-checked row. route_auth_map.py (tool `route-auth`, rule `missing-auth`: a state-changing HTTP handler, raw node:http or fetch-handler pathname-and-method dispatch included, with no authentication evidence; rule `auth-unproven`: a `lead:` row for evidence that is only an unknown verify* call or guard, or a read by id with no sign-in; a state-changing route in a language it does not judge (Go, Spring, PHP, Django urlconf) is a not-checked row, SKIPPED only without handlers or such routes), header_config.py (tool `header-config`: a security header the repo config never names, a lead to confirm with dynamic_probe.py; SKIPPED without a supported web app; a package.json, .conf file or directory it could not read gives not-checked rows instead) and attempt_limit_map.py (tool `attempt-limit`, rule `missing-attempt-limit`: a password, one-time-code or reset-code check with no attempt-limit evidence in its file or package, a lead to confirm with dynamic_probe.py --rate-endpoint; SKIPPED without a credential check or sign-in route) and insecure_defaults.py (tool `insecure-defaults`, rules `default-on-security-flag`, `fail-open-exception`, `tls-verify-off`, `jwt-unverified`, `debug-on-default`, `cors-wildcard-credentials`: a literal insecure default or fail-open path, a lead; SKIPPED without source files) and cost_limit_map.py (tool `cost-limit`, rules `missing-cost-limit` and `unbounded-body`: an LLM or paid-API proxy, email or SMS send, upload, search, export or client-sized-page handler with no rate or quota limit evidence in its file or package, or a handler that reads the whole request body, or a body-parser limit of 10 MB or more, with no byte cap; a lead to confirm with dynamic_probe.py --rate-endpoint; SKIPPED without an HTTP handler) and csrf_cookie_map.py (tool `csrf-cookie`, rules `missing-csrf-protection`, `missing-cookie-flags` and `csrf-samesite-only`: a cookie-session state-changing handler with no anti-forgery token, Origin check or CSRF layer, a session cookie set without Secure, HttpOnly or SameSite, or handlers left unlisted only because of SameSite; a lead to confirm by reading the handler; SKIPPED without an HTTP handler or cookie) and ownership_sibling_check.py (tool `ownership`, rule `ownership-sibling`: a handler that loads a record by a client-sent id where a sibling handler of the same file checks ownership, a lead to confirm by reading the handler; a file it could not read is a not-checked row) and route_auth_map.py --privileged (tool `privileged-route`, rule `privileged-route`: an admin or role-changing route guarded by authentication alone, with no role or permission check; a lead to confirm by reading the handler; the same run's tool `ownership`, rule `missing-ownership-check` rows: an authenticated NestJS update or delete by client-sent id, or a write of a client-sent owner id, whose member and called service method never compare the requester to the owner; a route where the scan read a check is a rule `ownership-check-read` row naming the class and match read, because check reading is a hint, never a reason to hide a route; a file whose route-like decorator gave no route is a tool `privileged-route` not-checked row). gitleaks runs once over the working tree, then (tool `gitleaks-history`) over the last REVIEW_HISTORY_MAX commits of HEAD (default 1000; 0 = skip, listed as "history not scanned"), so a secret removed from the tree but still in history is reported. gitleaks drops
 # fingerprints listed in the repo's .gitleaksignore (as of BASE, HEAD under --full); history reads .gitleaks.toml as of BASE. Airtable object IDs (rec/app/tbl/fld/viw + 14 alnum) are allowlisted for airtable-api-key on gitleaks >= 8.25.1.
@@ -40,6 +42,8 @@
 # REVIEW_LEASE_WAIT s, default 120) and releases it afterwards. If the lease is still full after the wait the scanners
 # run degraded without the lease (`nice -n 19` when nice works, plus `--jobs 1` for semgrep and `--parallel 1` for trivy,
 # dropped on a crash and retried once) and the summary labels them "(degraded: lease full, ...)"; REVIEW_LEASE_FULL=skip restores the old skip.
+# Rows of two independent scanners on one file within 3 lines with the same CWE carry "tier": "corroborated" and are listed first; no row is dropped.
+# Only bandit, gosec, semgrep and the secret scanners rows carry a CWE today: none for JavaScript/TypeScript (njsscan, CodeQL rows have none).
 # A summary "N findings; N files excluded; analyzers ran: ...; skipped (not installed): ..." goes to stderr (N counts every row but the not-checked ones, which are surface nobody covered, not findings; lead rows such as `unchanged-sibling-call` and `header-not-found` count in N too; a "K not-checked row(s)" line follows when there are any), then "NOT RUN: <tool> (<why>), ..." (or "none"); a tool
 # that timed out, crashed or (REVIEW_LEASE_FULL=skip) lost the lease is listed there (once, with a not-checked row on stdout) and never under "ran", so it cannot read as zero findings; a tool that is merely not installed stays under "skipped (not installed)". `--tests` also runs the command
 # declared in env REVIEW_TEST_CMD (opt-in; it executes project code). `--fuzz` (or env REVIEW_FUZZ=1; never implied by --full or --full-history) also runs each Go native fuzz target: it executes repo code, so it is explicit opt-in, like --tests. Never installs anything. A missing tool
@@ -98,7 +102,7 @@ fi
 # REVIEW_OFFLINE=1: no registry or advisory lookup leaves the host (private repos must not leak dependency or module names). The online-only checks
 # (dep-currency, the npm/pnpm/pip audit fallback, govulncheck) become not-checked rows "offline"; osv-scanner runs only against a local REVIEW_OSV_DB_DIR; go never fetches.
 if [ "${REVIEW_OFFLINE:-}" = 1 ]; then REVIEW_OSV=; export GOPROXY=off GOSUMDB=off GOPRIVATE='*' GONOSUMDB='*' GOTOOLCHAIN=local
-  for v in REVIEW_EXPLOIT_RANK REVIEW_SCORECARD; do [ "${!v:-0}" != 1 ] || { echo "review_checks: NOT CHECKED: $v=1 ignored (offline: REVIEW_OFFLINE=1)" >&2; }; unset "$v"; done
+  for v in REVIEW_EXPLOIT_RANK REVIEW_SCORECARD REVIEW_DEAD_HOSTS; do [ "${!v:-0}" != 1 ] || { echo "review_checks: NOT CHECKED: $v=1 ignored (offline: REVIEW_OFFLINE=1)" >&2; }; unset "$v"; done
 fi
 # A dead proxy for hub scanners that call out although nothing they report depends on it, and have no switch: kics asks api.github.com for the
 # latest release, scorecard --local asks the image registry for digests of unpinned images (remediation text the rows never carry). Port 0: nothing can listen there, so the call always fails at once.
@@ -816,7 +820,7 @@ elif kind == "zizmor":  # row is 0-based in json-v1; fixes and snippets are neve
         r = (((l.get("concrete") or {}).get("location") or {}).get("start_point") or {}).get("row", -1)
         rows.append((nf(f), r + 1, x.get("ident"), x.get("desc", "")))
 elif kind == "bandit":  # issue_text (B105 embeds the secret) and code are never read
-    rows = [(os.path.relpath(r["filename"]), r.get("line_number", 0), r.get("test_id"), "potential issue (see the bandit docs for this test id)" + cw(r.get("issue_cwe"), r.get("issue_severity"))) for r in d["results"]]
+    rows = [(os.path.relpath(r["filename"]), r.get("line_number", 0), r.get("test_id"), r.get("test_name", "see the bandit docs for this test id") + cw(r.get("issue_cwe"), r.get("issue_severity"))) for r in d["results"]]
     if d.get("errors"):  # bandit exits 0 and lists a file it could not parse only here
         part([e.get("filename") if isinstance(e, dict) else None for e in d["errors"]], bool(rows), "Fix the syntax error or review them by hand.")
 elif kind == "ruff-security":  # the S rules (flake8-bandit); messages name the construct, never the value
@@ -1314,6 +1318,36 @@ PY
     e=1; ! sgsoft=1 sgrun --config "$sgrepo" || [ "$rc" != 0 ] || { e=0; SG_CFG=$sgrepo sjson semgrep "$ans" >"$tsv" 2>/dev/null || e=$?; }
     case $e in 0|3) while IFS=$'\t' read -r p l r m; do [ "$r" = not-checked ] || add semgrep "$p" "$l" "repo.$r" "$m"; done <"$tsv" ;; esac
     case $e in 0|5) ;; *) sgbad=1 ;; esac # 5: the repository rules match no language of these files
+  done
+  # REVIEW_SEMGREP_EXTRA: local rule packs (folders or files, ':' separated), one more call each; like the repository rules they only add rows
+  # (ids "ext.<folder>."). Only YAML files with a top-level rules: key load; folders ee, jh and doc (not under the pack's open licence), hidden ones and *.test.yml are left out.
+  # sgxr --config FILE...: one call for those rule files. semgrep drops the whole call for one broken file, so a failed call is halved until
+  # the broken file stands alone. A timeout is not halved (each half could wait as long).
+  sgxr() {
+    local e=1 ok=0 h
+    ! sgsoft=1 sgrun "$@" || [ "$rc" != 0 ] || ok=1
+    if [ "$rc" = 124 ] || [ "$rc" = 142 ]; then xbad="scan failed or was partial"; return; fi
+    # ponytail: at most 40 halvings per pack (about 4 broken files among 1000); past that a failed group stays unscanned and is named as partial
+    if [ "$ok" = 0 ] && [ $# -gt 2 ] && [ "$sgxn" -lt 40 ]; then sgxn=$((sgxn + 1)); h=$(($# / 4 * 2)); sgxr "${@:1:h}"; sgxr "${@:h+1}"; return; fi
+    SG_CFG=$xl sjson semgrep "$ans" >"$tsv" 2>/dev/null && e=0 || e=$? # also after a failed call: semgrep still reports the rules it could read
+    case $e in 0|3) while IFS=$'\t' read -r p l r m; do [ "$r" = not-checked ] || add semgrep "$p" "$l" "ext.$xn.$r" "$m"; done <"$tsv" ;; esac
+    if [ "$ok" = 0 ] || { [ "$e" != 0 ] && [ "$e" != 5 ]; }; then
+      xbad="scan failed or was partial"
+      [ $# != 2 ] || case " $xf " in *" ${2##*/} "*) ;; *) xf+=" ${2##*/}" ;; esac
+    fi
+  }
+  IFS=: read -r -d '' -a sgxd <<<"${REVIEW_SEMGREP_EXTRA:-}" || true
+  for x in ${sgxd[@]+"${sgxd[@]}"}; do
+    x=${x%$'\n'}; [ -n "$x" ] && [ ${#sg[@]} -gt 0 ] || continue
+    xn=${x%/}; xn=${xn##*/}; xn=${xn//[^A-Za-z0-9._-]/_}; xc=() xl= xbad=
+    while IFS= read -r p; do grep -q '^rules:' "$p" 2>/dev/null && { xc+=(--config "$p"); xl+=$p$'\n'; }; done < <(find -H "$x" \( -name ee -o -name jh -o -name doc -o -name '.?*' \) ! -path "$x" -prune -o -type f \( -name '*.yml' -o -name '*.yaml' \) ! -name '*.test.y*ml' -print 2>/dev/null)
+    [ ${#xc[@]} -gt 0 ] || xbad="no rule files at that local path"
+    sgxn=0 xf=
+    for ((i = 0; i < ${#sg[@]}; i += 200)); do
+      [ ${#xc[@]} -eq 0 ] || sgxr "${xc[@]}"
+    done
+    [ -z "$xf" ] || xbad+=" on: ${xf# }"
+    [ -z "$xbad" ] || { add semgrep "" 0 not-checked "extra rule pack $xn did not run completely ($xbad); the bundled rules are not affected"; nr+="${nr:+, }semgrep extra pack $xn"; }
   done
   ran=$sgwas
   [ -z "$sgbad" ] || add semgrep "$sgrepo" 0 not-checked "repository semgrep rules did not run completely; the bundled rules are not affected"
@@ -2089,6 +2123,17 @@ if [ -n "$cf" ]; then
   fi
 fi
 
+# Built-in, no tool to install: one-line leads over the changed files (line_leads.py). Rows: tool line-leads, rule stripped-identity|dead-host|not-checked.
+ll="$here/line_leads.py"
+if [ -n "$cf" ]; then
+  if [ ! -f "$ll" ]; then skip line-leads "line_leads.py missing"
+  else
+    lla=(); [ "${REVIEW_DEAD_HOSTS:-0}" != 1 ] || lla=(--hosts)
+    llok=0; run_one line-leads python3 -I "$ll" ${lla[@]+"${lla[@]}"} <<<"$cf" && scan_ok line-leads && llok=1
+    if [ "$llok" = 1 ] || [ "$rc" = 124 ] || [ "$rc" = 142 ]; then while IFS=$'\t' read -r f l r m; do [ -z "$m" ] || add line-leads "$f" "$l" "$r" "$m"; done <"$out"; fi
+  fi
+fi
+
 # Built-in, no tool to install: AI agents that text written by others can steer, in changed workflows and agent start files
 # (agent_workflow_injection.py; every tracked file under --full). Rows: tool agent-injection, rule agent-untrusted-input|agent-head-checkout|agent-broad-tools|
 # agent-file-untrusted-input|agent-file-no-tool-list|not-checked. Cheap, so unleased. Leads, not findings; zizmor still owns generic script injection.
@@ -2157,7 +2202,7 @@ fi
 
 # CodeQL (route-only, never bundled; opt-in with REVIEW_CODEQL=1 because its license allows OSI-licensed code only): Python and JavaScript/TypeScript need no build. One database per language over the whole repo, analyzed with the language's default queries and --no-download
 # (a cold query-pack cache is a "not run", never clean); in diff mode only rows on changed files are kept. Not installed: NOT CHECKED, only when a changed file matches. Heavy, so it takes the lease.
-# Flags verified against the CodeQL CLI manual (database create / analyze) on 2026-11-12; --format=sarifv2.1.0, not sarif-latest (whose version drifts per release).
+# REVIEW_CODEQL_QUERIES adds query specs (see below). Flags verified against the CodeQL CLI manual (database create / analyze) on 2026-11-12; --format=sarifv2.1.0, not sarif-latest (whose version drifts per release).
 for cqp in 'python;\.py$' 'javascript-typescript;\.(js|jsx|mjs|cjs|ts|tsx)$'; do
   cql=${cqp%%;*}; cqf=$(changed "${cqp#*;}"); [ -n "$cqf" ] || continue
   hubtool=codeql
@@ -2168,7 +2213,21 @@ for cqp in 'python;\.py$' 'javascript-typescript;\.(js|jsx|mjs|cjs|ts|tsx)$'; do
   cdb=$td/cql-$cql
   if run_one codeql codeql database create "$cdb" --language="$cql" --source-root=. --overwrite --threads=1 && scan_ok codeql; then
     : >"$rep"
-    if run_one codeql codeql database analyze "$cdb" --format=sarifv2.1.0 --output="$rep" --no-download --threads=1 && scan_ok codeql; then
+    # REVIEW_CODEQL_QUERIES: query packs and suites run on top of the language's default pack ({lang}: python or javascript). A spec naming a path
+    # of the reviewed repository is never passed (that repository must not pick the queries); if they fail, the default queries still run.
+    cqa=(); IFS=$' \t\n' read -r -d '' -a cqw <<<"${REVIEW_CODEQL_QUERIES:-}" || true
+    if [ ${#cqw[@]} -gt 0 ]; then
+      for q in "codeql/{lang}-queries" "${cqw[@]}"; do
+        q=${q//\{lang\}/${cql%%-*}}
+        if [[ $q != /* && -e ${q%%:*} ]]; then cqa=(); add codeql "" 0 not-checked "REVIEW_CODEQL_QUERIES not used: $q is a path inside the reviewed repository; default queries only"; break; fi
+        cqa+=("$q")
+      done
+    fi
+    if run_one codeql codeql database analyze "$cdb" ${cqa[@]+"${cqa[@]}"} --format=sarifv2.1.0 --output="$rep" --no-download --threads=1 && {
+      [ "$rc" = 0 ] || [ ${#cqa[@]} = 0 ] || {
+        add codeql "" 0 not-checked "REVIEW_CODEQL_QUERIES did not run for $cql (exit $rc); default queries only (fetch a missing pack once: codeql pack download NAME)"
+        nr+="${nr:+, }codeql extra queries ($cql)"; : >"$rep"
+        run_one codeql codeql database analyze "$cdb" --format=sarifv2.1.0 --output="$rep" --no-download --threads=1; }; } && scan_ok codeql; then
       if sjson codeql "$rep" >"$tsv"; then
         case " $ran " in *" codeql "*) ;; *) ran+=" codeql" ;; esac
         while IFS=$'\t' read -r f l r m; do [ "$full" = 1 ] || grep -qxF -- "$f" "$td/files" || continue; add codeql "$f" "$l" "$r" "$m"; done <"$tsv"
@@ -2508,7 +2567,7 @@ for g in dg.values():
         sv = [x for x in (re.search(r"\[CWE-\d+, (\w+)\]", r["message"]) for r in g) if x]
         if len(sv) > 1:  # keep the highest severity any merged row carried
             hi = max((x[1] for x in sv), key=lambda v: RK.get(v, 0)); lo = g[0]["message"]
-            g[0]["message"] = re.sub(r"(\[CWE-\d+), \w+\]", lambda m: f"{m[1]}, {hi}]", lo, 1); g[0]["text"] = g[0]["text"].replace(lo, g[0]["message"])
+            g[0]["message"] = re.sub(r"(\[CWE-\d+), \w+\]", lambda m: f"{m[1]}, {hi}]", lo, count=1); g[0]["text"] = g[0]["text"].replace(lo, g[0]["message"])
         g[0]["tools"] = sorted({r["tool"] for r in g}); g[0]["also"] = [{"tool": r["tool"], "rule": r["rule"]} for r in g[1:]]; sfx = " [also reported by: " + ", ".join(f"{r['tool']} {r['rule']}" for r in g[1:]) + "]"
         g[0]["message"] += sfx; g[0]["text"] += sfx; dcut |= {id(r) for r in g[1:]}
 out = [r for r in out if id(r) not in dcut]
@@ -2668,6 +2727,21 @@ if ud and os.environ.get("REVIEW_HIST") != "1":  # --history and --full-history 
             ext = [l for l in ml[3:] if l > 0 and any(a <= l < a + c for a, c in adds.get(f, ()))]
             if ext:
                 old = r["message"]; r["message"] += f"; added: {', '.join(map(str, ext))}"; r["text"] = r["text"].replace(old, r["message"], 1)
+# Agreement tier: two independent engines on one file, within 3 lines, with the same CWE (a secret scanner's CWE is 798) make each row "corroborated". ruff-security is bandit's
+# rules ported, so the two are one engine. Corroborated rows are listed first; rows are only tagged and moved, none added or dropped. The suffix is the one audit_sweep.norm strips.
+def engines(ts): return {{"ruff-security": "bandit", "gitleaks-history": "gitleaks"}.get(t, t) for t in ts}
+def cwe(r): return "798" if r["tool"] in ("gitleaks", "gitleaks-history", "trufflehog", "detect-secrets") else (m[1] if (m := re.search(r"\[CWE-(\d+)[],]", r["message"])) else None)
+near = {}
+for r in out:
+    if r["line"] > 0 and "_lines" not in r and not r["rule"].endswith("-summary") and cwe(r): near.setdefault((os.path.normpath(r["file"]), cwe(r)), []).append(r)
+for g in near.values():
+    for r in g:
+        ts = {t for x in g if abs(x["line"] - r["line"]) <= 3 for t in [x["tool"], *(a["tool"] for a in x.get("also", []))]}  # not "tools": it also counts a same-line row about something else
+        if len(engines(ts)) > 1:
+            r["tier"], r["tools"] = "corroborated", sorted({t.removesuffix("-history") for t in ts} | set(r.get("tools", ())))
+            if "[corroborated by: " not in r["message"] and "[also reported by: " not in r["message"]:
+                sfx = f" [corroborated by: {', '.join(r['tools'])}]"; r["message"] += sfx; r["text"] += sfx
+out.sort(key=lambda r: 0 if r["tool"] == "review-scope" else 1 if r.get("tier") else 2)  # stable
 sys.dont_write_bytecode = True; sys.path.insert(0, os.environ["HERE"])
 try: from dep_risk import redact  # every row of every tool passes here: no sign-in in an address may print
 except ImportError: redact = lambda s: "[text withheld: dep_risk.py is missing, so a sign-in could not be taken out]" if re.search(r"//|\\/\\/|[?&;#][^=\s]*=|u0026|_auth|_password", s, re.I) else s

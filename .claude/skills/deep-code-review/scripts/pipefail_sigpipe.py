@@ -8,7 +8,8 @@ grep -r, ls ...) then dies of SIGPIPE (141), the pipeline reads false although t
 Only the FIRST pipeline stage is judged, and it must be a generator. Filters (grep/sed/cut/tr/sort/uniq/awk/jq/head/tail/wc) usually write
 one small chunk, so they are not producers; grep/egrep/fgrep count only with -r/-R/--recursive, rg always (recursive by default); cat only with a file argument.
 shellcheck does not flag it. Rows, TSV `file<TAB>line<TAB>rule<TAB>message`, report-only, stdlib only:
-- pipefail-sigpipe: a line after a pipefail setting where a multi-write generator pipes into grep -q/-m/head in a condition (if/elif/while/until/!, or beside && / ||).
+- pipefail-sigpipe: a line after a pipefail setting where a multi-write generator pipes into grep -q/-m/head in a condition (if/elif/while/until/!, or beside && / ||),
+  or where jq pipes into `sh`/`bash` running a variable (`sh -c "$c"`, `bash "$hook"`) and the status is read: that reader may end without reading.
 - not-checked: a file that could not be read.
 Skipped: single-write producers (echo, printf, here-strings), pipelines inside $(...) or backticks, and lines ending `|| true` or reading PIPESTATUS.
 Fix: `grep -q PAT <<<"$(producer)"`. Line-based: a lead, confirm it in the file.
@@ -25,6 +26,9 @@ PRODUCERS = {"find", "curl", "ls", "gh", "tac", "xxd", "od", "seq", "ps", "zgrep
              "python3", "python", "strings"}
 RECURSIVE = re.compile(r"^(-[A-Za-z]*[rR][A-Za-z]*|--recursive)$")
 SINK = re.compile(r"^(grep|egrep|fgrep|rg)\b(?=.*(\s-[A-Za-z]*q|\s--quiet|\s-m\s*\d|\s-[A-Za-z]*m\d|--max-count))|^head\b")
+# jq writing into a command held in a variable (`sh -c "$c"`, `bash "$hook"`): that reader may end without reading
+UNREAD = re.compile(r"""\bjq\s[^|;]*(?<!\|)\|(?!\|)\s*(?:[({][^;)}]*?|(?:tee\b[^;&|({]*\|\s*)*[^;&|({]*?)\b(sh|bash)\s+(-c\s+)?"\$[^;]*?(\|\||&&|\$\?)""")
+SINGLE = re.compile(r"'[^']*'")
 COND = re.compile(r"^\s*(if|elif|while|until|!)\b|&&|\|\||;\s*then\b")
 SKIP = re.compile(r"\|\|\s*true\s*(;|$)|PIPESTATUS")
 SUBST = re.compile(r"\$\([^()]*\)|`[^`]*`")
@@ -87,7 +91,9 @@ def scan(path, text):
             on = True
         elif on and not t.lstrip().startswith("#") and "sigpipe-ok" not in t and not SKIP.search(t):
             c = clean(t)
-            if COND.search(c):
+            if UNREAD.search(SINGLE.sub("''", t)):
+                rows.append((path, i + 1, "pipefail-sigpipe", "jq piped into a command that may end without reading stdin, under pipefail: SIGPIPE turns the status red; pass it as <<<\"$(jq ...)\""))
+            elif COND.search(c):
                 for seg in re.split(r"&&|\|\||;", c):
                     st = [s.strip() for s in re.split(r"(?<!\|)\|(?!\|)", ARM.sub("", seg, 1))]
                     if len(st) > 1 and multi(st[0]) and any(SINK.match(re.sub(r"^(if|elif|while|until|!|then)\s+", "", s)) for s in st[1:]):

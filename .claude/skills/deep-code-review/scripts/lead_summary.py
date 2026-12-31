@@ -122,7 +122,8 @@ def summary(rows, folder, files, ran, missing, notrun, path):
         if len(places) > most:
             rated = [f"{n} {w}" for w in ("high", "medium", "low") if (n := sum(r.get("severity") == w for r in g))] if secret and mixed else []  # counts of all rows of the rule
             shown[-1] += f" (+{len(places) - most} more in leads.json{': ' + ', '.join(rated) + ' in all' if rated else ''})"
-        blocks.append([f"{len(g)} x {name}: {clean(message, 160)}", *shown])
+        agreed = sum(r.get("tier") == "corroborated" for r in g)
+        blocks.append([f"{len(g)} x {name}{f' ({agreed} corroborated)' if agreed else ''}: {clean(message, 160)}", *shown])
         names.append(f"{name} ({len(g)})")
         counts.append(len(g))
     room = LIMIT - sum(len(x) + 1 for x in [head, *tail]) - 100  # 100: the words around the shared line

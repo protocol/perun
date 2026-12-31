@@ -1,0 +1,2 @@
+- A review can now run your own local semgrep rule packs, such as GitLab sast-rules or Trail of Bits, on top of the bundled rules: set `REVIEW_SEMGREP_EXTRA` to their folders. Nothing is downloaded, and a pack that fails to load is reported as not checked. It has been tested with a made-up pack only; no real pack was run.
+size-budget-raise: .claude/skills/deep-code-review/references/tool-hub.md 77623→78587 names the settings that add CodeQL packs and semgrep rule packs, and adds the line-leads row

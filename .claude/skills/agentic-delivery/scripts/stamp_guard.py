@@ -236,6 +236,11 @@ def main():
     except Exception:  # fail open: a broken hook must never block work
         return 0
     if why:
+        try:  # record that the rail fired; this never changes the verdict
+            import rail_log
+            rail_log.fired("stamp_guard")
+        except Exception:
+            pass
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                                  "permissionDecisionReason": why}}))
     return 0

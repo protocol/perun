@@ -55,4 +55,4 @@ Checked by `evals/evals.json`; the prose around the rules is advisory.
 
 Output structure follows `communication-structure` if installed.
 
-- `scripts/readout_check.py`: run it when you read a finished A/B readout JSON; it checks only what the input pre-registers (SRM alpha, alpha, planned N and days), else SKIP.
+- `scripts/readout_check.py`: run it on a finished A/B readout JSON; it checks only what the input pre-registers (SRM alpha, alpha, planned N and days, arms), else SKIP.

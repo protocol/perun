@@ -1,0 +1,1 @@
+- `token_report.py --budget` names the agent type and the tool list of a lane that starts over its token budget, such as `general-purpose` with all tools, because a shorter brief cannot remove them (#2797). A smaller default list for `delivery-lane`, which needs a trial first, is tracked in its own row.

@@ -95,6 +95,11 @@ def main():
             raise
         reason = f"run_budget.py failed ({type(e).__name__}); stopping the run"
     if reason:
+        try:  # record that the rail fired; this never changes the verdict
+            import rail_log
+            rail_log.fired("run_budget")
+        except Exception:
+            pass
         print(json.dumps({"continue": False, "stopReason": reason, "hookSpecificOutput": {
             "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}))
     return 0

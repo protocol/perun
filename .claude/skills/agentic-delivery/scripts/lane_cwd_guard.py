@@ -173,6 +173,11 @@ def main():
     except Exception:
         return 0  # fail open
     if why:
+        try:  # record that the rail fired; this never changes the verdict
+            import rail_log
+            rail_log.fired("lane_cwd_guard")
+        except Exception:
+            pass
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                                  "permissionDecisionReason": why}}))
     return 0

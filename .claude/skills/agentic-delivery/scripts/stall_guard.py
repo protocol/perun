@@ -131,6 +131,11 @@ def main():
     try:
         out = decide(json.load(sys.stdin))
         if out:
+            try:  # record that the rail fired; this never changes the verdict
+                import rail_log
+                rail_log.fired("stall_guard")
+            except Exception:
+                pass
             print(json.dumps(out))
     except Exception:  # fail open: a broken nudge must never trap a session
         pass

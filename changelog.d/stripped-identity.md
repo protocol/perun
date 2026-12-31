@@ -1,0 +1,1 @@
+- A review now points at a user or tenant name cut to plain characters and then used as an identity.
