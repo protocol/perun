@@ -42,6 +42,8 @@
 # REVIEW_LEASE_WAIT s, default 120) and releases it afterwards. If the lease is still full after the wait the scanners
 # run degraded without the lease (`nice -n 19` when nice works, plus `--jobs 1` for semgrep and `--parallel 1` for trivy,
 # dropped on a crash and retried once) and the summary labels them "(degraded: lease full, ...)"; REVIEW_LEASE_FULL=skip restores the old skip.
+# Rows of two independent scanners on one file within 3 lines with the same CWE carry "tier": "corroborated" and are listed first; no row is dropped.
+# Only bandit, gosec, semgrep and the secret scanners rows carry a CWE today: none for JavaScript/TypeScript (njsscan, CodeQL rows have none).
 # A summary "N findings; N files excluded; analyzers ran: ...; skipped (not installed): ..." goes to stderr (N counts every row but the not-checked ones, which are surface nobody covered, not findings; lead rows such as `unchanged-sibling-call` and `header-not-found` count in N too; a "K not-checked row(s)" line follows when there are any), then "NOT RUN: <tool> (<why>), ..." (or "none"); a tool
 # that timed out, crashed or (REVIEW_LEASE_FULL=skip) lost the lease is listed there (once, with a not-checked row on stdout) and never under "ran", so it cannot read as zero findings; a tool that is merely not installed stays under "skipped (not installed)". `--tests` also runs the command
 # declared in env REVIEW_TEST_CMD (opt-in; it executes project code). `--fuzz` (or env REVIEW_FUZZ=1; never implied by --full or --full-history) also runs each Go native fuzz target: it executes repo code, so it is explicit opt-in, like --tests. Never installs anything. A missing tool
@@ -2711,6 +2713,21 @@ if ud and os.environ.get("REVIEW_HIST") != "1":  # --history and --full-history 
             ext = [l for l in ml[3:] if l > 0 and any(a <= l < a + c for a, c in adds.get(f, ()))]
             if ext:
                 old = r["message"]; r["message"] += f"; added: {', '.join(map(str, ext))}"; r["text"] = r["text"].replace(old, r["message"], 1)
+# Agreement tier: two independent engines on one file, within 3 lines, with the same CWE (a secret scanner's CWE is 798) make each row "corroborated". ruff-security is bandit's
+# rules ported, so the two are one engine. Corroborated rows are listed first; rows are only tagged and moved, none added or dropped. The suffix is the one audit_sweep.norm strips.
+def engines(ts): return {{"ruff-security": "bandit", "gitleaks-history": "gitleaks"}.get(t, t) for t in ts}
+def cwe(r): return "798" if r["tool"] in ("gitleaks", "gitleaks-history", "trufflehog", "detect-secrets") else (m[1] if (m := re.search(r"\[CWE-(\d+)[],]", r["message"])) else None)
+near = {}
+for r in out:
+    if r["line"] > 0 and "_lines" not in r and not r["rule"].endswith("-summary") and cwe(r): near.setdefault((os.path.normpath(r["file"]), cwe(r)), []).append(r)
+for g in near.values():
+    for r in g:
+        ts = {t for x in g if abs(x["line"] - r["line"]) <= 3 for t in [x["tool"], *(a["tool"] for a in x.get("also", []))]}  # not "tools": it also counts a same-line row about something else
+        if len(engines(ts)) > 1:
+            r["tier"], r["tools"] = "corroborated", sorted({t.removesuffix("-history") for t in ts} | set(r.get("tools", ())))
+            if "[corroborated by: " not in r["message"] and "[also reported by: " not in r["message"]:
+                sfx = f" [corroborated by: {', '.join(r['tools'])}]"; r["message"] += sfx; r["text"] += sfx
+out.sort(key=lambda r: 0 if r["tool"] == "review-scope" else 1 if r.get("tier") else 2)  # stable
 sys.dont_write_bytecode = True; sys.path.insert(0, os.environ["HERE"])
 try: from dep_risk import redact  # every row of every tool passes here: no sign-in in an address may print
 except ImportError: redact = lambda s: "[text withheld: dep_risk.py is missing, so a sign-in could not be taken out]" if re.search(r"//|\\/\\/|[?&;#][^=\s]*=|u0026|_auth|_password", s, re.I) else s
