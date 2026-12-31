@@ -90,7 +90,7 @@ class HostsParity(unittest.TestCase):
         row = next(l for l in h10.splitlines() if l.startswith("| Native install hosts |"))
         self.assertRegex(row, r"\| 19: ")
         self.assertIn("16 names in its README", row)
-        self.assertIn("1 smoke-tested (Codex)", row)
+        self.assertIn("2 smoke-tested (Claude Code, Codex)", row)
         self.assertNotRegex(h10, r"15 to 16|Perun's 11\b|How the 11 native")
         self.assertIn("Skipped: Muse", h10)  # no vendor docs found, so not claimed
         self.assertTrue(re.search(r"The other 17 are docs-validated only", h10))

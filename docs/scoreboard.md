@@ -91,6 +91,6 @@ A verdict is computed from a published interval (rules in the script docstring);
 | Growth, positioning, business-ops | anthropics/knowledge-work-plugins | UNMEASURED | UNMEASURED | UNMEASURED | UNMEASURED | `docs/capability-matrix.md` section 16 |
 | Destructive-command guard | garrytan/gstack | UNMEASURED | UNMEASURED | UNMEASURED | UNMEASURED | `docs/capability-matrix.md` section 17 |
 | Destructive-command guard | Claude Code Bash sandbox | UNMEASURED | UNMEASURED | UNMEASURED | UNMEASURED | `docs/capability-matrix.md` section 17 |
-| Auto-update and install across hosts | obra/superpowers | measured, no verdict rule (read the source): H10. Perun lists 19 hosts (only Codex smoke-tested) against 16; install 0.2 to 0.6 s; uninstall left 0 files in the 1.583.0 release checks; superpower ... | UNMEASURED | UNMEASURED | UNMEASURED | `docs/capability-matrix.md` section 18 |
+| Auto-update and install across hosts | obra/superpowers | measured, no verdict rule (read the source): H10. Perun lists 19 hosts (only Claude Code and Codex smoke-tested) against 16; install 0.2 to 0.6 s; uninstall left 0 files in the 1.583.0 release ch ... | UNMEASURED | UNMEASURED | UNMEASURED | `docs/capability-matrix.md` section 18 |
 | Auto-update and install across hosts | vercel-labs/skills | UNMEASURED | UNMEASURED | UNMEASURED | UNMEASURED | `docs/capability-matrix.md` section 18 |
 | Auto-update and install across hosts | Claude Code plugin marketplaces | UNMEASURED | UNMEASURED | UNMEASURED | UNMEASURED | `docs/capability-matrix.md` section 18 |
