@@ -47,6 +47,7 @@ import datetime
 import gzip
 import http.client
 import json
+import math
 import os
 import posixpath
 import re
@@ -1639,6 +1640,28 @@ def selftest():
     return 0
 
 
+def cmd_batch(args):
+    """Flag a merge-batch target the measured per-change failure rate cannot carry: exit 1 flag, 0 ok, 2 bad input.
+
+    A batch of n changes is clean (1-p)^n of the time, and at least 70% clean batches are required.
+    No measured changes means no size is supported. Prints only; changes nothing.
+    """
+    if args.size < 1 or not 0 <= args.red <= args.changes:
+        die("batch: need --size >= 1 and 0 <= --red <= --changes")
+    if not args.changes:
+        print("FLAG: failure rate unmeasured (no changes counted); it supports no batch-size target")
+        return 1
+    p = args.red / args.changes
+    clean = (1 - p) ** args.size
+    most = None if p == 0 else 0 if p == 1 else int(math.log(0.7) / math.log(1 - p))
+    print("%sp = %.1f%% (%d of %d changes): a batch of %d is %.0f%% clean; %s reach 70%%" % (
+        "FLAG: " if clean < 0.7 else "ok: ", 100 * p, args.red, args.changes, args.size, 100 * clean,
+        "any size can" if most is None else "at most %d changes" % most))
+    if p > 0.03:
+        print("p is above 3%: run the full selected scope per change (in parallel) before growing the batch")
+    return 1 if clean < 0.7 else 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="pipeline_profile.py", description=__doc__.split("\n")[0])
     ap.add_argument("--selftest", action="store_true")
@@ -1674,6 +1697,11 @@ def main(argv=None):
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--run", action="store_true")
     p.set_defaults(fn=cmd_tests)
+    p = sub.add_parser("batch", help="can the measured per-change failure rate carry this merge-batch size?")
+    p.add_argument("--size", type=int, required=True, help="batch-size target")
+    p.add_argument("--red", type=int, required=True, help="changes that turned a batch red in the last 48 hours")
+    p.add_argument("--changes", type=int, required=True, help="all changes batched in the same 48 hours")
+    p.set_defaults(fn=cmd_batch)
     p = sub.add_parser("suites", help="time each duplicated suite at the stages to drop")
     common(p, True)
     p.add_argument("--stage", action="append", choices=STAGES, help="only these stages (repeatable)")
