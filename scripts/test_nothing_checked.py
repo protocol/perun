@@ -81,7 +81,7 @@ NO_VERDICT = {
         "pregate_parity priority_gate queue_guard reap_own.sh reclaim_disk.sh red_main restore_ledger review_feedback run_budget "
         "run_ledger.sh scope_creep_check scrub_env.sh serial_gate stage_run train_flake.sh train_yield",
     "report, list, classifier or advice; no pass or fail": "dep_scope dynamic_probe learning_to_pr provision_tools.sh "
-        "sandbox_preflight spend_hub spend_report task_ledger tier_gate exploit_rank weekly_receipt "
+        "rail_log sandbox_preflight spend_hub spend_report task_ledger tier_gate exploit_rank weekly_receipt "
         "lead_summary",
     "model call or compose step, not a judge of a folder": "app_pentest.sh compose_check council council_round veche",
 }

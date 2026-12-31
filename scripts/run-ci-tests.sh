@@ -226,6 +226,7 @@ trap '[ "$affected" -eq 0 ] || { unregen; rm -f "$chg" "$tsv"; }; rm -rf "$own"'
 extra="${PERUN_TEST_NPROC_EXTRA:-}"
 case "$extra" in ''|*[!0-9]*|??????*) extra=800 ;; *) extra=$((10#$extra)) ;; esac
 threads=; [ "$(uname -s)" != Linux ] || threads=-L
+export PERUN_RAIL_LOG=off  # a test that trips a guard is not a fire: it must not make a dead guard look alive (rail_log.py)
 i=0 fail= told= gated=0 left=
 [ "$affected" -eq 0 ] || gated="$(echo $al | wc -w)"  # the whole-tree gates lead $sel
 for t in $sel; do
