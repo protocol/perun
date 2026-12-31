@@ -10,7 +10,7 @@ What it does: if the command starts a test runner, a build, a whole-repo securit
 fs|repo|image|config|rootfs, osv-scanner, grype, checkov, gitleaks detect|git|dir, trufflehog git|filesystem|github), a JS dependency
 install (npm|pnpm|yarn|bun ci|i|install) or a Perun scan/CI entrypoint (review_checks.sh, run-ci-tests.sh, app_pentest.sh, perf_compare.sh, run as `bash PATH`
 or directly) (DEFAULT_PATTERNS, or the newline-separated regexes in $PERUN_HEAVY_PATTERNS, each matched at the start of a shell segment,
-after runner wrappers are stripped), it denies the call when host_probe.decide(lane_type="heavy") says HOLD (load1 > cores or low free
+after runner wrappers and shell keywords are stripped), or a `for`/`xargs` sweep over test scripts, it denies the call when host_probe.decide(lane_type="heavy") says HOLD (load1 > cores or low free
 RAM; swap is not read, one sample shows no trend) or when the machine-wide heavy leases already fill the
 slot count (perun_policy.heavy_slots; local_cpu=maximize raises it to every core). Otherwise it
 prints nothing and the call proceeds. While a train gate holds the EXCLUSIVE lease (perun_policy.py heavy-exclusive) every heavy command is denied with "gate running: wait" and that deny is never bypassed or counted. It never takes a lease and never stops or deletes anything.
@@ -65,11 +65,15 @@ WRAP_VALUE_OPTS = {"-p", "--package", "--with", "--python", "--from"}  # `uv run
 VALUE_WRAP = {"env": {"-u", "--unset", "-C", "--chdir", "-P", "-a"}, "nice": {"-n", "--adjustment"}, "nohup": set(), "setsid": set(),
               "caffeinate": {"-t", "-w"}, "arch": {"-arch", "-e"}, "time": {"-f", "-o", "--format", "--output"}, "exec": {"-a"},
               "sudo": {"-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-r", "-U", "-t", "--user", "--group"}, "doas": {"-u", "-C"},
+              "gtimeout": {"-s", "--signal", "-k", "--kill-after"},  # coreutils timeout on macOS
               "ionice": {"-c", "-n", "-p"}, "taskpolicy": {"-c", "-t", "-l", "-p"},
               "timeout": {"-s", "--signal", "-k", "--kill-after"}, "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
               "xargs": {"-n", "-I", "-J", "-R", "-S", "-P", "-L", "-d", "-E", "-s", "-a", "--max-args", "--replace", "--max-procs",
                         "--max-lines", "--delimiter", "--eof", "--max-chars", "--arg-file"}}
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish"}
+KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{"}  # words that may stand before a command in a segment
+SPLIT_STRING = re.compile(r"(-S|--split-string=?)(.*)", re.S)  # env -S 'cmd args'
+TEST_PATH = re.compile(r"ci-tests\.d\b|(^|/)(test_|tests?/)|[._](test|spec)\.")
 SHELL_VALUE_OPTS = {"-o", "-O", "+o", "+O", "--rcfile", "--init-file"}
 # ponytail: `npm install --package-lock-only` counts as light, yet a bare one (no package args) without `--ignore-scripts` can still run the
 # project's own lifecycle scripts (preinstall, prepare, ...), so a heavy script can hide behind it; require --ignore-scripts here if that bites.
@@ -147,6 +151,9 @@ def strip_wrappers(toks):
     yarn dlx, bun x, python -m, nice, nohup, timeout DURATION, stdbuf, xargs) and their flags; a VALUE_WRAP option's separate value is dropped with it.
     `command -v|-V X` is a presence check, not a launcher: it returns [] so nothing is classified."""
     while toks:
+        if toks[0] in KEYWORDS:
+            toks = toks[1:]
+            continue
         toks = [os.path.basename(toks[0]) or toks[0]] + toks[1:]  # /usr/bin/env, /usr/bin/python3 -m
         two = " ".join(toks[:2])
         if two in ("command -v", "command -V"):
@@ -154,8 +161,13 @@ def strip_wrappers(toks):
         if toks[0] in VALUE_WRAP:
             opts, toks = VALUE_WRAP[toks[0]], toks[1:]
             while toks and toks[0].startswith("-") and toks[0] != "-":
+                split = two.startswith("env") and SPLIT_STRING.fullmatch(toks[0])
+                if split:
+                    text, toks = (split[2], toks[1:]) if split[2] else (" ".join(toks[1:2]), toks[2:])
+                    toks = shlex.split(text) + toks
+                    break
                 toks = toks[2:] if toks[0] in opts else toks[1:]
-            if two.startswith("timeout"):
+            if two.startswith(("timeout", "gtimeout")):
                 toks = toks[1:]  # DURATION
             toks = toks[1:] if toks[:1] == ["--"] else toks
             continue
@@ -168,6 +180,32 @@ def strip_wrappers(toks):
     return toks
 
 
+def sweeps_tests(command: str) -> bool:
+    """True when a `for` loop or `xargs` runs many test scripts one command line does not name one by one: a loop over a
+    glob, a substitution or 3+ words whose body runs a script held in a variable, or `xargs` feeding a shell/python from
+    a test glob or ci-tests.d. One or two test files stay light, like scoped_pytest. An unparsable line is False.
+    ponytail: `while read`, a loop running `"$f"` without an interpreter and a list kept in a variable elsewhere pass."""
+    try:
+        segs = [seg for seg in segments(command, ":[]{}+%*$?") if seg]
+    except ValueError:
+        return False
+    words = [w for seg in segs for w in seg]
+    if not any(TEST_PATH.search(w) for w in words):
+        return False
+    many = any(seg[0] == "for" and (len(seg) > 5 or any("*" in w or "$" in w for w in seg[3:])) for seg in segs)
+    fed = any("ci-tests.d" in w or ("*" in w and TEST_PATH.search(w)) for w in words)
+    for seg in segs:
+        toks = strip_wrappers(seg)
+        if not toks or not (toks[0] in SHELLS or re.fullmatch(r"python[\d.]*", toks[0])):
+            continue
+        args = [w for w in toks[1:] if not w.startswith("-")]
+        if many and args and "$" in args[0] and "-c" not in toks:
+            return True
+        if fed and not args and "xargs" in seg:
+            return True
+    return False
+
+
 def is_heavy(command: str, patterns) -> bool:
     """True when a shell segment of `command` begins, after runner wrappers, with a heavy pattern.
     Quote- and heredoc-aware: `git commit -m "fix; pytest"` is not heavy; `cd x && uv run pytest` is.
@@ -175,10 +213,12 @@ def is_heavy(command: str, patterns) -> bool:
     `command -v TOOL`, `playwright install`) are never heavy. A bare `grype` after a pipe or before `<` reads an SBOM from stdin: heavy.
     A pytest run scoped to one or two explicit test files (`a.py`, `a.py::test`), with any -k, is light
     (the hold message advises it); no file, a directory, or a third file stays heavy (see scoped_pytest).
+    Shell keywords (`then`, `do`, `else`, `{`, `!`) and `env -S 'STRING'` are looked through; a loop or xargs over test
+    scripts is heavy (see sweeps_tests).
     `bash|sh -c 'STRING'` (any option cluster holding `c`, e.g. `-lc`) is checked as STRING.
     A command that does not parse (unclosed quote) is NOT heavy: the gate fails open; a `-c` STRING that does not
     parse is heavy (fails closed), since a heavy run is the likely reason to wrap it."""
-    return _heavy(command, patterns, False)
+    return _heavy(command, patterns, False) or sweeps_tests(command or "")
 
 
 def _heavy(command, patterns, on_parse_error):
