@@ -2127,7 +2127,7 @@ if [ -n "$cf" ]; then
   fi
 fi
 
-# Built-in, no tool to install: one-line leads over the changed files (line_leads.py). Rows: tool line-leads, rule stripped-identity|dead-host|not-checked.
+# Built-in, no tool to install: one-line leads over the changed files (line_leads.py). Rows: tool line-leads, rule stripped-identity|token-in-web-storage|plain-http-send|dead-host|not-checked.
 ll="$here/line_leads.py"
 if [ -n "$cf" ]; then
   if [ ! -f "$ll" ]; then skip line-leads "line_leads.py missing"

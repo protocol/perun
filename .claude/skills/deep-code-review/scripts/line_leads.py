@@ -6,6 +6,9 @@ Output: one TSV row on stdout, flushed per row: `file<TAB>line<TAB>rule<TAB>mess
 
 `stripped-identity`: a line that removes everything but letters and digits from a user, account, owner or tenant name
 and assigns, compares or indexes with the result on that same line.
+`token-in-web-storage`: a line that writes a session or access token to localStorage or sessionStorage.
+`plain-http-send`: a call with a body or credentials to a plain http:// address that is not this machine.
+The last two leave test paths out.
 `dead-host` (only with `--hosts`): a web address in a changed readme, code or settings file whose host name the name
 service says does not exist (no address found). Sends each public-looking host name to the
 resolver of this machine and nothing else; no page is requested. One row per host, at its first place, at most 200 hosts.
@@ -13,7 +16,7 @@ A resolver that does not answer gives one `not-checked` row, never a "does not e
 `absent-passes` (test files only): a test says one text comes before another by comparing two positions
 (`indexOf(a) < indexOf(b)`, Python `.find`) and never checks in the same test that `a` was found: a missing `a` is
 position -1 and the test passes. Positions kept in variables and statements split over lines are not read.
-Test and fixture paths are read like any other; third_party/, Pods/, bower_components/, *.min.js, files over 2 MB and
+Otherwise test and fixture paths are read like any other; third_party/, Pods/, bower_components/, *.min.js, files over 2 MB and
 lines over 2000 characters are skipped.
 """
 import re
@@ -99,7 +102,38 @@ def absent_passes(path, text):
                 yield number, "passes when the first text is missing (position -1): also assert that it was found"
 
 
-RULES = (("stripped-identity", stripped_identity),)
+TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|specs?|e2e|fixtures?|__mocks__)/|(^|/)test_[^/]*$|[._](test|spec)\.[a-z]+$")
+# A write into localStorage or sessionStorage: setItem(key, value), [key] = value or .key = value. Every script on the page can read it.
+STORE = re.compile(r"""\b(?:localStorage|sessionStorage)\??(?:\.setItem\((.*)|\[([^\]]+\]\s*=(?!=).*)|\.(?!setItem\b)(\w+\s*=(?!=).*))""")
+CREDENTIAL = re.compile(r"""(?i)(?<!csrf)(?<!xsrf)(?<!csrf_)(?<!csrf-)(?<!xsrf_)(?<!xsrf-)(?<!max)(?<!max_)token(?!iz|s?_?(?:count|used|usage|limit|budget))|jwt|bearer|passw|session_?(?:id|key|secret)|["'](?:session|auth)["']""")
+# A web address without TLS on another machine (a one-word host such as a compose service name is left out).
+PLAIN = re.compile(r"""\bhttp://(?!(?:localhost|127\.|0\.0\.0\.0)|[^/\s"'`]*\.localhost\b|host\.docker\.internal)[A-Za-z0-9-]+\.[A-Za-z0-9.-]+""")
+CALL = re.compile(r"""\bfetch\(|\baxios\b|\b(?:requests|httpx|session|client|http)\.(?:get|post|put|patch|request)\(|\.open\(|\bcurl\s""")
+SENDS = re.compile(r"""\.(?:post|put|patch)\(|["'](?:POST|PUT|PATCH)["']|\b(?:body|credentials)\s*:|\bAuthorization\b|\b(?:auth|data|json|files)=|\s(?:-d|-F|-T|-u|--data[a-z-]*|--form|--upload-file|--user)\s""")
+
+
+def token_in_storage(path, line, after):
+    """Return the message when a session or access token is written to web storage (a test path is left out)."""
+    found = STORE.search(line)
+    if not found or TEST_PATH.search(path) or not CREDENTIAL.search(next(filter(None, found.groups()), "")):
+        return None
+    return "a session or access token is written to web storage, which every script on the page can read"
+
+
+def plain_http_send(path, line, after):
+    """Return the message when a call with a body or credentials goes to a plain http:// address on another machine.
+
+    The call and the address are on one line; the body or credentials may follow in the next lines (`after()`, built only for a line that has both).
+    """
+    if TEST_PATH.search(path) or not (PLAIN.search(line) and CALL.search(line) and SENDS.search(line + "\n" + after())):
+        return None
+    return "a body or credentials may go to a plain http:// address, readable on the way"
+
+
+RULES = (("stripped-identity", stripped_identity), ("token-in-web-storage", token_in_storage), ("plain-http-send", plain_http_send))
+
+# A rule runs only on a line that holds its word, so the scan stays about as fast as with one rule.
+NEEDS = {"token-in-web-storage": "Storage", "plain-http-send": "http://"}
 
 
 HOSTFILES = CODE + (".md", ".mdx", ".rst", ".txt", ".json", ".yml", ".yaml", ".toml", ".ini", ".cfg", ".conf", ".env", ".xml")
@@ -151,11 +185,16 @@ def dead_hosts(places):
 
 def scan(path, text):
     """Yield (line number, rule, message) for one file's text; at most one row per line and rule."""
-    for number, line in enumerate(text.split("\n"), 1):
+    lines = text.split("\n")
+    rules = [(rule, check, NEEDS.get(rule, "")) for rule, check in RULES if NEEDS.get(rule, "") in text]
+    for number, line in enumerate(lines, 1):
         if len(line) > 2000:
             continue
-        for rule, check in RULES:
-            message = check(path, line, text)
+        for rule, check, word in rules:
+            if word not in line:
+                continue
+            # stripped-identity reads the whole file, the others may ask for the few lines after this one
+            message = check(path, line, text if check is stripped_identity else lambda: "\n".join(lines[number:number + 4]))
             if message:
                 yield number, rule, message
     for number, message in absent_passes(path, text):
