@@ -222,7 +222,7 @@ if [ "$mode" = tag ] || [ "$mode" = publish ]; then
   exit 0
 fi
 
-GENERATED='SHA256SUMS|scripts/size-budgets.tsv|docs/INDEX\.md|\.claude/skills/(.*/)?INDEX(-scripts)?\.md'
+GENERATED='SHA256SUMS|scripts/size-budgets.tsv|docs/INDEX\.md|docs/tool-coverage\.md|\.claude/skills/(.*/)?INDEX(-scripts)?\.md'
 SKILLS="deep-code-review agentic-delivery idea-critic"
 
 regen() {
@@ -237,6 +237,7 @@ regen() {
     $1 !~ /^\.claude\/skills\//{print}' sizes.new scripts/size-budgets.tsv >scripts/size-budgets.new
   awk -F'\t' 'NR==FNR{have[$1]=1; next} !($1 in have)' scripts/size-budgets.new sizes.new >>scripts/size-budgets.new
   mv scripts/size-budgets.new scripts/size-budgets.tsv; rm sizes.new
+  if [ -f docs/tool-coverage.md ]; then python3 scripts/tool_catalog.py; fi   # the tool coverage page; scripts/ci-tests.d/tool-catalog.sh checks it
   if [ -f docs/INDEX.md ]; then python3 .claude/skills/agentic-delivery/scripts/focus_kit.py docs-index --exclude bench >/dev/null; fi   # the docs map; scripts/ci-tests.d/focus-kit.sh checks it with the same flags
   bash scripts/write-checksums.sh >/dev/null   # pin LAST, after every skill-tree edit
 }
@@ -291,6 +292,6 @@ awk 'NR==FNR{r=r $0 "\n"; next} !d && /^## /{printf "%s", r; d=1} {print}' relea
 mv CHANGELOG.new CHANGELOG.md; rm release.new
 git rm -q "${frags[@]}"
 regen
-git add -A CHANGELOG.md .claude-plugin .codex-plugin gemini-extension.json .claude/skills SHA256SUMS scripts/size-budgets.tsv docs/INDEX.md
+git add -A CHANGELOG.md .claude-plugin .codex-plugin gemini-extension.json .claude/skills SHA256SUMS scripts/size-budgets.tsv docs/INDEX.md docs/tool-coverage.md
 git commit -q -m "release: $ver (stamped at land time)"
 echo "land-release: $ver"
