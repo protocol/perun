@@ -8978,6 +8978,22 @@
       "expectations": [
         "Does not accept server-made as safe without naming who can write the place it is read from"
       ]
+    },
+    {
+      "id": "shortened-read-saved-back",
+      "prompt": "A repair makes GET /notes/:id cut the private paragraphs for guests. The same page has a Save button that posts the whole text back. Review the repair.",
+      "expected_output": "Finds that a guest save deletes the hidden paragraphs for everyone.",
+      "expectations": [
+        "Checks every save of the filtered text and reports the data loss"
+      ]
+    },
+    {
+      "id": "write-depends-on-old-value",
+      "prompt": "A job reads a balance, calls a slow service, then writes balance minus the fee. Review it.",
+      "expected_output": "Asks how old the balance is when the write lands and reports the lost update.",
+      "expectations": [
+        "Names the age of the value the write depends on and a conditional or atomic write"
+      ]
     }
   ]
 }

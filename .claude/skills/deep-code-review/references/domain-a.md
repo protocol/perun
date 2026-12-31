@@ -18,10 +18,8 @@ Read this when domain A (Correctness & logic) is applicable in Phase 2 — the c
   owner rules on (principle 5), not one the reviewer imposes unilaterally.
   Timing is the same question from a different angle: is *now* the right
   time, or is the caller getting ahead of itself (cross-ref H — a one-caller
-  "helper" is premature)? This puts placement on the **default** Domain A path,
-  not only the Architect role overlay; `references/role-coverage.md`'s Architect lens (boundaries &
-  seams, dependency direction) is the deeper system-shape treatment for when
-  architecture leads the review.
+  "helper" is premature)? Deeper: the Architect lens in
+  `references/role-coverage.md`.
 - **AI-authored code: a call into a *real* dependency must actually exist on the *pinned* version
   — not just the package.** Beyond package-name hallucination (a whole invented dependency —
   `appsec-supply.md`, `dependency-currency-and-upgrades.md`), an LLM invents a **nonexistent
@@ -36,9 +34,7 @@ Read this when domain A (Correctness & logic) is applicable in Phase 2 — the c
   valid for a plausible *other* version (what the model's training reflects) but not the pinned one
   reads as a bare type error, so it is "fixed" without anyone naming the hallucination pattern.
   Elevate scrutiny (don't routine-pass) on a rarely-used method of a well-known library, newly
-  added by an AI-attributed commit, with no test exercising that exact call path. Reviewing
-  AI-authored code is a core use of this suite, so this is a first-class correctness check,
-  not an edge case.
+  added by an AI-attributed commit, with no test exercising that exact call path.
 - **Money & numeric precision**: currency uses integer-minor-units or `Decimal`,
   **never** binary `float`; rounding mode is explicit and consistent;
   accumulation error bounded. (Float-for-money is a textbook Critical.) Amount and
@@ -78,6 +74,9 @@ Read this when domain A (Correctness & logic) is applicable in Phase 2 — the c
   tiebreak** (a `(ts, id)` composite cursor) or an explicit sequence, never a shared timestamp alone.
 - Error paths are correct, not just happy paths; idempotent where retried;
   deterministic where relied upon.
+- A read that now filters or shortens a text: check every save of that text, or saving it
+  back deletes the hidden part for everyone. A write that depends on a value read earlier:
+  how old is that value when the write lands?
 - **UI chrome is a claim** — a tab/heading/count asserts data beneath it; render
   it only when backing data exists ("empty beats fabricated" for layout too).
 - 🚩 `==`/truthiness bugs, `float` for money, naive datetimes, mutation of
