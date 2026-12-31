@@ -25,6 +25,12 @@ class Advice(unittest.TestCase):
         for p in ['Another release runs on this Mac until about 11:15: at most 2 processes.', 'After 11:00 run it; no wait in the background: hand in and name the open step.', 'When the test run is finished, read its log.', 'A brief that says "after 11:00" gets a line.', 'Fix the parser.']:
             self.assertNotIn('no wait in the background', self.advice(p), p)
 
+    def test_build_brief_without_search_line(self):
+        for p in ['Add an endpoint for the export.', 'Please build a new script that counts rows.', 'Create a status page.', 'Implement one more check for empty files.']:
+            self.assertIn('exists already?', self.advice(p), p)
+        for p in ["Add an endpoint.\nexists already? 'export' -> 0 hits, source read at 09:00", 'Add a test for the parser.', 'Fix the page header.', 'Read the script and report.', 'Do not add a new check.']:
+            self.assertNotIn('exists already?', self.advice(p), p)
+
 
 if __name__ == "__main__":
     unittest.main()

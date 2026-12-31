@@ -11,7 +11,8 @@ one heavy-use audit: Monitor absent in subagents, the shell tool is `Bash`, not 
   `Bash`, `Read`, `Edit`, `Write`, `Grep`, `Glob`. Prose such as "a bash script" or "bash -c" is not flagged.
 
 A brief with none of those also gets advice lines (`ADVICE`: added context, exit 0, never a block): a wait for a
-clock time or another run without saying it must not wait in the background.
+clock time or another run without saying it must not wait in the background; a new endpoint, script, page or check without the
+`exists already? <pattern> -> <hits>` line.
 
 Default: ADVISORY, not a hard gate. Exit 2 with the fix on stderr, ONCE per distinct brief (a stamp in
 `$XDG_CACHE_HOME/perun/brief-lint/`, default `~/.cache`); resending the same brief unchanged passes by design, so the
@@ -39,6 +40,9 @@ ADVICE = (
      r"|\bonce the (?:release )?(?:run|release|session|lane)\b[^.\n]{0,20}?\b(?:ended|finished|merged|over)\b",
      r"(?:no|never|do not|don't)\s+(?:wait|sleep|job)[^.\n]{0,40}background|name the open step|(?:do not|don't|never) wait",
      'the brief waits for a time or another run; add "no wait in the background: hand in and name the open step"'),
+    (r"(?<!not )(?<!never )\b(?:add|build|create|implement|write)\s+(?:a|an|one|the new|a new)\s+(?:(?!test\b)[\w-]+\s+){0,2}?(?:endpoint|script|page|check)\b",
+     r"exists already\?[^\n]*(?:->|\u2192)",
+     'the brief asks to build something; add "exists already? <search pattern> -> <hits>, source read at <time>"'),
 )
 
 
