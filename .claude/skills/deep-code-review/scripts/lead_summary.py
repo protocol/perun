@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The short answer of review_checks.sh --short: lead_summary.py ROWS.json FOLDER FILES RAN MISSING NOTRUN.
 
-Prints at most 9,000 characters: a first line (folder, number of files, the file with all rows, the number of rows), one line per tool and rule (count,
+With --person before ROWS.json: what review_checks.sh prints at a terminal (see terminal()). Without it: prints at most 9,000 characters: a first line (folder, number of files, the file with all rows, the number of rows), one line per tool and rule (count,
 first message, up to three file:line, up to five for possible secrets, source files first) worst severity first and else in the order the rows already have (a rule with several severities says which place is critical or high), the checks that ran, one `- tool: reason` line per check that did not run
 (the form report_contract_lint.py reads under NOT RUN), the same for each check that covered only a part, and a reminder. When the limit
 presses, the first rules stay whole and the last ones share one line with their counts; only if the names do not all fit does that line end with a
@@ -150,8 +150,28 @@ def summary(rows, folder, files, ran, missing, notrun, path):
     return out + tail
 
 
+def terminal(rows, folder, files, ran, missing, notrun, path):
+    """What a person at a terminal sees: counts per severity, the meaning of exit code 0, the checks that did not run, the worst ten findings one line each, then the file with all rows. Writes nothing."""
+    found = sorted((r for r in rows if r["rule"] != "not-checked"), key=lambda r: (-rank(r), r.get("new") is not True, group(r["file"])))
+    words = ("low or unrated", "medium", "high", "critical", "known exploited")
+    have = [rank(r) for r in found]
+    counts = ", ".join(f"{have.count(n)} {words[n]}" for n in (4, 3, 2, 1, 0) if have.count(n))
+    out = [f"Review checks of {clean(folder, 600)} ({files}): {len(found)} findings{': ' + counts if counts else ''}.",
+           "Exit code 0 means the checks ran; it says nothing about the findings."]
+    some = not_run(rows, ran, missing, notrun)
+    out += ["Did not run, or covered only a part:", *some] if some else ["Every check with work here ran."]
+    out.append(f"Worst {min(10, len(found))} of {len(found)} findings (leads: verify each against the code):" if found else "No finding in what ran. 0 rows is not a clean result.")
+    for r in found[:10]:
+        place = "(no file)" if r["file"] in NO_FILE else f"{r['file']}:{r['line']}" if r["line"] else r["file"]
+        out.append(f"  {words[rank(r)]}  {clean(place, 160)}  {clean(r['tool'] + '/' + r['rule'], 90)}: {clean(r['message'], 120)}")
+    out.append(f"All {len(rows)} rows (JSON): {path}  (messages of the run: leads.log beside it; pipe or redirect the command to get the JSON on stdout)")
+    return out
+
+
 def main(argv):
-    """Print the summary of ROWS.json; 2 on a usage or read error."""
+    """Print the summary of ROWS.json (with --person first: the one for a terminal); 2 on a usage or read error."""
+    make = terminal if argv[:1] == ["--person"] else summary
+    argv = argv[make is terminal:]
     if len(argv) != 6:
         print(__doc__.splitlines()[0])
         return 2
@@ -159,7 +179,7 @@ def main(argv):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     try:
         with open(path, encoding="utf-8") as fh:
-            print("\n".join(summary(json.load(fh), folder, files, ran, missing, notrun, path)))
+            print("\n".join(make(json.load(fh), folder, files, ran, missing, notrun, path)))
     except (OSError, ValueError, KeyError, TypeError) as e:
         print(f"review_checks: cannot make the summary, read the rows in {path}: {type(e).__name__}: {clean(e, 200)}")
         return 2

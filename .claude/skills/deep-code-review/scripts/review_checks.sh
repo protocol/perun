@@ -4,6 +4,8 @@
 # stdout: [{"file","line","rule","message","text","tool"}]. `text` ("rule: message") is the key
 # scripts/score_review.py matches on. Findings are LEADS: verify each against the code before reporting.
 # Diff mode (not --full or --history) adds "new": true|false|null to every row: its file+line is on a line REF...HEAD adds (rename-aware; line 0 and file-level rows are false); null for every row in a file whose working copy differs from HEAD (edited, staged or not, or untracked), since most rows read the working tree and the diff reads commits. No row is ever dropped; if a git read for the flags fails, the key is omitted and stderr says so.
+# At a terminal (stdout is one) a person gets the counts per severity, the checks that did not run, the worst ten findings and the path of the JSON instead (lead_summary.py --person); a pipe or a file gets the JSON as before.
+# Exit code 0 means the checks ran; it says nothing about the findings.
 # --short (only with --full): the same scan and rows, but all rows go to leads.json and all messages to leads.log in a new private folder below $TMPDIR that is kept;
 # stdout gets at most 9,000 characters (scripts/lead_summary.py). A run that breaks off says SCAN STOPPED on the screen and exits non-zero.
 #
@@ -95,6 +97,7 @@ while [ $# -gt 0 ]; do
 done
 case "$tmo" in ''|*[!0-9]*) echo "review_checks: --timeout must be an integer" >&2; exit 2 ;; esac
 here=$(cd "$(dirname "$0")" && pwd)
+person=; [ "$short" = 1 ] || [ ! -t 1 ] || person=--person # a terminal: the rows go to a file, as under --short
 if [ "$short" = 1 ]; then
   [ "$wr" = 1 ] || { echo "review_checks: --short needs --full (a diff scan is short already)" >&2; exit 2; }
   trap 'r=$?; echo "review_checks: SCAN STOPPED before its end (exit $r): nothing was scanned" >&2; exit $((r ? r : 1))' EXIT # replaced below, once there is more to clean up
@@ -355,7 +358,8 @@ ended() {
 }
 trap ended EXIT
 # --short: from here on messages go to a file (not earlier: a break in the set-up part must reach the screen).
-if [ "$short" = 1 ]; then ld=$(mktemp -d "${TMPDIR:-/tmp}/review-leads.XXXXXX"); ld=$(cd "$ld" && pwd); exec 2>"$ld/leads.log"; fi
+[ -z "$person" ] || echo "review_checks: running the checks; this can take minutes. The result follows." >&2
+if [ "$short" = 1 ] || [ -n "$person" ]; then ld=$(mktemp -d "${TMPDIR:-/tmp}/review-leads.XXXXXX"); ld=$(cd "$ld" && pwd); exec 2>"$ld/leads.log"; fi
 
 # Findings parsed from $out by a sed script (TSV columns) land via `add`.
 sh_files=$(changed '\.(sh|bash)$')
@@ -2782,5 +2786,5 @@ PY
 echo "review_checks: NOT RUN: ${nr:-none}" >&2
 [ ! -s "$td/hyg" ] || echo "review_checks: hygiene: $(awk '{n+=$1} END{print n}' "$td/hyg") rows hidden (--hygiene shows them)" >&2
 [ -z "$gap" ] || echo "review_checks: missing tools: $gap" >&2
-[ -z "$ld" ] || { exec >&3; python3 -I "$here/lead_summary.py" "$ld/leads.json" "$root" "$(grep -c . "$td/files" || true) files$([ "$nex" = 0 ] || echo ", $nex excluded (vendored, build and similar folders)")$([ ! -s "$td/hyg" ] || echo "; $(awk '{n+=$1} END{print n}' "$td/hyg") low-value rows hidden (--hygiene shows them)")" "$ran" "$missing" "$nr"; }
+[ -z "$ld" ] || { exec >&3; python3 -I "$here/lead_summary.py" $person "$ld/leads.json" "$root" "$(grep -c . "$td/files" || true) files$([ "$nex" = 0 ] || echo ", $nex excluded (vendored, build and similar folders)")$([ ! -s "$td/hyg" ] || echo "; $(awk '{n+=$1} END{print n}' "$td/hyg") low-value rows hidden (--hygiene shows them)")" "$ran" "$missing" "$nr"; }
 done_=1

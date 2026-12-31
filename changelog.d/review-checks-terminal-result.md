@@ -1,0 +1,1 @@
+- Running `review_checks.sh` by hand in a terminal now shows the result first: the number of findings per severity, the checks that did not run and why, the worst ten findings with file and line, and where the full JSON lies. It also says that exit code 0 only means the checks ran. A pipe, a file, an agent or a hook gets the same output as before.
