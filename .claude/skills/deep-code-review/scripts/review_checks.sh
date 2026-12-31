@@ -1321,18 +1321,32 @@ PY
   done
   # REVIEW_SEMGREP_EXTRA: local rule packs (folders or files, ':' separated), one more call each; like the repository rules they only add rows
   # (ids "ext.<folder>."). Only YAML files with a top-level rules: key load; folders ee, jh and doc (not under the pack's open licence), hidden ones and *.test.yml are left out.
+  # sgxr --config FILE...: one call for those rule files. semgrep drops the whole call for one broken file, so a failed call is halved until
+  # the broken file stands alone. A timeout is not halved (each half could wait as long).
+  sgxr() {
+    local e=1 ok=0 h
+    ! sgsoft=1 sgrun "$@" || [ "$rc" != 0 ] || ok=1
+    if [ "$rc" = 124 ] || [ "$rc" = 142 ]; then xbad="scan failed or was partial"; return; fi
+    # ponytail: at most 40 halvings per pack (about 4 broken files among 1000); past that a failed group stays unscanned and is named as partial
+    if [ "$ok" = 0 ] && [ $# -gt 2 ] && [ "$sgxn" -lt 40 ]; then sgxn=$((sgxn + 1)); h=$(($# / 4 * 2)); sgxr "${@:1:h}"; sgxr "${@:h+1}"; return; fi
+    SG_CFG=$xl sjson semgrep "$ans" >"$tsv" 2>/dev/null && e=0 || e=$? # also after a failed call: semgrep still reports the rules it could read
+    case $e in 0|3) while IFS=$'\t' read -r p l r m; do [ "$r" = not-checked ] || add semgrep "$p" "$l" "ext.$xn.$r" "$m"; done <"$tsv" ;; esac
+    if [ "$ok" = 0 ] || { [ "$e" != 0 ] && [ "$e" != 5 ]; }; then
+      xbad="scan failed or was partial"
+      [ $# != 2 ] || case " $xf " in *" ${2##*/} "*) ;; *) xf+=" ${2##*/}" ;; esac
+    fi
+  }
   IFS=: read -r -d '' -a sgxd <<<"${REVIEW_SEMGREP_EXTRA:-}" || true
   for x in ${sgxd[@]+"${sgxd[@]}"}; do
     x=${x%$'\n'}; [ -n "$x" ] && [ ${#sg[@]} -gt 0 ] || continue
     xn=${x%/}; xn=${xn##*/}; xn=${xn//[^A-Za-z0-9._-]/_}; xc=() xl= xbad=
     while IFS= read -r p; do grep -q '^rules:' "$p" 2>/dev/null && { xc+=(--config "$p"); xl+=$p$'\n'; }; done < <(find -H "$x" \( -name ee -o -name jh -o -name doc -o -name '.?*' \) ! -path "$x" -prune -o -type f \( -name '*.yml' -o -name '*.yaml' \) ! -name '*.test.y*ml' -print 2>/dev/null)
     [ ${#xc[@]} -gt 0 ] || xbad="no rule files at that local path"
+    sgxn=0 xf=
     for ((i = 0; i < ${#sg[@]}; i += 200)); do
-      [ ${#xc[@]} -gt 0 ] || break
-      e=1; ! sgsoft=1 sgrun "${xc[@]}" || [ "$rc" != 0 ] || { e=0; SG_CFG=$xl sjson semgrep "$ans" >"$tsv" 2>/dev/null || e=$?; }
-      case $e in 0|3) while IFS=$'\t' read -r p l r m; do [ "$r" = not-checked ] || add semgrep "$p" "$l" "ext.$xn.$r" "$m"; done <"$tsv" ;; esac
-      case $e in 0|5) ;; *) xbad="scan failed or was partial" ;; esac
+      [ ${#xc[@]} -eq 0 ] || sgxr "${xc[@]}"
     done
+    [ -z "$xf" ] || xbad+=" on: ${xf# }"
     [ -z "$xbad" ] || { add semgrep "" 0 not-checked "extra rule pack $xn did not run completely ($xbad); the bundled rules are not affected"; nr+="${nr:+, }semgrep extra pack $xn"; }
   done
   ran=$sgwas
