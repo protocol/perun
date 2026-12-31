@@ -83,7 +83,7 @@ if [ "$affected" -eq 1 ]; then
     else echo "run-ci-tests: FAIL --affected: changed path is neither file, symlink nor deleted: $f" >&2; exit 1; fi
     changed="$changed$f"$'\n'
   done < <([ -n "$many" ] || cat "$chg")
-  [ -n "$changed" ] || { echo "affected: 0 of $(ls scripts/ci-tests.d/*.sh | wc -l | tr -d ' ') tests (no changed files vs $base; nothing to run)"; exit 0; }
+  [ -n "$changed" ] || { echo "affected: 0 of $(ls scripts/ci-tests.d/*.sh | wc -l | tr -d ' ') tests (no changed files vs $(git rev-parse --short "$base"); nothing to run)"; exit 0; }
 fi
 if [ "$list" -eq 0 ]; then  # (--list-affected is dry: no run dir, no gates)
   # PERUN_RUN_DIR (optional): this run's log dir; plain mkdir refuses a dir that already exists, so a rerun never overwrites an earlier run's evidence.
@@ -190,7 +190,7 @@ sys.stdout.buffer.write("".join(o + "\n" for o in out).encode("latin-1"))'
     case " $tree_ci " in *" $t "*) unc="${unc}LEFT TO CI: $t (reads the whole tree; slow)"$'\n'; continue ;; esac
     sel="$sel $t" why_all="$why_all  whole-tree→${t}"$'\n'
   done
-  echo "affected: $(echo $sel | wc -w | tr -d ' ') of $total tests (selected by: file→test)"
+  echo "affected: $(echo $sel | wc -w | tr -d ' ') of $total tests (selected by: file→test) since $(git rev-parse --short "$base")"
   printf '%s%s' "$why_all" "$unc"
   if [ "$list" -eq 1 ]; then for t in $sel; do echo "selected: $t"; done; exit 0; fi
   tree="$(python3 .claude/skills/agentic-delivery/scripts/lkg.py tree 2>/dev/null)" || tree=  # the scanned state, before any suite can touch the tree
