@@ -1,0 +1,1 @@
+- A first run is clearer: bandit rows name what was found, a Python deprecation warning no longer appears in the scan output, the disk warning of the doctor points at a script that exists, and the README names the installer probe's one request to github.com.

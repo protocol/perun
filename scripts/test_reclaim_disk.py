@@ -164,6 +164,10 @@ def row(w, f):
 assert row(0, 0)[0] == "OK"
 assert row(1e9, 0)[0] == "WARN" and ".claude/skills/agentic-delivery/scripts/reclaim_disk.sh" in row(1e9, 0)[1]
 assert row(1e9, 1e9)[0] == "FAIL"
+# the printed script path must work from any project: a default installation puts no copy of it there
+script = re.search(r"bash '?(\S+?reclaim_disk\.sh)", row(1e9, 0)[1]).group(1)
+with tempfile.TemporaryDirectory() as project:
+    assert (Path(project) / script).is_file(), script
 for w, f in (("nan", 1), ("inf", 1), (5, "nan"), (-1, -2), (5, 10), (10, -1)):
     r = row(w, f); assert "defaults used" in r[1] and "warn < 50, fail < 10" in r[1], (w, f, r)
 # the doctor tests assert its exit code under DCR_NO_PROBE: a host short of disk (simulated by huge thresholds) must not flip it

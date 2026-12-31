@@ -820,7 +820,7 @@ elif kind == "zizmor":  # row is 0-based in json-v1; fixes and snippets are neve
         r = (((l.get("concrete") or {}).get("location") or {}).get("start_point") or {}).get("row", -1)
         rows.append((nf(f), r + 1, x.get("ident"), x.get("desc", "")))
 elif kind == "bandit":  # issue_text (B105 embeds the secret) and code are never read
-    rows = [(os.path.relpath(r["filename"]), r.get("line_number", 0), r.get("test_id"), "potential issue (see the bandit docs for this test id)" + cw(r.get("issue_cwe"), r.get("issue_severity"))) for r in d["results"]]
+    rows = [(os.path.relpath(r["filename"]), r.get("line_number", 0), r.get("test_id"), r.get("test_name", "see the bandit docs for this test id") + cw(r.get("issue_cwe"), r.get("issue_severity"))) for r in d["results"]]
     if d.get("errors"):  # bandit exits 0 and lists a file it could not parse only here
         part([e.get("filename") if isinstance(e, dict) else None for e in d["errors"]], bool(rows), "Fix the syntax error or review them by hand.")
 elif kind == "ruff-security":  # the S rules (flake8-bandit); messages name the construct, never the value
@@ -2567,7 +2567,7 @@ for g in dg.values():
         sv = [x for x in (re.search(r"\[CWE-\d+, (\w+)\]", r["message"]) for r in g) if x]
         if len(sv) > 1:  # keep the highest severity any merged row carried
             hi = max((x[1] for x in sv), key=lambda v: RK.get(v, 0)); lo = g[0]["message"]
-            g[0]["message"] = re.sub(r"(\[CWE-\d+), \w+\]", lambda m: f"{m[1]}, {hi}]", lo, 1); g[0]["text"] = g[0]["text"].replace(lo, g[0]["message"])
+            g[0]["message"] = re.sub(r"(\[CWE-\d+), \w+\]", lambda m: f"{m[1]}, {hi}]", lo, count=1); g[0]["text"] = g[0]["text"].replace(lo, g[0]["message"])
         g[0]["tools"] = sorted({r["tool"] for r in g}); g[0]["also"] = [{"tool": r["tool"], "rule": r["rule"]} for r in g[1:]]; sfx = " [also reported by: " + ", ".join(f"{r['tool']} {r['rule']}" for r in g[1:]) + "]"
         g[0]["message"] += sfx; g[0]["text"] += sfx; dcut |= {id(r) for r in g[1:]}
 out = [r for r in out if id(r) not in dcut]

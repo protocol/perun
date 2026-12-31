@@ -100,13 +100,13 @@ You need `git`, a terminal and an AI coding agent such as Claude Code or Cursor 
 - **Gemini CLI:** `gemini extensions install https://github.com/protocol/perun` (loads `AGENTS.md` as context only; not smoke-tested, the CLI is not installed here).
 - **GitHub Copilot CLI:** `copilot plugin marketplace add protocol/perun`; Copilot also reads the shipped `.claude-plugin/marketplace.json` (not smoke-tested).
 
-Script install. It copies text files only, with no admin rights, and adds files inside your project's `.claude`, `.cursor` and `.agents` folders and a marked block in `AGENTS.md` ([`install.sh`](install.sh)).
+Script install. It copies files (no admin; one request to github.com) and adds them inside your project's `.claude`, `.cursor` and `.agents` folders and a marked block in `AGENTS.md` ([`install.sh`](install.sh)).
 
 1. **Download Perun:** `git clone --depth 1 https://github.com/protocol/perun.git`
 2. **Install it into your project:** `perun/install.sh /path/to/your/project`
 3. **Ask your agent to review a real file you care about.**
    Type `run a deep code review FILE src/checkout.py` (`FILE` is a literal keyword; put your own file's path after it).
-4. **Check the install** with the command the installer printed last: `python3 perun/scripts/perun_doctor.py /path/to/your/project`
+4. **Check the install** with the command after `Next,`: `python3 perun/scripts/perun_doctor.py /path/to/your/project`
 
 Step 2 prints (shortened):
 
