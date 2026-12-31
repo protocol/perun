@@ -3371,6 +3371,17 @@
         "Recommends checking the sum of the host's own recent stage p95s against the budget before the first stage and refuses with the predicted-versus-budget reason (predicted 73 vs 60 budget) or hands off to a host that fits",
         "Recommends recording predicted and actual time in the receipt so a drifting budget shows in the numbers"
       ]
+    },
+    {
+      "id": "nested-pools-share-one-allowance",
+      "prompt": "One test job was admitted with three slots. Its outer pool starts three checks and each check starts its own pool of three workers. Every runner respects its worker setting, but the host slows to a crawl. Cancelling the job and resubmitting makes it worse for a while. What should the review ask and change?",
+      "expected_output": "Asks what bounds the total expensive work under one grant, names the multiplication to nine, and bounds it by passing the remaining allowance down, sharing permits or parallelizing one level, with permits held until cleanup finishes",
+      "expectations": [
+        "Says the pools multiply, so nine expensive tasks can run under a grant of three",
+        "Proposes passing the remaining allowance down, shared permits, or one level of parallelism",
+        "Says a coordinator waiting for children releases its last permit first, so shared permits cannot deadlock",
+        "Says a permit is kept until cleanup finishes, including on failure or cancellation, and checks the peak during teardown"
+      ]
     }
   ]
 }
