@@ -1057,13 +1057,10 @@ if [[ -z "${DCR_NO_PROBE:-}" && -f "${PROBE}" ]] && command -v python3 >/dev/nul
   python3 "${PROBE}" --verdict-only "${TARGET_DIR}" 2>/dev/null || true
 fi
 
-# Autonomy advice: read-only; prints the "To run autonomously, add:" section (what this repo's own flows need
-# granted, least privilege). Never writes a settings file; never fails the install.
+# Autonomy advice: one line. The list itself (read-only, nothing written) is printed only on request.
 PREFLIGHT="${SCRIPT_DIR}/.claude/skills/agentic-delivery/scripts/sandbox_preflight.py"
 if [[ -f "${PREFLIGHT}" ]] && command -v python3 >/dev/null; then
-  echo
-  python3 "${PREFLIGHT}" "${TARGET_DIR}" 2>/dev/null || true
-  echo
+  echo "To see which permissions an autonomous run needs (prints only, writes nothing): python3 ${PREFLIGHT} ${TARGET_DIR}"
 fi
 
 # Policy file pinned to the target: never $PERUN_POLICY, never a parent dir's file.

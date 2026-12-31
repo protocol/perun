@@ -11,7 +11,9 @@ but the default branch's recent commits are (identity_gate.py), and the sandbox 
 NOT CHECKED without network or gh; `--branches` prints only that list and nothing is ever deleted), free disk space on the repo's volume (disk_free; INFO under DCR_NO_PROBE=1), and an advisory
 "To run autonomously, add:" section from sandbox_preflight.py (read-only advice: the permissions, sandbox excludes and
 domains this repo's own flows need; it never changes the exit code).
-Exit 0 = nothing to fix, 1 = at least one WARN/FAIL (INFO rows are optional add-ons and never fail the exit code). `--fix` prints a plan (and what default-on would add), needs a typed yes on a TTY or --yes, then
+Exit 0 = the install works (other WARN rows are advice, INFO rows optional add-ons), 1 = broken or out of date: a
+FAIL row, or a WARN row that a reinstall repairs (FIXABLE).
+`--advice` prints the permissions list for autonomous runs. `--fix` prints a plan (and what default-on would add), needs a typed yes on a TTY or --yes, then
 re-runs the recorded install flags via scripts/update-installed.sh (skills are backed up
 by install.sh first), and re-checks. Stdlib only; read-only without --fix.
 """
@@ -420,7 +422,14 @@ def check(repo, home):
         for p in at(d).glob("*.py"):
             if p.name in ships and p.is_file():
                 named |= {os.path.join(d, n + ".py") for n in re.findall(r"^(?:from|import) (\w+)", p.read_text(errors="ignore"), re.M) if (ships[p.name] / (n + ".py")).is_file()}
-    missing = sorted(m for m in named if not at(m).is_file())
+    missing = sorted(m for m in named if not (at(m).is_file() and os.access(at(m), os.R_OK)))
+    for n in ("settings.json", "settings.local.json"):  # hook_commands skips what it cannot read, so say it here
+        f = repo / ".claude" / n
+        try:
+            if f.exists():
+                json.loads(f.read_text())
+        except (OSError, ValueError):
+            add("FAIL", "hook settings", f".claude/{n} cannot be read as JSON, so none of its hooks run")
     add("FAIL" if missing else "OK", "hook files exist", ("missing: " + ", ".join(missing)) if missing else f"{len(cmds)} hook command(s) resolve")
     if note := home_hooks(repo, home):
         add("INFO", "home hooks", note)
@@ -620,12 +629,17 @@ def _du(paths, budget):
     return kb, True
 
 
-def advice(repo, home):
-    """The advisory 'To run autonomously, add:' text; never raises (an advisor bug must not break the doctor)."""
+def advice(repo, home, full=False):
+    """The advisory 'To run autonomously, add:' text, as one pointer line unless `full`; never raises (an advisor bug
+    must not break the doctor)."""
     sys.path.insert(0, str(SRC / ".claude/skills/agentic-delivery/scripts"))
     try:
         import sandbox_preflight
-        return sandbox_preflight.advise(repo, home)
+        text = sandbox_preflight.advise(repo, home)
+        if full or not text.startswith("To run autonomously, add"):
+            return text
+        return ("To see which permissions an autonomous run needs (prints only, writes nothing): "
+                f"python3 {SRC}/scripts/perun_doctor.py {shlex.quote(str(repo))} --advice")
     except Exception as e:  # noqa: BLE001
         return f"To run autonomously: advice unavailable ({type(e).__name__})"
 
@@ -639,6 +653,11 @@ def show(rows):
 FIXABLE = {"installed version", "install record", "hook files exist", "hooks wired", "drifted copies"}
 
 
+def broken(rows):
+    """True when the install itself is wrong: any FAIL row, or a WARN that a reinstall repairs (FIXABLE). Else advice."""
+    return any(s == "FAIL" or (s == "WARN" and c in FIXABLE) for s, c, _ in rows)
+
+
 def verdict(rows, repo):
     """One plain-English line: 'Healthy' or 'N things need attention: run X' (X is the fix command when one exists)."""
     bad = [r for r in rows if r[0] in ("WARN", "FAIL")]
@@ -649,7 +668,9 @@ def verdict(rows, repo):
     n = len(bad)
     todo = (f"run python3 {SRC}/scripts/perun_doctor.py {repo} --fix" if any(r[1] in FIXABLE for r in bad)
             else "see the WARN/FAIL rows below and add what is missing")
-    return f"{n} thing{'s' if n != 1 else ''} need{'' if n != 1 else 's'} attention: {todo}"
+    kind = ("The install is broken or out of date (exit 1)." if broken(bad)
+            else "This is advice only, the install works (exit 0).")
+    return f"{n} thing{'s' if n != 1 else ''} need{'' if n != 1 else 's'} attention: {todo}. {kind}"
 
 
 def default_on_preview(repo):
@@ -684,6 +705,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("repo", nargs="?", default=".")
     ap.add_argument("--fix", action="store_true")
+    ap.add_argument("--advice", action="store_true", help="also print the permissions list for autonomous runs")
     ap.add_argument("--yes", action="store_true", help="with --fix: skip the typed confirmation (prints a warning)")
     ap.add_argument("--home", default=str(Path.home()))
     ap.add_argument("--branches", action="store_true", help="only list remote branches without an open pull request")
@@ -705,12 +727,12 @@ def main(argv=None):
     rows = check(repo, home)
     print(verdict(rows, repo), "\n", sep="")
     show(rows)
-    print("\n" + advice(repo, home))
+    print("\n" + advice(repo, home, a.advice))
     bad = [r for r in rows if r[0] in ("WARN", "FAIL")]
     if a.fix and bad:
         if not any(r[1] in FIXABLE for r in bad):
             print("\nNothing here a reinstall fixes (see each WARN row).")
-            return 1
+            return int(broken(bad))
         print(f"\nPlan: bash {SRC}/scripts/update-installed.sh {repo}  (replays .claude/.dcr-install-flags; "
               "existing skills move to <host>/skill-backups/; loose forks and the global copy are left alone)")
         print("\n".join(default_on_preview(repo)))
@@ -725,7 +747,7 @@ def main(argv=None):
         print(verdict(rows, repo), "\n", sep="")
         show(rows)
         bad = [r for r in rows if r[0] in ("WARN", "FAIL")]
-    return 1 if bad else 0
+    return int(broken(bad))
 
 
 if __name__ == "__main__":
