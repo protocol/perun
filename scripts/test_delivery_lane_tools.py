@@ -55,6 +55,17 @@ class LaneTools(unittest.TestCase):
         self.assertEqual(self.row("---\nname: delivery-lane\ntools: Read, Bash\n---\nx\n"), [])
         self.assertEqual(self.row(None), [])
 
+    def test_a_start_over_budget_names_the_lane_type(self):
+        """A shorter brief cannot remove tool definitions, so the line says which agent type brought them."""
+        sys.path.insert(0, str(ROOT / ".claude/skills/agentic-ceo/scripts"))
+        import token_report as tr
+        def line(**extra):
+            lane = {"file": "a", "label": "a", "tool_calls": 1, "input_equivalent": 1, "startup_tokens": 60000, **extra}
+            [out] = tr.check_budget({"orchestration_share": 0, "all_subagents": [lane]}, tr.DEFAULT_BUDGET)
+            return out
+        self.assertIn("agent type with fewer tools (this lane ran as `general-purpose`)", line(agent_type="general-purpose"))
+        self.assertTrue(line(agent_type="unknown").endswith("fewer tools"))
+
 
 if __name__ == "__main__":
     unittest.main()

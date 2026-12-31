@@ -1536,7 +1536,9 @@ def check_budget(report: dict, budget: dict) -> list:
             is_floor = metric.startswith("min_")
             if (value < cap) if is_floor else (value > cap):
                 op = "<" if is_floor else ">"
-                lines.append(f"BREACH lane={lane['file']} {metric}={_num(value)} {op} {_num(cap)} -> {lever}")
+                kind = lane.get("agent_type", "unknown") if metric == "max_startup_tokens" else "unknown"
+                ran = "" if kind == "unknown" else f" (this lane ran as `{kind}`)"  # the type brings the tool list
+                lines.append(f"BREACH lane={lane['file']} {metric}={_num(value)} {op} {_num(cap)} -> {lever}{ran}")
     return lines
 
 

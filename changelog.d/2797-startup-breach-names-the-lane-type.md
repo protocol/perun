@@ -1,0 +1,1 @@
+- `token_report.py --budget` names the agent type of a lane that starts over its token budget, such as `general-purpose`, because a shorter brief cannot remove that type's tools (#2797).
