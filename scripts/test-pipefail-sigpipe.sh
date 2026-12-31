@@ -56,6 +56,15 @@ neg heredoc "$(printf 'cat <<EOF\nif git ls-files | grep -q x; then :; fi\nEOF')
 neg no-condition 'git ls-files | grep -q x'
 neg rev-parse 'if git rev-parse HEAD | grep -q abc; then echo y; fi'
 neg grep-not-q 'if git ls-files | grep -c x; then echo y; fi'
+# jq writing to a command that may end unread (the line that was red online in scripts/test-global-rules.sh at 84345ea11)
+pos jq-hook-loop 'hooks() { local c rc=0; while IFS= read -r c; do jq -cn --arg c "$1" '"'"'{tool_name:"Bash",tool_input:{command:$c}}'"'"' | (cd "$w" && HOME="$G" sh -c "$c" >/dev/null 2>&1) || rc=$?; done < <(jq -r ".x" "$f"); return $rc; }'
+pos jq-hook-script 'jq -n . | bash "$hook" || rc=$?'
+neg jq-here-string 'sh -c "$c" <<<"$(jq -n .)" || rc=$?'
+neg jq-fixed-script 'jq -n . | bash consume.sh || rc=$?'
+neg jq-no-status 'jq -n . | sh "$hook"'
+pos jq-tee-then-bash 'jq . a | tee b | bash "$hook" || rc=$?'
+neg jq-sorted-then-sh 'jq . a | sort > b && bash "$next" || rc=$?'
+neg jq-or-then-sh 'jq . "$f" || sh -c "$c" || rc=$?'
 # `set -e -o pipefail` (split options) counts as pipefail
 printf '#!/usr/bin/env bash\nset -e -o pipefail\nif git ls-files | grep -q x; then :; fi\n' >"$T/s.sh"
 if python3 -I "$PY" <<<"$T/s.sh" 2>/dev/null | grep -q pipefail-sigpipe; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL positive: set -e -o pipefail"; fi
