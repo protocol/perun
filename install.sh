@@ -275,7 +275,7 @@ if [[ "${GLOBAL_RULES}${GLOBAL_GUARDS}" == *1* ]]; then
 fi
 # The guards run from the home install, so an update of that install updates them too. An older copy there is refused: its faults would reach every project.
 if [[ "${GLOBAL_GUARDS}" -eq 1 ]]; then
-  for f in destructive_guard destructive_guard_core shell_text bypass_guard privacy_guard comms_guard; do
+  for f in destructive_guard destructive_guard_core shell_text bypass_guard privacy_guard comms_guard rail_log; do
     cmp -s "${GR_SRC}/scripts/${f}.py" "${HOME}/.claude/skills/agentic-delivery/scripts/${f}.py" || {
       echo "error: --global-guards runs the guards of the Perun in your home folder, and ${f}.py there is missing or another version. Run first: bash ${SCRIPT_DIR}/install.sh --with-delivery ~ (new) or bash ${SCRIPT_DIR}/scripts/update-installed.sh ~ (update)" >&2; exit 1; }
   done
@@ -286,7 +286,7 @@ fi
 # Global owner rules (reply cap, decision gate, subagent narration): scripts to ~/.claude/perun-rules.
 if [[ "${GLOBAL_RULES}" -eq 1 ]]; then
   GR_DIR="${HOME}/.claude/perun-rules"; mkdir -p "${GR_DIR}"
-  for f in reply_cap decision_gate handback_cap subagent_start_inject lane_liveness; do cp "${GR_SRC}/scripts/${f}.py" "${GR_DIR}/${f}.py"; done
+  for f in reply_cap decision_gate handback_cap subagent_start_inject lane_liveness rail_log; do cp "${GR_SRC}/scripts/${f}.py" "${GR_DIR}/${f}.py"; done
   merge_home_hooks "global rules" global-rules.settings.json "scripts refreshed in ${GR_DIR}"
   python3 "${GR_SRC}/scripts/host_installer.py" applied global-rules >/dev/null 2>&1 || true  # clears the "Installer unapplied" alarm
 fi

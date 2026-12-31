@@ -375,6 +375,11 @@ def main() -> int:
             who = holders()
         except Exception:  # enrichment only: it must never cancel the deny
             who = ""
+        try:  # record that the rail fired; this never changes the verdict
+            import rail_log
+            rail_log.fired("heavy_gate")
+        except Exception:
+            pass
         msg = (f"machine busy (load {load1:.1f}/{cores} cores, RAM {ram_s}; {reason}" + (f"; held by {who}" if who else "") + "): "
                "wait and retry, or narrow the command (one test file, a -k filter, a smaller scan path)")
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",

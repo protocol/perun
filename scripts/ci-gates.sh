@@ -1892,16 +1892,22 @@ print(f"guard-registry: ok ({hooks} hooks, {len(guards) - hooks} gates)")
 if report:
     cutoff = today - datetime.timedelta(days=days)
 
-    def fires(path):
+    def fires(path, name):
         """(fires since the cutoff, newest dated line) of a readable log that holds a dated line, else None = unknown (an emptied or rotated log too)."""
         try:
             with open(os.path.expanduser(os.path.expandvars(path)), encoding="utf-8", errors="replace") as fh:
-                dated = [d for d in (day(l[:10]) for l in fh.read().splitlines()) if d]
+                lines = fh.read().splitlines()
         except OSError:
             return None
+        if os.path.basename(path) == "rail-fire.log":  # one shared log (rail_log.py): `<day> <guard>` lines and `<day> since`
+            last = {w[1]: day(w[0]) for w in (l.split() for l in lines) if len(w) == 2}
+            if last.get(name):
+                return (int(last[name] >= cutoff), last[name])
+            return (0, "never") if last.get("since") and last["since"] <= cutoff else None
+        dated = [d for d in (day(l[:10]) for l in lines) if d]
         return (sum(d >= cutoff for d in dated), max(dated)) if dated else None
 
-    seen = {g: fires(r[3]) if r[3] else None for g, r in rows.items()}
+    seen = {g: fires(r[3], g.rsplit("/", 1)[-1][:-3]) if r[3] else None for g, r in rows.items()}
     late = [g for g in sorted(rows) if rows[g][2] < today]
     quiet = [g for g in sorted(rows) if seen[g] is not None and seen[g][0] == 0]
     print(f"guard-registry: report {today}, fire window {days} days")

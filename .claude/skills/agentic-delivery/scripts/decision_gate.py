@@ -297,4 +297,13 @@ def _selftest():
 
 
 if __name__ == "__main__":
-    sys.exit(_selftest() if "--selftest" in sys.argv else main())
+    if "--selftest" in sys.argv:
+        sys.exit(_selftest())
+    rc = main()
+    if rc == 2:
+        try:  # record that the rail fired; this never changes the verdict
+            import rail_log
+            rail_log.fired("decision_gate")
+        except Exception:
+            pass
+    sys.exit(rc)

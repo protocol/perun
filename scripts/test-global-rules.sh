@@ -67,7 +67,7 @@ HOME="$H" bash "$ROOT/install.sh" --global-rules >/dev/null 2>&1; rc=$?
 G="$WORK/guards"; GS="$G/.claude/settings.json"; GH="$G/.claude/skills/agentic-delivery/scripts"; mkdir -p "$GH"
 printf '{"model":"sonnet","hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"echo mine"}]}]}}\n' > "$GS"; mine="$(cat "$GS")"
 out="$(HOME="$G" bash "$ROOT/install.sh" --global-guards 2>&1)"; [ $? -eq 1 ] && [ "$(cat "$GS")" = "$mine" ] && [[ "$out" == *"--with-delivery ~"* ]]; ok $? "global guards: without a home install refused, settings untouched"
-cp "$SC"/{destructive_guard,destructive_guard_core,shell_text,bypass_guard,privacy_guard,comms_guard}.py "$GH/"
+cp "$SC"/{destructive_guard,destructive_guard_core,shell_text,bypass_guard,privacy_guard,comms_guard,rail_log}.py "$GH/"
 echo '# older' >> "$GH/bypass_guard.py"
 HOME="$G" bash "$ROOT/install.sh" --global-guards >/dev/null 2>&1; [ $? -eq 1 ] && [ "$(cat "$GS")" = "$mine" ]; ok $? "global guards: another version in the home folder is refused"
 cp "$SC/bypass_guard.py" "$GH/"

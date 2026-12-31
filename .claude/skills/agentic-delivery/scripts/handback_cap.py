@@ -1330,4 +1330,11 @@ if __name__ == "__main__":
         sys.exit(_selftest())
     if {"--report", "--scan", "-h", "--help"} & set(sys.argv):
         sys.exit(_cli(sys.argv[1:]))
-    sys.exit(main())
+    rc = main()
+    if rc == 2:
+        try:  # record that the rail fired; this never changes the verdict
+            import rail_log
+            rail_log.fired("handback_cap")
+        except Exception:
+            pass
+    sys.exit(rc)

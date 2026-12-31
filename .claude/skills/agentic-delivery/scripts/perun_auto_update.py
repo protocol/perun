@@ -432,7 +432,7 @@ def legacy_marker(target: Path) -> dict | None:
     return {"version": m.group(1), "remote": CANONICAL_REMOTE} if m and version(m.group(1)) else None
 
 
-RULES = ("reply_cap", "decision_gate", "handback_cap", "subagent_start_inject", "lane_liveness")  # install.sh --global-rules copies these
+RULES = ("reply_cap", "decision_gate", "handback_cap", "subagent_start_inject", "lane_liveness", "rail_log")  # install.sh --global-rules copies these
 
 
 def announce_rules(src: Path, target: Path) -> None:
