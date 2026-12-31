@@ -52,6 +52,7 @@ Counts: Blocker N · Critical N · High N · Medium N · Low N · Nit N
 - Parity coverage: <N/M screens verified · unverified: …, or N/A> (UI/parity target;
   the correspondence table's row states, `migration-parity.md`)
 - Pipeline/app run: <before-state metrics, or N/A>
+- Not reached: <what this review did not open or run, or `nothing`; offer the same reviewer for a second question>
 - Coverage ledger (`Partial` verdict only): <reviewed: domains done · unreviewed:
   domains + budget spent at stop, e.g. `75%/80% cap` — required non-empty on `Partial`>
 

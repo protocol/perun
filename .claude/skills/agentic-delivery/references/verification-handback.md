@@ -55,6 +55,8 @@ agent's own report, or redirect output to a file the parent **explicitly reads a
 end a turn waiting on a background task whose completion notifies only the exited turn. A machine-readable
 last-run status file (some runners write one) lets the parent read the verdict without re-running.
 
+**A rehearsal asks the real guard, with the day of the real run.** Whatever the real run would refuse fails the rehearsal, never a remark.
+
 ## Land the fix, then finalize separately — a helper process or a retry loop must not orphan a draft PR
 
 A lane that opens a **draft PR early**, then does async finish-work (screenshots that need a dev server, a

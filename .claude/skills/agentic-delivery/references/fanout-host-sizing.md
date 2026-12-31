@@ -80,6 +80,8 @@ report success, and count expensive workers apart from idle supervisors. A patte
 
 ## Escalate a lane, don't just retry it
 
+**Ask a finished critic a second question before you start a new one:** it has already read the material.
+
 **Escalate a lane, don't just retry it.** After two equivalent failures on the
 same lane, change approach — not the same fix again (`SKILL.md` *Failure*). In order
 of cost: reframe the task boundary, decorrelate (fresh context or a different

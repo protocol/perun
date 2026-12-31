@@ -19,6 +19,8 @@ serves a model or commits notebooks.
 - **AI evals** for model-dependent output: a labeled golden set with an accuracy
   threshold that **gates prompt/model-version changes**; the harness's own
   scoring is pure + unit-tested; self-consistency ≠ precision.
+- **A stand-in for an outside service returns only the fields that were asked for.** Rehearse whatever creates
+  something outside twice; the second run creates nothing.
 - **Read-then-write round-trip on a stateful backend.** For every path that reads
   existing state before writing it back (edit history, revision trail,
   append-only log, counter), the test double must round-trip: a write followed
