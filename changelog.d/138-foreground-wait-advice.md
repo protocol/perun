@@ -1,0 +1,1 @@
+- When the main session waits in the foreground (a long `sleep`, `gh run watch`, `gh pr checks --watch`, a sleep loop, `tail -f`), it now gets one line per session and kind: run it in the background and take the next item. Helpers are not told, and nothing is refused.
