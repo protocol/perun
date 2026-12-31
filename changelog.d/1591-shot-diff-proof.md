@@ -1,0 +1,1 @@
+- `shot_diff.py` refuses the reference file handed in as the screenshot and, with `--before` (for changes that must be visible), the unchanged screen. A byte copy still matches, with a line asking which command took it. A missing reference is named, with where a picture pasted into the chat is kept (#1591).
