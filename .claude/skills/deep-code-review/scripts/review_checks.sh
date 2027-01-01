@@ -4,7 +4,7 @@
 # stdout: [{"file","line","rule","message","text","tool"}]. `text` ("rule: message") is the key
 # scripts/score_review.py matches on. Findings are LEADS: verify each against the code before reporting.
 # Diff mode (not --full or --history) adds "new": true|false|null to every row: its file+line is on a line REF...HEAD adds (rename-aware; line 0 and file-level rows are false); null for every row in a file whose working copy differs from HEAD (edited, staged or not, or untracked), since most rows read the working tree and the diff reads commits. No row is ever dropped; if a git read for the flags fails, the key is omitted and stderr says so.
-# At a terminal (stdout is one) a person gets the counts per severity, the checks that did not run, the worst ten findings and the path of the JSON instead (lead_summary.py --person); a pipe or a file gets the JSON as before.
+# At a terminal (stdout is one) a person gets the counts per severity, the checks that did not run, the worst ten findings and the path of the JSON instead (lead_summary.py --person); a pipe or a file gets the JSON as before, and so does a terminal under REVIEW_JSON=1.
 # Exit code 0 means the checks ran; it says nothing about the findings.
 # --short (only with --full): the same scan and rows, but all rows go to leads.json and all messages to leads.log in a new private folder below $TMPDIR that is kept;
 # stdout gets at most 9,000 characters (scripts/lead_summary.py). A run that breaks off says SCAN STOPPED on the screen and exits non-zero.
@@ -97,7 +97,7 @@ while [ $# -gt 0 ]; do
 done
 case "$tmo" in ''|*[!0-9]*) echo "review_checks: --timeout must be an integer" >&2; exit 2 ;; esac
 here=$(cd "$(dirname "$0")" && pwd)
-person=; [ "$short" = 1 ] || [ ! -t 1 ] || person=--person # a terminal: the rows go to a file, as under --short
+person=; [ "$short" = 1 ] || [ "${REVIEW_JSON:-}" = 1 ] || [ ! -t 1 ] || person=--person # a terminal: the rows go to a file, as under --short
 if [ "$short" = 1 ]; then
   [ "$wr" = 1 ] || { echo "review_checks: --short needs --full (a diff scan is short already)" >&2; exit 2; }
   trap 'r=$?; echo "review_checks: SCAN STOPPED before its end (exit $r): nothing was scanned" >&2; exit $((r ? r : 1))' EXIT # replaced below, once there is more to clean up
