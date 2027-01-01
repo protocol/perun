@@ -61,9 +61,9 @@ class FirstRun(unittest.TestCase):
 
     def test_advice_exits_zero_and_says_so(self):
         self.install()
-        with mock.patch.object(perun_doctor, "shadowed_skills", return_value=("WARN", "stub advice")):
+        with mock.patch.object(perun_doctor, "review_scanners", return_value=("WARN", "stub advice")):
             code, text = self.doctor()
-        self.assertIn("WARN  stale local skills", text)
+        self.assertIn("WARN  review scanners", text)
         self.assertEqual(code, 0, text)
         self.assertIn("advice only", text.splitlines()[0])
 

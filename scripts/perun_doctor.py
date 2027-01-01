@@ -651,11 +651,13 @@ def show(rows):
 
 
 FIXABLE = {"installed version", "install record", "hook files exist", "hooks wired", "drifted copies"}
+# stale or broken states that --fix does not repair: they still mean exit 1
+BROKEN_ONLY = {"global copy", "stale local skills", "plugin copy", "hook paths"}
 
 
 def broken(rows):
-    """True when the install itself is wrong: any FAIL row, or a WARN that a reinstall repairs (FIXABLE). Else advice."""
-    return any(s == "FAIL" or (s == "WARN" and c in FIXABLE) for s, c, _ in rows)
+    """True when the install itself is wrong: any FAIL row, or a WARN that a reinstall repairs (FIXABLE) or that names a stale or broken state (BROKEN_ONLY). Else advice."""
+    return any(s == "FAIL" or (s == "WARN" and c in FIXABLE | BROKEN_ONLY) for s, c, _ in rows)
 
 
 def verdict(rows, repo):
