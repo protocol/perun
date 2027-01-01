@@ -320,7 +320,9 @@ class SandboxProbeTests(unittest.TestCase):
         self.assertTrue(lines[-1].startswith("sandbox probe: 9/9 checks passed in this shell"))
 
     def test_tool_probes_skip_when_absent_and_never_install(self):
-        with mock.patch.object(self.sp.shutil, "which", return_value=None), mock.patch.object(self.sp, "_exec") as run:
+        real = os.path.isfile
+        with mock.patch.object(self.sp.shutil, "which", return_value=None), mock.patch.object(self.sp, "_exec") as run, \
+             mock.patch.object(self.sp.os.path, "isfile", lambda p: not str(p).startswith("/Applications/") and real(p)):  # a Mac with Chrome
             lines, bad = self.sp.probe([c for c in self.sp.checks(".") if c[0] in ("gh", "chromium", "postgres", "tsx")])
         run.assert_not_called()
         self.assertEqual(bad, 0)
