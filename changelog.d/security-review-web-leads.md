@@ -1,1 +1,0 @@
-- A review now points out a session or access token that may be written to `localStorage` or `sessionStorage`, and a call that sends a body or credentials to a plain `http://` address on another machine. Both are leads to check, not findings. Comments, emptied values and names that only hold the word (a design token, a token colour) give no lead.

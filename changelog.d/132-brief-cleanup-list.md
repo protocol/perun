@@ -1,1 +1,0 @@
-- A helper brief that tells the helper to clean up branches, worktrees, clones or copies now gets one advice line: ask for a proven list only, the person clears. Nothing is blocked.

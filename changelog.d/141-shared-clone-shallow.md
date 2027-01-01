@@ -1,1 +1,0 @@
-- The lane preamble now warns that `git clone --shared` of a shallow clone silently makes a full copy, and names the check to run first.

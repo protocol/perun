@@ -1,1 +1,0 @@
-- The check before a push (`run-ci-tests.sh --affected`) now ends by saying how many registered test commands it ran and how many it left out, with their names in a file in the git folder.

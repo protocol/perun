@@ -1,1 +1,0 @@
-- The permission hint that `install.sh` prints now works when a folder name has a space.

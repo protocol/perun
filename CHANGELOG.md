@@ -3,6 +3,137 @@
 All notable changes to this repository are documented here. Format loosely
 follows Keep a Changelog; versioning follows Semantic Versioning.
 
+## [1.704.0] — 2027-01-01
+
+- The check before a push (`run-ci-tests.sh --affected`) now ends by saying how many registered test commands it ran and how many it left out, with their names in a file in the git folder.
+
+- A helper brief that tells the helper to clean up branches, worktrees, clones or copies now gets one advice line: ask for a proven list only, the person clears. Nothing is blocked.
+
+- A helper brief that tells the helper to build an endpoint, script, page or check without an "exists already?" line now gets one advice line. Nothing is blocked.
+
+- Six rules that reviews and delivery runs now follow: a rehearsal asks the real guard with the date of the real run; a stand-in for an outside service returns only the fields asked for, and whatever creates something outside is rehearsed twice; a comparison also checks that both sides succeeded and is shown to turn red; "memory is safe" needs ten daily cycles in the real image; a grader calls the parser that ships; a report says what the review did not reach, and a finished critic is asked a second question before a new one starts.
+
+size-budget-raise: .claude/skills/agentic-delivery/references/verification-handback.md 65154→65289 one rule from a lesson of another session, with an eval row, after the join
+size-budget-raise: .claude/skills/agentic-delivery/references/fanout-host-sizing.md 53329→53436 one of the six lessons, on sizing a fan-out
+size-budget-raise: .claude/skills/deep-code-review/references/domain-j.md 3980→4150 one of the six lessons
+size-budget-raise: .claude/skills/deep-code-review/references/release-engineering.md 32081→32150 one of the six lessons
+size-budget-raise: .claude/skills/deep-code-review/references/report-format.md 23100→23215 a report says what the review did not reach
+size-budget-raise: .claude/skills/deep-code-review/references/testing-ai-evals.md 10476→10544 a grader calls the parser that ships
+size-budget-raise: .claude/skills/growth-analytics/references/full-map.md 10759→10923 a comparison also needs one absolute check and one planted fault
+
+- When the main session waits in the foreground (a long `sleep`, `gh run watch`, `gh pr checks --watch`, a sleep loop, `tail -f`), it now gets one line per session and kind: run it in the background and take the next item. A wait under `timeout` and a `while read` loop are left alone. Helpers are not told, and nothing is refused.
+
+- The heavy-run gate now counts every test or build run that is alive, not only the ones that hold a heavy slot: with more runs than cores, the next heavy one waits. One or two test files still pass. Where the process list cannot be read, a hold says the runs were not counted and nothing else changes.
+
+- The lane preamble now warns that `git clone --shared` of a shallow clone silently makes a full copy, and names the check to run first.
+
+- A helper brief that waits for a clock time or for another run now gets one advice line: say "no wait in the background: hand in and name the open step". Nothing is blocked.
+
+- `python3 scripts/smoke_hosts.py` checks on your own computer that each AI coding tool it can ask without a sign-in (Claude Code and Codex) lists the skills Perun installs for it (#1568).
+
+- A review now points out a test that checks "a comes before b" by comparing two positions but never checks that `a` is there: with `a` missing, such a test still passes. It is a lead to check (rule `absent-passes`), for Python and JavaScript or TypeScript test files.
+
+size-budget-raise: .claude/skills/deep-code-review/references/tool-hub.md 78587→78649 the line-leads row names the new test order check
+
+- Asking for a UX or product audit now has its own method: main tasks first, a quick smoke pass, six lenses (heuristics, accessibility, flows, copy, instrumentation, design system), findings ranked by user harm with evidence, and an explicit NOT CHECKED list (#1570).
+
+- `shot_diff.py` refuses the reference file handed in as the screenshot and, with `--before` (for changes that must be visible), the unchanged screen. A byte copy still matches, with a line asking which command took it. A missing reference is named, with where a picture pasted into the chat is kept (#1591).
+
+- A new `shot_diff.py REFERENCE.png SHOT.png` lists where a screenshot differs from the design picture. It is run by hand; no guard asks for it yet (#1591).
+
+### Added
+- `scripts/ci-gates.sh rules`, run from a clone of Perun (the installer does not copy it) against your project, now also reads your `AGENTS.md`: a MUST, NEVER or ALWAYS rule there must name the script that enforces it or be marked advisory, and a rule number used twice under one heading fails.
+
+- Guards now note the day they last fired (one line per guard in `~/.cache/perun/rail-fire.log`: a date and the guard name, nothing else). `python3 rail_log.py` lists the blocking guards that have not fired for 60 days, so stale ones can be retired. Set `PERUN_RAIL_LOG=off` to turn it off.
+
+### Added
+- `pipeline_profile.py batch` flags a merge-batch size that the measured per-change failure rate cannot carry (under 70% clean batches). The delivery guidance states the rule, including what a cut-off per-change test selection must report.
+
+size-budget-raise: .claude/skills/agentic-delivery/references/pipeline-optimizer.md 21785→22306 the batch-size rule
+
+- You can now run more CodeQL queries in a review: set `REVIEW_CODEQL_QUERIES` to extra packs or suites, such as the security-extended suite or a community pack you fetched once. The default queries still run if the extra ones are missing. It has been tested with a stand-in program only; no real query pack was run.
+
+- A broken rule file in an extra semgrep pack (`REVIEW_SEMGREP_EXTRA`) no longer hides the findings of the other files; the report names the broken file.
+
+- A review can now run your own local semgrep rule packs, such as GitLab sast-rules or Trail of Bits, on top of the bundled rules: set `REVIEW_SEMGREP_EXTRA` to their folders. Nothing is downloaded, and a pack that fails to load is reported as not checked. It has been tested with a made-up pack only; no real pack was run.
+size-budget-raise: .claude/skills/deep-code-review/references/tool-hub.md 77623→78587 names the settings that add CodeQL packs and semgrep rule packs, and adds the line-leads row
+
+Deep-code-review: when two independent scanners report the same weakness class (CWE) on one file within three lines, `review_checks.sh` now marks those rows `corroborated`, lists them first and counts them in the short answer. bandit and ruff-security count as one scanner. No row is removed.
+
+- JavaScript and TypeScript findings can now be marked `corroborated`: njsscan and CodeQL rows carry the CWE number their own rules name. Two tools that run one engine (njsscan, mobsfscan or Opengrep beside semgrep) no longer count as agreeing. ESLint security rows name no number, so they never get the `corroborated` tier (the "[corroborated by: ...]" text for two tools on one line can still appear on them) (#2460).
+
+size-budget-raise: .claude/skills/deep-code-review/references/tool-hub.md 78587→78976 what the corroborated mark means
+
+- When a re-check after a fix still finds some of several findings of one rule in a file, it now says which of them is gone and which is still there. Findings that read exactly the same cannot be told apart, and it says so.
+
+### Added
+- `scripts/public_bench.py` measures the check tool on two public corpora (OWASP BenchmarkPython and BenchmarkJava, pinned by commit) and reports right, wrong and missed test cases per weakness class, per rule and per agreement tier.
+
+### Added
+- `docs/tool-coverage.md`: one table of the tools a review can run, with what each covers, its license, the network it needs when Perun runs it and how to install it. No cell is empty; "not stated" marks what no source says. CI fails when the page is stale.
+- Getting started has two new tasks: scan for secrets, and see which scanners ran.
+
+### Changed
+
+- The weekly card (`/perun:perun`) now says why a value is unknown: which file or log was not given, or could not be read, for review findings, tokens per pull request, spend and heavy-job holds (#2748).
+
+- Teardown guidance now tells code that launches helpers to wait for each one to exit before the next blocking step; an `orphans=0` scan does not show a live runner's uncollected children (#2794).
+size-budget-raise: .claude/skills/agentic-delivery/references/operating-discipline.md 11810→12473 runner-reaps-own-children
+
+- `token_report.py --budget` names the agent type and the tool list of a lane that starts over its token budget, such as `general-purpose` with all tools, because a shorter brief cannot remove them (#2797).
+
+- The fan-out sizing guidance now asks what bounds the total work when a check starts another pool under one grant, so three slots do not become nine workers (#2798).
+size-budget-raise: .claude/skills/agentic-delivery/references/fanout-host-sizing.md 52736→53329 nested-workers-one-allowance
+
+- A search that zsh refused to run (an unquoted pattern such as `--include=*.js`) no longer reads as "nothing found": the operating layer now tells the agent that the command never ran. The note arrives with the lane-cap hook by itself where automatic updates are on, otherwise re-run `install.sh`. (#2803)
+
+- The A/B readout check now asks whether the two arms really differed. Give it the setting under test (`factor`) and the settings each arm printed at the end of its run (`effective`, optionally `live`), and it fails a run where both arms had the same value, another setting differed, or a constant was not the live one.
+
+size-budget-raise: .claude/skills/growth-analytics/references/full-map.md 10661→10759 one sentence on where the effective settings of each arm come from
+
+### Changed
+- `run-ci-tests.sh --affected` now ends its count of selected tests with the commit it compared with, so a quoted number carries its comparison.
+
+### Added
+- With the operating layer, Perun now asks for a short summary when a session is compacted (12,000 characters; set `compact_summary_max` in your policy, 0 turns it off). It is a request, not a hard limit, and whether summaries get shorter is not measured yet. It does not add its request when you give your own words after `/compact`; `auto_compact: off` turns it off. An older Perun reading the same policy file refuses the new key, so set it only when every copy is at least this version.
+
+- With REVIEW_DEAD_HOSTS=1 a review asks the name service about linked host names and points at those that do not exist.
+
+- A first run is easier to read. `install.sh` and the doctor no longer print the long permissions list: one line says how to see it (`perun_doctor.py <project> --advice`). The doctor now ends with 0 when it only has advice and with 1 when the installation is broken or out of date, and its first line says which. A settings file or hook it cannot read counts as broken (`settings.local.json` only when hooks stand in it); an empty file or one with a byte order mark is fine. The sandbox probe names the check that failed.
+
+- A first run is clearer: bandit rows name what was found, a Python deprecation warning no longer appears in the scan output, the disk warning of the doctor points at a script that exists, and the README names the installer probe's one request to github.com.
+
+- The security headers that a web app does not name in its configuration are now one row that lists them, instead of one row for each header. A repeated audit keeps one row per header, so a header already on record is not reported as new.
+
+- The heavy-run limit now also holds for test runs written after `then`, `do` or `else`, behind `gtimeout` or `env -S`, and for a loop or `xargs` that runs many test scripts. A single test file still runs freely.
+
+- The permission hint that `install.sh` prints now works when a folder name has a space.
+
+- The local test runner (`run-ci-tests.sh`) now ends with a `LEFT OUT` line for every case a test skipped, naming the tool it blames and whether that tool is installed on this machine.
+
+- A council packet now asks for an owner's yes together with the exact question it answered and its limits, so a narrow approval is not read as a wider one.
+
+- The shell pipe check (`pipefail-sigpipe`) now also reports `jq` piped into a command held in a variable, such as `jq ... | sh -c "$hook"`, under `pipefail`: that reader may end without reading, which turns the status red on some runs only.
+
+### Added
+- The measurement preflight warns when the local Node major version differs from the one in the Dockerfile or `.nvmrc`.
+
+- Running `review_checks.sh` by hand in a terminal now shows the result first: the number of findings per severity, the checks that did not run and why, the worst ten places with file and line (a leaked secret on top, one line per place), and where the full JSON lies. It also says that exit code 0 only means the checks ran. Anything that reads through a pipe or a file gets the same output as before; an agent that runs commands in a terminal of its own gets the summary, and `REVIEW_JSON=1` gives it the JSON.
+
+- Security reviews now ask where else a leaked or restricted value lives, whether a new access rule holds on every route to it, and who can write a value that is read back.
+
+- The review rule for "once" or "at start" claims in a request text now has its own eval case.
+
+- Correctness reviews now check saves after a read starts filtering a text, and how old a value is when a write depending on it lands.
+
+- A review no longer lists an `assert` in a test file or unsorted imports among its rows; they are counted as hidden and `--hygiene` shows them.
+
+- A review now points out a session or access token that may be written to `localStorage` or `sessionStorage`, and a call that sends a body or credentials to a plain `http://` address on another machine. Both are leads to check, not findings. Comments, emptied values and names that only hold the word (a design token, a token colour) give no lead.
+
+- A review now points at a user or tenant name cut to plain characters and then used as an identity.
+
+**Test on hidden cases: not run for this version.** Results so far: [Does it work?](https://github.com/protocol/perun/blob/v1.704.0/README.md#does-it-work)
+
 ## [1.703.0] — 2026-12-30
 
 ### Fixed

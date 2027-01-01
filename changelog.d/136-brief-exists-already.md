@@ -1,1 +1,0 @@
-- A helper brief that tells the helper to build an endpoint, script, page or check without an "exists already?" line now gets one advice line. Nothing is blocked.

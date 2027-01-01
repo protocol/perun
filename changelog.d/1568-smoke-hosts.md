@@ -1,1 +1,0 @@
-- `python3 scripts/smoke_hosts.py` checks on your own computer that each AI coding tool it can ask without a sign-in (Claude Code and Codex) lists the skills Perun installs for it (#1568).
