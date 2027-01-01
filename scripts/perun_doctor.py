@@ -266,12 +266,18 @@ def walk(root, depth=6):
             yield Path(dp) / f
 
 
+def read_settings(f):
+    """The settings file `f` as Claude Code settings: a byte order mark is skipped, an empty file is {}. Raises OSError or ValueError."""
+    text = f.read_text(encoding="utf-8-sig")
+    return json.loads(text) if text.strip() else {}
+
+
 def hook_commands(repo, names=("settings.json", "settings.local.json")):
     cmds = []
     for n in names:
         f = repo / ".claude" / n
         try:
-            hooks = json.loads(f.read_text()).get("hooks", {})
+            hooks = read_settings(f).get("hooks", {})
         except (OSError, ValueError):
             continue
         for entries in hooks.values():
@@ -301,7 +307,7 @@ def settings_env(repo):
     env = {}
     for n in ("settings.json", "settings.local.json"):
         try:
-            env.update(json.loads((repo / ".claude" / n).read_text()).get("env", {}))
+            env.update(read_settings(repo / ".claude" / n).get("env", {}))
         except (OSError, ValueError, AttributeError):
             pass
     return env
@@ -427,9 +433,14 @@ def check(repo, home):
         f = repo / ".claude" / n
         try:
             if f.exists():
-                json.loads(f.read_text())
+                read_settings(f)
         except (OSError, ValueError):
-            add("FAIL", "hook settings", f".claude/{n} cannot be read as JSON, so none of its hooks run")
+            # the local file is often only permissions and env: the install is broken there only when hooks stand in it
+            try:
+                hooked = n == "settings.json" or b'"hooks"' in f.read_bytes()
+            except OSError:
+                hooked = True  # unreadable: cannot tell, so fail
+            add("FAIL" if hooked else "WARN", "hook settings", f".claude/{n} cannot be read as JSON" + (", so none of its hooks run" if hooked else ""))
     add("FAIL" if missing else "OK", "hook files exist", ("missing: " + ", ".join(missing)) if missing else f"{len(cmds)} hook command(s) resolve")
     if note := home_hooks(repo, home):
         add("INFO", "home hooks", note)
