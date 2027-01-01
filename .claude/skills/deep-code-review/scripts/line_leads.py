@@ -6,7 +6,8 @@ Output: one TSV row on stdout, flushed per row: `file<TAB>line<TAB>rule<TAB>mess
 
 `stripped-identity`: a line that removes everything but letters and digits from a user, account, owner or tenant name
 and assigns, compares or indexes with the result on that same line.
-`token-in-web-storage`: a line that writes a session or access token to localStorage or sessionStorage.
+`token-in-web-storage`: a line that may write a session or access token to localStorage or sessionStorage.
+Both of these leave comments out; the first also leaves out a write of null or '' and names that only hold the word.
 `plain-http-send`: a call with a body or credentials to a plain http:// address that is not this machine.
 The last two leave test paths out.
 `dead-host` (only with `--hosts`): a web address in a changed readme, code or settings file whose host name the name
@@ -70,23 +71,26 @@ def _ordered(line):
             yield match.groups() if first_is_earlier else match.groups()[::-1]
 
 
-def _found(needle, block):
-    """True when a line of the test proves that `needle` is in the text, or puts it after another one."""
+def _found(needle, block, later, matched):
+    """True when a line of the test proves that `needle` is in the text, or puts it after another one.
+
+    `later` (every needle that some line puts second) and `matched` (the lines with a regular expression that must match, backslashes removed) are built once per block.
+    """
+    if needle in later:
+        return True
+    # A regular expression that must match is a proof too: `assert.match(text, /name\(x/)`.
+    if needle[0] in "\"'`" and any(needle[1:-1].replace("\\", "") in line for line in matched):
+        return True
+    lines = [line for line in block if needle in line]  # every proof below holds the needle itself, so the other lines are not searched
+    if not lines:
+        return False
     n = re.escape(needle)
     proof = re.compile(
         rf"""(?<!\.not\.)(?:toContain|toMatch|includes|assertIn)\(\s*{n}|{n}\s+in\s|(?:indexOf|find)\(\s*{n}\s*\)\s*\)?\s*"""
         rf"""(?:>=\s*0|>\s*-1|!==?\s*-1|\.toBeGreaterThan(?:OrEqual)?\(\s*-?[01]\b|\.not\.toBe\(\s*-1|,\s*-1\s*\))"""
         rf"""|(?:-1\s*<|0\s*<=)\s*[\w.]*(?:indexOf|find)\(\s*{n}"""
     )
-    body = needle[1:-1] if needle[0] in "\"'`" else None
-    return any(
-        proof.search(line)
-        or any(later == needle for _, later in _ordered(line))
-        # A regular expression that must match is a proof too: `assert.match(text, /name\(x/)`.
-        or (body and ("assert.match(" in line or ".toMatch(" in line) and ".not." not in line
-            and "/" in line and body.replace("\\", "") in line.replace("\\", ""))
-        for line in block
-    )
+    return any(proof.search(line) for line in lines)
 
 
 def absent_passes(path, text):
@@ -97,8 +101,16 @@ def absent_passes(path, text):
     starts = [0] + [i for i, line in enumerate(lines) if TESTSTART.match(line)] + [len(lines)]
     for begin, end in zip(starts, starts[1:]):
         block = [line for line in lines[begin:end] if len(line) <= 2000]
-        for number, line in enumerate(lines[begin:end], begin + 1):
-            if len(line) <= 2000 and any(not _found(earlier, block) for earlier, _ in _ordered(line)):
+        pairs = [(number, list(_ordered(line))) for number, line in enumerate(lines[begin:end], begin + 1) if len(line) <= 2000]
+        later = {second for _, found in pairs for _, second in found}
+        matched = [line.replace("\\", "") for line in block
+                   if ("assert.match(" in line or ".toMatch(" in line) and ".not." not in line and "/" in line]
+        known = {}  # needle -> _found(); each is looked up once per block
+        for number, found in pairs:
+            for earlier, _ in found:
+                if earlier not in known:
+                    known[earlier] = _found(earlier, block, later, matched)
+            if any(not known[earlier] for earlier, _ in found):
                 yield number, "passes when the first text is missing (position -1): also assert that it was found"
 
 
@@ -112,12 +124,25 @@ CALL = re.compile(r"""\bfetch\(|\baxios\b|\b(?:requests|httpx|session|client|htt
 SENDS = re.compile(r"""\.(?:post|put|patch)\(|["'](?:POST|PUT|PATCH)["']|\b(?:body|credentials)\s*:|\bAuthorization\b|\b(?:auth|data|json|files)=|\s(?:-d|-F|-T|-u|--data[a-z-]*|--form|--upload-file|--user)\s""")
 
 
+# A comment, or (kept, group 1) a string: a `//` inside quotes is part of an address.
+COMMENT = re.compile(r"""("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|^\s*\*(?=\s|/|$).*|/\*.*?(?:\*/|$)|(?<!:)//.*|(?<!\S)#.*""")
+# A write that empties the place: nothing secret is stored.
+EMPTIED = re.compile(r"""\b(?:localStorage|sessionStorage)\??(?:\.setItem\([^,()]*,\s*(?:null|undefined|''|""|``)\s*\)|(?:\[[^\]]*\]|\.\w+)\s*=\s*(?:null|undefined|''|""|``)(?=\s*(?:[;,)}]|$)))""")
+# A name that only holds the word: a design token, a colour, a switch that shows the password, a dismissed banner.
+NOT_SECRET = re.compile(r"""(?i)\b(?:design[-_]?tokens?|(?:show|hide)[-_]?passw[\w-]*|[\w-]*(?:colou?r|banner|dismissed)[\w-]*)""")
+
+
+def _code(text):
+    """The line without its comments. ponytail: line by line, so a /* block */ line with no leading `*` is still read."""
+    return COMMENT.sub(lambda m: m.group(1) or "", text)
+
+
 def token_in_storage(path, line, after):
-    """Return the message when a session or access token is written to web storage (a test path is left out)."""
-    found = STORE.search(line)
-    if not found or TEST_PATH.search(path) or not CREDENTIAL.search(next(filter(None, found.groups()), "")):
+    """Return the message when a session or access token may be written to web storage (a test path is left out)."""
+    found = STORE.search(EMPTIED.sub("", _code(line)))
+    if not found or TEST_PATH.search(path) or not CREDENTIAL.search(NOT_SECRET.sub("", next(filter(None, found.groups()), ""))):
         return None
-    return "a session or access token is written to web storage, which every script on the page can read"
+    return "a session or access token may be written to web storage, which every script on the page can read"
 
 
 def plain_http_send(path, line, after):
@@ -125,6 +150,7 @@ def plain_http_send(path, line, after):
 
     The call and the address are on one line; the body or credentials may follow in the next lines (`after()`, built only for a line that has both).
     """
+    line = _code(line)
     if TEST_PATH.search(path) or not (PLAIN.search(line) and CALL.search(line) and SENDS.search(line + "\n" + after())):
         return None
     return "a body or credentials may go to a plain http:// address, readable on the way"
