@@ -31,21 +31,30 @@ from pathlib import Path
 LOWER = re.compile(r"(?<![\w/.-])(bash|read|edit|write|grep|glob)(?:`|\")?\s+tool\b|\btool[:=\s]+[`\"']?(bash|read|edit|write|grep|glob)\b(?![\w.-])|\b(?i:call|use|run|invoke)\s+`(bash|read|edit|write|grep|glob)`")
 
 
+# A verb counts as an order only at the start of a brief, sentence, clause or list item, so "fails to delete",
+# "no need to add" and "don't add" are not orders.
+ORDER = r"(?:^\s*(?:[-*]\s+)?|[.!?:;,\n]\s*(?:[-*]\s+)?|\b(?:and|then|please)\s+)"
+CLOCK = r"(?:about\s+)?\d{1,2}:\d{2}\b"
+THEN = r"[^.?\n]{0,30}?,\s*(?:then\s+)?(?:run|start|begin|rebase|test|measure|merge|build)\b"
 # Advice rules: (the brief asks for this, unless it already says this, the line to add). Text in "double quotes" is
 # someone's words, not a request, and is not matched.
 ADVICE = (
-    (r"\b(?:after|not before|wait(?:ing)? (?:until|for)|start(?:ing)? at)\s+(?:about\s+)?\d{1,2}:\d{2}\b"
-     r"|\b(?:when|once|after|wait(?:ing)? (?:for|until))\s+(?:the\s+)?(?:other|another|his|their)\b[^.\n]{0,40}?"
-     r"\b(?:run|release|session|lane)\b[^.\n]{0,30}?\b(?:end(?:s|ed)?|finish(?:es|ed)?|over|done|merged)\b"
-     r"|\bonce the (?:release )?(?:run|release|session|lane)\b[^.\n]{0,20}?\b(?:ended|finished|merged|over)\b",
+    (r"\b(?:not before|wait(?:ing)? (?:until|for))\s+" + CLOCK
+     + "|" + ORDER + r"(?:run|start|begin)\b[^.\n]{0,40}?\b(?:after|at)\s+" + CLOCK
+     + r"|\bafter\s+" + CLOCK + r",?\s+(?:run|start|begin)\b"
+     r"|\bwait(?:ing)? (?:for|until)\s+(?:the\s+)?(?:other|another|his|their|release)\b[^.\n]{0,40}?"
+     r"\b(?:end(?:s|ed)?|finish(?:es|ed)?|over|done|merged)\b"
+     r"|\b(?:when|once|after)\s+(?:the\s+)?(?:(?:other|another|his|their)\b[^.\n]{0,40}?)?(?:release )?"
+     r"\b(?:run|release|session|lane)\b[^.\n]{0,30}?\b(?:end(?:s|ed)?|finish(?:es|ed)?|over|done|merged)\b" + THEN,
      r"(?:no|never|do not|don't)\s+(?:wait|sleep|job)[^.\n]{0,40}background|name the open step|(?:do not|don't|never) wait",
      'the brief waits for a time or another run; add "no wait in the background: hand in and name the open step"'),
-    (r"(?<!not )(?<!never )\b(?:add|build|create|implement|write)\s+(?:a|an|one|the new|a new)\s+(?:(?!test\b)[\w-]+\s+){0,2}?(?:endpoint|script|page|check)\b",
+    (ORDER + r"(?:add|build|create|implement|write)\s+(?:a|an|one|the new|a new)\s+(?:(?!(?:test|null)\b)[\w-]+\s+){0,2}?"
+     r"(?:endpoint|script|page|check)\b(?!\s+(?:plan|of)\b)",
      r"exists already\?[^\n]*(?:->|\u2192)",
      'the brief asks to build something; add "exists already? <search pattern> -> <hits>, source read at <time>"'),
-    (r"(?<!not )(?<!never )(?:\b(?:clean(?:\s|-)?up|free up)\s+(?:the\s+)?(?:disk|branches|worktrees|clones|copies)\b"
-     r"|\b(?:delete|prune|remove|clear out)\s+(?:(?:the|all)\s+)?(?:old|stale|merged|orphaned|leftover|finished)\s+(?:[\w-]+\s+)?(?:branches|worktrees|clones|copies|folders|directories|files)\b)",
-     r"proven list|delete nothing|list only|(?:person|owner|user) clears",
+    (ORDER + r"(?:(?:clean(?:\s|-)?up|free up)\s+(?:the\s+)?(?:disk|branches|worktrees|clones|copies)\b"
+     r"|(?:delete|prune|remove|clear out)\s+(?:(?:the|all)\s+)?(?:old|stale|merged|orphaned|leftover|finished)\s+(?:[\w-]+\s+)?(?:branches|worktrees|clones|copies)\b)",
+     r"proven list|delete nothing|change nothing|read[- ]only|list only|(?:person|owner|user) clears",
      'the brief asks for clean-up; ask for a proven list only (each item with why it is safe), the person clears'),
 )
 

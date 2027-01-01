@@ -1,1 +1,1 @@
-- A helper brief that asks to build an endpoint, script, page or check without an "exists already?" line now gets one advice line. Nothing is blocked.
+- A helper brief that tells the helper to build an endpoint, script, page or check without an "exists already?" line now gets one advice line. Nothing is blocked.
