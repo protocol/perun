@@ -41,7 +41,7 @@ reset; hold; (sleep 2; rm -f "$WORK/hv/heavy.exclusive") & out=$(run LEASE_WAIT_
 [ $rc -eq 0 ] && [ "$(sort "$WORK/merged.log" | tr '\n' ' ')" = "merged 1 merged 3 " ]; ok $? "lease held then freed: the gate waits and lands (not refused)"
 
 reset; holdpq; out=$(run PUSH_WAIT_SECS=0); rc=$?
-[ $rc -eq 1 ] && grep -q "lock held by pid $$" <<<"$out" && [ ! -e "$WORK/verify.ran" ]; ok $? "push lock held: fails before the compose, never after a green gate"
+[ $rc -eq 4 ] && grep -q "lock held by pid $$" <<<"$out" && [ ! -e "$WORK/verify.ran" ]; ok $? "push lock held: fails before the compose, never after a green gate"
 freepq
 
 reset; holdpq; (sleep 2; freepq) & out=$(run PUSH_WAIT_SECS=20); rc=$?; wait

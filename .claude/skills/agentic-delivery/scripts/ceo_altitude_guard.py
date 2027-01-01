@@ -262,7 +262,7 @@ def main() -> int:
     if out:
         try:  # record that the rail fired; this never changes the verdict
             import rail_log
-            rail_log.fired("ceo_altitude_guard")
+            rail_log.fired("ceo_altitude_guard", "stopped" if "permissionDecision" in out else "said")
         except Exception:
             pass
         print(json.dumps({"hookSpecificOutput": out}))

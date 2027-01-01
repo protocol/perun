@@ -8,7 +8,9 @@
 
 The test case is the unit. A row counts for a case when it sits in that case's source file and names the case's CWE:
 right if the case is a real weakness, wrong if not; a real case with no such row is missed. Rows that name another CWE,
-or none, are counted apart and never as right or wrong. The corpora are GPL: they stay outside this repository, and
+or none, are counted apart and never as right or wrong. A lead (message starts "lead:") is not a finding: a case only
+leads point at is not flagged, and is counted under "lead_only". No page and no number is written when an analyzer the
+corpus needs did not run in full. The corpora are GPL: they stay outside this repository, and
 the results hold numbers only, no corpus text and no test names. Nothing of a corpus is built or run.
 Side effects: `fetch` uses the network (git); `run` and `score` write below OUT and --pages only.
 """
@@ -26,6 +28,7 @@ CORPORA = {
                       "commit": "86d670ff5ef683a73ba81926c7ba69412e77d364", "licence": "GPL-2.0",
                       "truth": "expectedresults-1.2.csv", "format": "OWASP Benchmark CSV: test name, category, real, CWE"},
 }
+NEEDS = {"BenchmarkPython": ("semgrep", "bandit", "ruff-security")}  # without one of these the numbers are not the tool's; others need Semgrep
 TOOLS = ("semgrep", "opengrep", "bandit", "ruff", "gosec", "codeql", "gitleaks", "trufflehog", "trivy", "osv-scanner")
 SECRET_TOOLS = ("gitleaks", "gitleaks-history", "trufflehog", "detect-secrets")
 
@@ -122,7 +125,7 @@ def numbers(truth, rows):
     bandit_cwe = {r["rule"]: m[1] for r in rows if r["tool"] == "bandit"
                   and (m := re.search(r"\[CWE-(\d+)[],]", r["message"]))}
     rules, other, tiers, per_case = {}, {}, {"corroborated": set(), "single": set()}, set()
-    not_checked, outside = set(), 0
+    not_checked, outside, led = set(), 0, set()
     for r in rows:
         if r["tool"] == "not-checked" or r["rule"] == "not-checked":
             not_checked.add(public(f"{r['tool']}: {r['message']}" if r["tool"] != "not-checked" else r["message"]))
@@ -139,6 +142,10 @@ def numbers(truth, rows):
         if not cwes:  # ruff's S rules are bandit's B rules and carry no CWE of their own
             cwes = {bandit_cwe["B" + x[1:]] for t, x in names if t == "ruff-security" and "B" + x[1:] in bandit_cwe}
         match = want in cwes
+        if r["message"].startswith("lead: "):
+            if match:
+                led.add(case)
+            continue
         for tool, rule in names:
             key = f"{tool}:{rule}"
             if match:
@@ -161,7 +168,9 @@ def numbers(truth, rows):
         flagged = set().union(*by_cwe.values())
         per_rule[key] = {"cwe": sorted(by_cwe, key=int),
                          **counts(flagged, {c for c in real if truth[c][1] in by_cwe})}
+    only = led - per_case
     return {"cases": len(truth), "real": len(real), "overall": counts(per_case, real),
+            "lead_only": {"right": len(only & real), "wrong": len(only - real)},
             "tiers": {k: counts(v, real) for k, v in tiers.items()}, "per_cwe": per_cwe, "per_rule": per_rule,
             "other_class_cases_per_rule": {k: len(v) for k, v in sorted(other.items())},
             "rows": len(rows), "rows_outside_test_cases": outside, "not_checked": sorted(not_checked)}
@@ -200,6 +209,7 @@ def page(name, result):
         "- A case counts as flagged only when a row in its file names the case's CWE: right = real weakness, wrong = safe case, missed = real and not flagged.",
         "", f"## Result: {n['cases']} cases, {n['real']} real ({round(n['real'] / n['cases'], 3)}, the precision of flagging every case)", "",
         *head("tier"), row("all", n["overall"]), *[row(k, v) for k, v in n["tiers"].items()],
+        "", f"Cases only a lead points at (not a finding, not in the table): {n['lead_only']['right']} real, {n['lead_only']['wrong']} safe.",
         "", "## Per CWE", "", *head("CWE (real/cases)"),
         *[row(f"{w} ({v['real']}/{v['cases']})", v) for w, v in n["per_cwe"].items()],
         "", "## Least precise rules (at least 5 scored cases, at most ten)", "", *head("rule"),
@@ -220,7 +230,12 @@ def score(name, repo, out, pages):
     """Score OUT/rows.json against the corpus answers; write OUT/result.json and, with PAGES, NAME.json and NAME.md."""
     pinned(name, repo)
     out = Path(out)
-    result = {"corpus": {"name": name, **CORPORA[name]}, "meta": json.loads((out / "meta.json").read_text()),
+    meta = json.loads((out / "meta.json").read_text())
+    # "semgrep(errors)" and "semgrep(bundled-only)" are a part run; "(degraded: ...)" after a space is a slow full one
+    ran = {x.split(" ")[0] for x in meta["analyzers_ran"].split(", ")}
+    if gone := [t for t in NEEDS.get(name, ("semgrep",)) if t not in ran]:
+        die(f"nothing written: {', '.join(gone)} did not run in full, see {out / 'hub.log'}")
+    result = {"corpus": {"name": name, **CORPORA[name]}, "meta": meta,
               "numbers": numbers(truth_of(Path(repo) / CORPORA[name]["truth"]),
                                  json.loads((out / "rows.json").read_text()))}
     text = json.dumps(result, indent=1) + "\n"

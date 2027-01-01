@@ -17,6 +17,15 @@ A resolver that does not answer gives one `not-checked` row, never a "does not e
 `absent-passes` (test files only): a test says one text comes before another by comparing two positions
 (`indexOf(a) < indexOf(b)`, Python `.find`) and never checks in the same test that `a` was found: a missing `a` is
 position -1 and the test passes. Positions kept in variables and statements split over lines are not read.
+`keyed-redirect` (JavaScript, TypeScript, Python; test paths left out): a key in a custom header (`x-api-key`,
+`x-...-token`) on a `fetch`, `axios`, `requests` or `urlopen` call within a few lines, with no redirect setting there:
+a redirect to another host keeps the header. A call to an https address written in the same file is left out.
+`mailto-unencoded` (test paths left out): a value is put into a `mailto:` link without `encodeURIComponent` or
+`encodeURI`, so a `?` or `&` in it adds a subject, a copy or a body. Constants, support addresses, sample data and
+the `(mailto:...)` contact in a user-agent are left out.
+`in-allow-list` (JavaScript and TypeScript; test paths left out): `value in CONSTANT` used as a condition. On an
+object literal it is also true for `toString` and `constructor`. Loops, `.filter`/`.sort` callbacks, `continue`
+guards and lines with `hasOwn` are left out.
 Otherwise test and fixture paths are read like any other; third_party/, Pods/, bower_components/, *.min.js, files over 2 MB and
 lines over 2000 characters are skipped.
 """
@@ -156,10 +165,71 @@ def plain_http_send(path, line, after):
     return "a body or credentials may go to a plain http:// address, readable on the way"
 
 
-RULES = (("stripped-identity", stripped_identity), ("token-in-web-storage", token_in_storage), ("plain-http-send", plain_http_send))
+MAILTO = re.compile(r"""(?<!\()\bmailto:(?:[^"'`\s?]*?\$\{|["']\s*\+\s*(?=[A-Za-z_])|(?<=f["']mailto:)\{)\s*([\w$.?\[\]][^}\n]*)""")
+# Names that say the value is the product's own or made up.
+OWN = re.compile(r"(?i:support|mock|sample|demo)|^[A-Z][A-Z0-9_]*\b|^encodeURI")
+
+
+def mailto_unencoded(path, line, after):
+    """Return the message when a value goes into a mailto: link as it is (a test or sample path is left out)."""
+    if TEST_PATH.search(path) or re.search(r"(?i)mock|prototype", path):
+        return None
+    if not any(not OWN.search(value) and "encodeURI" not in value for value in MAILTO.findall(line)):
+        return None
+    return "a value goes into a mailto: link without encoding: a ? or & in it adds a subject, a copy or a body"
+
+
+IN_UPPER = re.compile(r"\sin\s+[A-Z][A-Z0-9_]{2}")  # cheap first look
+IN_CONSTANT = re.compile(r"""(?<![\[\w.])(?:\(|&&|\|\||return|\?|=(?![=>])|!\()\s*!?\(?\s*(?!typeof\b)([a-z_$][\w$.]*)\s+in\s+([A-Z][A-Z0-9_]{2,})\b""")
+
+
+def in_allow_list(path, line, after):
+    """Return the message when `in` on a constant object decides whether a value is allowed."""
+    if TEST_PATH.search(path) or not path.endswith(CODE[:8]) or re.match(r"\s*(?:for\b|//|\*|/\*)", line):
+        return None
+    if not IN_UPPER.search(line) or not IN_CONSTANT.search(line) or re.search(r"hasOwn|\.filter\(|\.sort\(|\bcontinue\b", line):
+        return None
+    return "`in` is also true for toString and constructor: use Object.hasOwn or a Set to allow a value"
+
+
+RULES = (("stripped-identity", stripped_identity), ("token-in-web-storage", token_in_storage), ("plain-http-send", plain_http_send),
+         ("mailto-unencoded", mailto_unencoded), ("in-allow-list", in_allow_list))
+
+KEYHEADER = re.compile(r"""(?i)(["'])(?:x-[a-z0-9-]*(?:key|token|secret|auth)[a-z0-9-]*|api-?key|[a-z]+-api-(?:key|token))\1\s*(?::|\]\s*=(?!=))\s*(?!["'])[\w$({`f]""")
+SEND = re.compile(r"""(?:\bfetch|\baxios(?:\.\w+)?|\brequests\.(?:get|post|put|patch|request|delete)|\burlopen)\s*(?:<[^()]*>)?\(\s*([^,)\n]*)""")
+REDIRECT = re.compile(r"redirect|maxRedirects|follow_redirects")
+
+
+def _fixed(url, text, depth=0):
+    """True when the call's first argument is an https address written in this file, directly or through a name."""
+    url = re.sub(r"^(?:urllib\.request\.)?Request\(\s*", "", url)
+    if re.match(r"""f?["'`]https?://[\w.-]+""", url):
+        return True
+    name = re.match(r"""(?:f?`\$?\{|f["']\{)?([A-Za-z_$][\w$]*)""", url)
+    if not name or depth > 2:
+        return False
+    value = re.search(rf"""(?<![\w$.]){re.escape(name[1])}\s*(?::\s*str(?:ing)?\s*)?=(?!=)\s*(\S[^\n]*)""", text)
+    return bool(value) and _fixed(value[1], text, depth + 1)
+
+
+def keyed_redirect(path, text):
+    """Yield (line number, message) for a key in a custom header on a call that follows redirects."""
+    if not path.endswith(CODE) or path.endswith((".sh", ".rb", ".php")) or TEST_PATH.search(path):
+        return
+    if not KEYHEADER.search(text):
+        return
+    lines = text.split("\n")
+    for number, line in enumerate(lines, 1):
+        if len(line) > 2000 or not KEYHEADER.search(line):
+            continue
+        near = "\n".join(lines[max(0, number - 9):number + 8])
+        sends = [found[1] for found in SEND.finditer(near)]
+        if sends and not REDIRECT.search(near) and not all(_fixed(url, text) for url in sends):
+            yield number, "a redirect to another host keeps this key header: set how the call treats redirects"
+
 
 # A rule runs only on a line that holds its word, so the scan stays about as fast as with one rule.
-NEEDS = {"token-in-web-storage": "Storage", "plain-http-send": "http://"}
+NEEDS = {"token-in-web-storage": "Storage", "plain-http-send": "http://", "mailto-unencoded": "mailto:", "in-allow-list": " in "}
 
 
 HOSTFILES = CODE + (".md", ".mdx", ".rst", ".txt", ".json", ".yml", ".yaml", ".toml", ".ini", ".cfg", ".conf", ".env", ".xml")
@@ -225,6 +295,8 @@ def scan(path, text):
                 yield number, rule, message
     for number, message in absent_passes(path, text):
         yield number, "absent-passes", message
+    for number, message in keyed_redirect(path, text):
+        yield number, "keyed-redirect", message
 
 
 def main(argv=()):

@@ -557,7 +557,8 @@ def train_gate(d: Path, kind: str | None, cap: int = 1, pid: int | None = None) 
 @contextlib.contextmanager
 def gate_lock(d: Path):
     """Short O_EXCL lock file in `d` so an enforce-mode train_gate check and its heavy_acquire are atomic across stage_runs.
-    Retries up to 5s, then proceeds anyway; a lock older than 10s (its holder died) is removed. Never raises on a busy lock."""
+    Retries up to 5s, then proceeds anyway; a lock older than 10s (its holder died) is removed. Never raises on a busy lock.
+    Only the holder removes it: one that was taken over as stale meanwhile is another caller's and stays."""
     d.mkdir(parents=True, exist_ok=True)
     f, fd = d / ".gate.lock", None
     for _ in range(50):
@@ -576,8 +577,10 @@ def gate_lock(d: Path):
         yield
     finally:
         if fd is not None:
+            with contextlib.suppress(OSError):
+                if os.path.samestat(os.fstat(fd), os.stat(f)):  # compared while open, so the inode cannot be reused
+                    f.unlink()
             os.close(fd)
-            f.unlink(missing_ok=True)
 
 
 def heavy_release(d: Path, pid: int) -> None:

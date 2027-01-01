@@ -218,10 +218,10 @@ itself. Check each of these on any conductor/lane setup:
 - **A subagent has real per-call overhead** (its own rule set and tool definitions load fresh). Do small
   git/CLI/single-test checks inline; reserve a subagent dispatch for work that's actually large and
   isolated, with a token budget stated in the brief.
-- **Route by tier, escalate only for a named hard step.** The conductor and routine lanes run on a
-  mid-tier model; the top tier is reserved for one named hard step, then the run drops back down; the most
-  mechanical lanes run on the smallest tier that still passes review (§1's tier table is the review-side
-  half of this same routing).
+- **Route by tier, escalate only for a named step.** Conductor, lanes: mid tier. Top
+  tier only for planning or design; a security or enforcement change; a bug that survived two fixes; an
+  irreversible step such as a release or a data migration. A model the user chose stays. Mechanical
+  lanes: smallest tier that passes review (§1).
 
 ## Related
 

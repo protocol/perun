@@ -33,6 +33,7 @@
 # REVIEW_ROW_KEY=1 (audit_sweep.py sets it and prints no message) adds to a row that leaves out an address or a command a hash of it, so that a swapped one is a new finding there.
 # Built-in too, base mode only (a --full scan has no diff): sibling_sweep.py lists the unchanged call sites, in non-test code, of a function whose call arguments the diff changed elsewhere (tool `sibling-sweep`,
 # rule `unchanged-sibling-call`, message starts "lead:"): the sibling route a fix may have missed. Leads to open, never findings; a name with more than 25 call sites is skipped; scope and ceilings are in its docstring.
+# Weak-hash rows (bandit B324, ruff S324 and rows merged with them) carry CWE-328. Semgrep's Flask make-response-with-unknown-content, and bandit B608 where ruff S608 ran and does not report the same line, are leads (message starts "lead:"; row_grade.py).
 # gitleaks and the JSON check run once per changed file in diff mode, but as one batched scan/process under --full or when the diff exceeds REVIEW_BATCH_MIN files (default 200; findings are identical, filtered to the changed files).
 # REVIEW_DEAD_HOSTS=1 (opt-in) also asks the name service whether the host of each web address in a changed file exists (line_leads.py; rule dead-host). It sends those host names to the resolver.
 # REVIEW_OFFLINE=1 makes no registry or advisory network call (the semgrep p/default pack download, a cached snapshot still runs; dep-currency: registry.npmjs.org, proxy.golang.org, endoflife.date, OSV, KEV; the npm/pnpm/pip audit fallback; govulncheck's vuln DB): each is a not-checked row "offline", REVIEW_OSV is ignored, go gets GOPROXY=off, REVIEW_EXPLOIT_RANK and REVIEW_SCORECARD are ignored. Only the exact value 1 turns it on. org_audit_driver.py sets it whenever ORG_AUDIT_TOKEN is set.
@@ -830,7 +831,7 @@ elif kind == "bandit":  # issue_text (B105 embeds the secret) and code are never
 elif kind == "ruff-security":  # the S rules (flake8-bandit); messages name the construct, never the value
     rows = [(os.path.relpath(r["filename"]), (r.get("location") or {}).get("row", 0), r.get("code"), cl(r.get("message", ""))) for r in d]
 elif kind == "eslint-security":  # only security rules: the project's config may carry style rules too; ruleId null = an ignore or config note
-    SEC = re.compile(r"(security|no-unsanitized)/|(no-eval|no-implied-eval|no-new-func|no-script-url)$")
+    SEC = re.compile(r"(security|no-unsanitized)/|regexp/no-super-linear-(backtracking|move)$|(no-eval|no-implied-eval|no-new-func|no-script-url)$")
     rows = [(os.path.relpath(x["filePath"]), m.get("line") or 0, m["ruleId"], cl(m.get("message", ""))) for x in d for m in x["messages"] if isinstance(m, dict) and isinstance(m.get("ruleId"), str) and SEC.match(m["ruleId"])]
 elif kind == "kics":  # actual_value and expected_value are never read (a secrets query can quote the value); of a Dockerfile place the instruction is kept, its text is not, see apart()
     rows, seen = [], {}
@@ -1569,7 +1570,7 @@ while IFS=';' read -r hn hs hm hre _ hh; do
     kube-linter|kube-score|kubescape) hf=$(printf '%s\n' "$hf" | while IFS= read -r f; do [[ $f == templates/* || $f == */templates/* || $f == kustomization.y*ml || $f == */kustomization.y*ml ]] && continue; grep -qE '^apiVersion:' -- "$f" && grep -qE '^kind:' -- "$f" && printf '%s\n' "$f"; done || true) ;; # Kubernetes manifests only (Helm templates and kustomization files are not plain manifests)
     eslint-security) { compgen -G 'eslint.config.*' || compgen -G '.eslintrc*' || grep -qs '"eslintConfig"' package.json; } >/dev/null 2>&1 || hf= # no config of its own: not routed
       # a config that names no security plugin cannot produce security rows: not checked, never a run with 0 rows
-      if [ -n "$hf" ] && ! { cf=$(ls -d eslint.config.* .eslintrc* 2>/dev/null) || true; [ -n "$cf" ] || cf=package.json; cat -- $cf 2>/dev/null; } | grep -qiE 'security|no-unsanitized'; then echo "NOT CHECKED: eslint-security (the eslint config names no security plugin)" >&2; add "$hn" "" 0 not-checked "the eslint config names no security plugin"; hf=; fi
+      if [ -n "$hf" ] && ! { cf=$(ls -d eslint.config.* .eslintrc* 2>/dev/null) || true; [ -n "$cf" ] || cf=package.json; cat -- $cf 2>/dev/null; } | grep -qiE 'security|no-unsanitized|plugin:regexp|eslint-plugin-regexp'; then echo "NOT CHECKED: eslint-security (the eslint config names no security plugin)" >&2; add "$hn" "" 0 not-checked "the eslint config names no security plugin"; hf=; fi
       # the config is code: a diff that changes it (or package.json) must not run it
       if [ -n "$hf" ] && [ "$full" = 0 ] && [ -n "$(changed '(^|/)(eslint\.config\.[cm]?[jt]s|\.eslintrc[^/]*|package\.json)$')" ]; then echo "NOT CHECKED: eslint-security (eslint config or package.json changed in this diff: its config is code, not run)" >&2; add "$hn" "" 0 not-checked "eslint config or package.json changed in this diff: not run"; hf=; fi ;;
     kics) compose_re='^(docker-)?compose([._-].*)?\.ya?ml$' # a compose file has no header line to go by
@@ -2083,6 +2084,14 @@ if [ "$full" = 1 ]; then
       while IFS=$'\t' read -r f l r m; do case "$r" in http-no-timeout) add http-timeout "$f" "$l" "$r" "$m" ;; esac; done <"$out"
     fi
   fi
+  # redos_map.py: redos-backtracking and redos-polynomial rows (a regular expression in a JS/TS server file, measured slow in node under a time limit). Leads. SKIPPED when it finds no JS/TS source; patterns it did not measure are a not-checked row.
+  if have python3 && run_one redos python3 -I "$here/redos_map.py" "$PWD" && scan_ok redos; then
+    if grep -qx 'redos: no source files' "$out"; then skip redos "SKIPPED: no source files"
+    else
+      grep -E '^redos: ' "$out" >&2 || true
+      while IFS=$'\t' read -r f l r m; do case "$r" in redos-*|not-checked) add redos "$f" "$l" "$r" "$m" ;; esac; done <"$out"
+    fi
+  fi
   # migration_lock_map.py: sql-* rows (a plain index build, validating constraint, SET NOT NULL or column type change on a table an earlier migration created). Leads. Under --full, leads in migrations unchanged for 90 days become one count row. SKIPPED when it finds no migration SQL.
   if have python3 && run_one migration-lock python3 -I "$here/migration_lock_map.py" --collapse-old "$PWD" && scan_ok migration-lock; then
     if grep -qx 'migration-lock: no migration files' "$out"; then skip migration-lock "SKIPPED: no migration SQL"
@@ -2132,7 +2141,7 @@ if [ -n "$cf" ]; then
   fi
 fi
 
-# Built-in, no tool to install: one-line leads over the changed files (line_leads.py). Rows: tool line-leads, rule stripped-identity|token-in-web-storage|plain-http-send|dead-host|not-checked.
+# Built-in, no tool to install: one-line leads over the changed files (line_leads.py). Rows: tool line-leads, rule stripped-identity|token-in-web-storage|plain-http-send|keyed-redirect|mailto-unencoded|in-allow-list|dead-host|not-checked.
 ll="$here/line_leads.py"
 if [ -n "$cf" ]; then
   if [ ! -f "$ll" ]; then skip line-leads "line_leads.py missing"
@@ -2591,6 +2600,14 @@ out = [r for r in out if id(r) not in dcut]
 for r in out:
     a = rk.get(tw((r["tool"], r["file"], str(r["line"]), r["rule"]), ("bandit", "B")))
     if a: r["also"] = r.get("also", []) + a; r["message"] += " [corroborated: bandit+ruff]"; r["text"] += " [corroborated: bandit+ruff]"
+# Weak-hash rows carry CWE-328; two noisy kinds of row become leads (row_grade.py). After the merges above, so a second tool's claim is visible.
+import importlib.util
+try:
+    gs = importlib.util.spec_from_file_location("row_grade", os.path.join(os.environ["HERE"], "row_grade.py")); gsm = importlib.util.module_from_spec(gs); sys.dont_write_bytecode = True; gs.loader.exec_module(gsm)
+except Exception:  # a half updated installation or a copied script: the rows keep their grade, none is lost
+    print("review_checks: not run: row-grade (row_grade.py missing or not loadable)", file=sys.stderr)
+else:
+    gsm.grade(out, sys.argv[2].split())
 # Suppression comments. semgrep, bandit, ruff-security and zizmor run with their own suppression handling off, so a row on such a line is here; the closing step counts the rows the code asks to hide.
 # Reason text on the comment marks the row low ("suppressed-with-reason"), in diff mode only when the reviewed diff adds neither the row's line nor the comment's (and the file equals HEAD), so
 # a change cannot lower its own findings; --full reviews no diff, so there a reason always lowers. Command-injection rows marked low on one line also collapse across the semgrep, bandit and

@@ -13,6 +13,8 @@ from unittest import mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+os.environ["PERUN_VALUE_LINE"] = "off"  # a developer's own review record must not reach these tests
+
 ROOT = Path(__file__).resolve().parent.parent
 RECEIPT = ROOT / ".claude/skills/agentic-ceo/scripts/weekly_receipt.py"
 SESSION = ROOT / ".claude/skills/agentic-ceo/scripts/fixtures/token/session.jsonl"

@@ -69,7 +69,8 @@ shorthand. This is about shape and length, not vocabulary. Lookup `INDEX.md` fir
   headline metric states the **exact measured value and the exact target on the
   same line** (`X / Y`, `X of Y`), computed at report time, never rounded toward the
   desired outcome. Only descriptive language ("mostly," "on track") with no
-  paired numbers is incomplete. If the exact number is unknown, say so.
+  paired numbers is incomplete. A count says out of what
+  and what is left out. If the exact number is unknown, say so.
 
 ## Deliverables, not just messages
 
@@ -85,8 +86,7 @@ A deliverable with headings: save its lead (the text before its first heading) t
 potentially") — but **keep material uncertainty**: "the sync may not have run; its
 log is unavailable" is evidence, not a hedge. Cut the reflexive qualifier, never
 the honest unknown. Restating the question. Filler adjectives ("comprehensive",
-"robust", "seamless"). A summary of the summary. Take a position only if the author
-gave one; if two are live, name both and who decides.
+"robust", "seamless"). A summary of the summary.
 
 ## Sanity check
 

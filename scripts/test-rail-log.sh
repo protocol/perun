@@ -28,10 +28,10 @@ run "$deny" bypass_guard >/dev/null
 : > "$T/plainfile"
 [ "$(PERUN_RAIL_LOG=$T/plainfile/x.log run "$deny" bypass_guard)" = 2 ]; ok $? "a log that cannot be written never changes the verdict"
 
-out=$(python3 "$S/rail_log.py"); case $out in *"less than 60 days"*) r=0 ;; *) r=1 ;; esac; ok $r "a young log does not call a guard stale"
+out=$(python3 "$S/rail_log.py"); case $out in *"less than 30 days"*) r=0 ;; *) r=1 ;; esac; ok $r "a young log does not call a guard stale"
 printf '2001-01-01 since\n2001-02-03 heavy_gate\n%s bypass_guard\n' "$today" > "$LOG"
 out=$(python3 "$S/rail_log.py")
-case $out in *"heavy_gate  last=2001-02-03"*"stamp_guard  last=never"*) r=0 ;; *) r=1 ;; esac; ok $r "the command lists guards quiet for 60 days"
+case $out in *"heavy_gate  last=2001-02-03"*"stamp_guard  last=never"*) r=0 ;; *) r=1 ;; esac; ok $r "the command lists guards quiet for 30 days"
 case $out in *"bypass_guard  last="*) r=1 ;; *) r=0 ;; esac; ok $r "a guard that fired today is not listed"
 
 rep=$(bash scripts/ci-gates.sh guard-registry --report --days 60 --registry scripts/guard-registry.tsv .)
@@ -43,9 +43,9 @@ import sys
 sys.path.insert(0, sys.argv[1])
 import rail_log
 reg = open("scripts/guard-registry.tsv", encoding="utf-8").read().splitlines()
-for n in rail_log.NAMES:
-    assert f'rail_log.fired("{n}")' in open(f"{sys.argv[1]}/{n}.py", encoding="utf-8").read(), n
-    assert any(l.startswith(f"hook:agentic-delivery/{n}.py\t") and l.endswith("rail-fire.log") for l in reg), n
+for n in rail_log.NAMES[1:]:  # the first is the plugin's audit gate: another skill, no registry row
+    assert f'"{n}"' in open(f"{sys.argv[1]}/{n}.py", encoding="utf-8").read(), n
+    assert any(l.startswith(f"hook:agentic-delivery/{n}.py\t") and (l.endswith("rail-fire.log") or n == "reply_cap") for l in reg), n  # reply_cap keeps its own fire log
 PY
 echo "Tests: $pass/$((pass+fail))"
 [ "$fail" = 0 ]

@@ -79,6 +79,11 @@ def main():
     except Exception:
         return 0  # fail open
     if line:
+        try:  # record that the rail fired; this never changes the verdict
+            import rail_log
+            rail_log.fired("lane_resume_nudge", "said")
+        except Exception:
+            pass
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": line}}))
     return 0
 

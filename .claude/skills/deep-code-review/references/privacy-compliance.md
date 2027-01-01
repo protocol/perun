@@ -28,6 +28,13 @@ legal advice — jurisdiction and scope are owner decisions.
 4. **Prove the jobs run.** Retention/erasure existing only as a function is not a
    control — find the schedule, its last successful run, its alert.
 
+**Four questions no scan answers.** Try each on one record:
+1. What stays after a delete: uploads, notifications, queues, caches? (Row gone, photo still served.)
+2. Which other verb or route reaches a forbidden state? (Edit blocked, import sets it.)
+3. Which view of the record hides less? (Page masks, export does not.)
+4. Does a late answer overwrite a changed state? (Slow callback revives a cancelled order.)
+Instead: delete, guard and mask on the shared path; write only if the state is unchanged.
+
 ---
 
 ## Minimization & purpose limitation
@@ -117,24 +124,17 @@ legal adequacy / anonymity determination routes to counsel.)
   place every consumer passes through. Per-consumer re-implementation is both a
   compliance and a duplication finding (cross-ref `data-quality.md`).
 - **Deletion is not the only data-subject right that must walk that copy-set.**
-  Two further interventions reuse the exact surface the erasure bullet above
-  enumerates, each as greppable as a missed delete:
-  - **A corrected value left stale downstream.** When a subject's data is *fixed*
-    rather than removed (a changed email, a corrected name), every copy the erasure
-    bullet enumerates must take the new value too; a search index, warehouse table,
-    or vendor profile still serving and re-exporting the old value is that same
-    copy-set walk applied to an *update* instead of a *delete*.
+  Two further interventions are as greppable as a missed delete:
+  - **A corrected value left stale downstream.** A fixed email or name must reach
+    every copy the erasure bullet names; a search index, warehouse table or vendor
+    profile still re-exporting the old value is the same walk for an *update*.
   - **A "keep it, stop using it" freeze.** A schema whose only subject-state lever
     is `deleted_at` cannot express "hold the data but exclude it from processing":
     soft-delete makes the row *gone*, not *frozen*, so it also disappears from the
     one purpose still permitted. This is the purpose-limitation flag above flipped
     to *exclude-all-but-one*, enforced at the same single suppression boundary — not
     a second, per-right enforcement site.
-  (The request's own intake and clock stay with the DSAR bullet above; a
-  machine-readable export *format* is `api-contracts.md` territory, not this bullet.
-  LINDDUN groups both interventions under *Unawareness & Unintervenability* — per
-  its threat-type definitions, verified this session and logged in
-  `docs/standards-index.md` — whose code face reaches past deletion.)
+  (LINDDUN groups both under *Unawareness & Unintervenability*.)
 
 **Grep leads:** `deleted_at` with no job acting on it; `suppress`/`optout`/
 `do_not_contact` used in one exporter but not another; a `retention` constant

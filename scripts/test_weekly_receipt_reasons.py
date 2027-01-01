@@ -4,6 +4,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+import os
+
+os.environ["PERUN_VALUE_LINE"] = "off"  # a developer's own review record must not reach these tests
 
 RECEIPT = Path(__file__).resolve().parent.parent / ".claude/skills/agentic-ceo/scripts/weekly_receipt.py"
 

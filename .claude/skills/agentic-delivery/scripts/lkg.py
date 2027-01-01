@@ -216,7 +216,7 @@ def _receipt(tree, cwd="."):
         except ValueError:
             continue
         if isinstance(r, dict) and r.get("kind") == "affected" and r.get("tree") == tree and isinstance(r.get("suites"), dict) and isinstance(r.get("base"), str) and isinstance(r.get("utc"), str):
-            recs.append(r)
+            recs.append({**r, "file": p})
     return max(recs, key=lambda r: r["utc"], default=None), unreadable
 
 
@@ -255,7 +255,7 @@ def affected_check(tree, cwd=".", base=None):
                 return False, "receipt lacks selected suite(s) at rc 0: " + ", ".join(miss)
     except (OSError, RuntimeError, subprocess.SubprocessError) as e:
         return None, f"could not verify: {tilde(e)}"
-    return True, f"tree {tree[:12]}: affected pass, {len(rec['suites'])} suites vs {str(rec['base'])[:12]} ({rec['utc']})"
+    return True, f"tree {tree[:12]}: affected pass, {len(rec['suites'])} suites vs {str(rec['base'])[:12]} ({rec['utc']}), result file {tilde(rec['file'])}"
 
 
 def main(argv):

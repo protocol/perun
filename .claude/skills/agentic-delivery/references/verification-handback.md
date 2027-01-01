@@ -20,10 +20,7 @@ A big verification batch handed to one lane fails: lanes stop after a few items.
 A peer or the owner reporting a gap from the **running app** ("this editor doesn't autosave") is a lead, not a
 confirmed defect — the report names a symptom observed at one entry point, and the conductor briefing a fix lane
 straight from it skips the same evidence step *An acceptance criterion with no test is `unverified`* already
-requires on the review side (`roles.md`). One observed run: a conductor briefed a fix lane from exactly this kind
-of report; the lane spent about 40 minutes and found the named component already autosaved (restore on reopen,
-save on keystroke, clear on submit, all pinned by tests) — the report had most likely described a different entry
-point or a transient state.
+requires on the review side (`roles.md`). One observed run: about 40 minutes to find that the named component already did it.
 
 - **Spend one search before dispatch.** Grep the named component for the feature's storage key, hook, or handler
   — cheap, and it turns the brief from an adjective ("it's missing") into evidence.
@@ -485,9 +482,7 @@ A delivery lane's PR body, handback, or status that asserts a **verified outcome
 control is the forge run pinned to the reviewed SHA (`deep-code-review` `merge-operations.md`), and even
 a delegated lane's bare `verify: green` is only a lead (above). What makes the claim **auditable** is a line
 naming **how** it was checked — a `Verify:` line: the exact command run, the surface / URL exercised, the
-two-principal or anon probe, the evidence link. Without it a reviewer or the next agent cannot tell a real check
-from a hallucinated one, and a false "done" is the costliest rerun — trusted, built on, surfacing late, far
-from its cause.
+two-principal or anon probe, the evidence link. A false "done" is the costliest rerun.
 
 So a delivery artifact that claims a verified result
 **and carries no `Verify:` line stating the method is treated as `unverified`** — the reviewer asks for the
@@ -688,8 +683,7 @@ A hand-back pastes the test runner's exact count string from a run on the staged
 
 ## Done means verified
 
-Merged + tests green + deploy ready is a proxy, not delivery: buttons did nothing, comments landed on the wrong
-page, a header clipped, and an integration returned 4xx for days while every handback said "live".
+Merged + tests green + deploy ready is a proxy, not delivery.
 
 - **Journey receipt (UI).** A user-facing UI change is DONE only when QA ran, on the page where the request
   originated, control clicked → effect persisted → page reloaded → persistence asserted, and the receipt holds
@@ -711,7 +705,9 @@ page, a header clipped, and an integration returned 4xx for days while every han
   is a test bug, not a flake. `scripts/clock_lint.py` flags the real-clock reads statically (`--base REF` limits it
   to changed tests; `clock-lint: allow` is the per-line escape). It also flags timing bets in Python and JS/TS tests (`time.sleep(N)` before an assert, a `timeout=` of 5 s or less, `assert elapsed < N`), which the pre-push hook blocks in new test files.
 
-- **Review a data-filtering patch for collateral and a re-measured count.** The reviewer is not the author. It re-runs the measurement on the real data and compares with the number in the patch description (a claim of 0 affected rows against a measured 5 is a failed review that prints both numbers), reports how many *correct* items a patch that removes or filters data would also remove, not only how many bad ones, compares the patch with open PRs and queued patches by files touched and claim (a duplicate is closed, not reviewed; `scripts/claim_probe.py` is the duplicate check that runs before work, so review only catches what it missed), and checks each number in a doc patch against its source once (`communication-structure/scripts/doc_figures.py --base <base> --source <file>` is that pass); `scripts/claim_check.py --claimed N -- CMD` runs the measuring command and exits 1 printing `claimed N, measured M` on a difference. The board's `Review yield` line is the per-wave measure; a yield near 0 over several windows suggests the review is not independent.
+- **Review a data-filtering patch for collateral and a re-measured count.** The reviewer is not the author. It re-runs the measurement on the real data and compares with the number in the patch description (a claim of 0 affected rows against a measured 5 is a failed review that prints both numbers), reports how many *correct* items a patch that removes or filters data would also remove, not only how many bad ones, compares the patch with open PRs and queued patches by files touched and claim (a duplicate is closed, not reviewed; `scripts/claim_probe.py` checks duplicates before work), and checks each number in a doc patch against its source once (`communication-structure/scripts/doc_figures.py --base <base> --source <file>` is that pass); `scripts/claim_check.py --claimed N -- CMD` runs the measuring command and exits 1 printing `claimed N, measured M` on a difference. The board's `Review yield` line is the per-wave measure; a yield near 0 over several windows suggests the review is not independent.
+- **Recheck of a repair.** A patch the reviewer wrote gets the same review, plus: does it end, and with which inputs not? Unresolved after two rechecks: take the change out, do not repair it again. A repair that narrows access or changes a filter: run old and new on the same data for each role and put the table (role, page or route, before, after) in the PR; green tests miss who lost a fact or got a wrong number.
+- **Hand-over question.** Which of these changes would a lead call a change of rules (who sees a column, how a figure is counted)? Split those off before the merge, in history too.
 
 **Vacuous-green check.** Run `python3 scripts/vacuous_test_gate.py REPORT --base origin/main` (JUnit XML, Jest JSON or pytest-json-report) when a diff adds or edits test files: it FAILs a file with 0 executed tests, all tests skipped, or 0 reported assertions, and a changed file absent from the report is `COULD_NOT_CHECK`, never green. The same run also reads the test source (static pass, no report needed, so `REPORT` may be omitted) and prints `VACUOUS <path>:<line>: <pattern>` for a test that runs but cannot fail (a test calling nothing beyond scaffolding, a constant or tautological assert, a mock asserted after the test itself called it, an assertion swallowed by try/except, an early return before the asserts, an empty `pytest.raises` block, `expect()` with no matcher). The static pass is advisory unless `--strict`: it catches roughly 1 in 4 such tests on unseen code, so use mutation testing on changed lines where vacuous tests matter: `python3 scripts/mutation_changed.py --base origin/main` runs an already-installed mutmut (3.x, needs the project's `[tool.mutmut]` config) or Stryker on changed files only and prints `SURVIVED <file>:<line>` for changed code no test catches; advisory unless `--strict`, never installs anything.
 

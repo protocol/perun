@@ -682,6 +682,11 @@ def hook(now=None):
         nums = "Counted " + _numbers(prs, base) + "."
     except Exception:
         nums = ""
+    try:  # record that the rail fired; this never changes the verdict
+        import rail_log
+        rail_log.fired("flow_alarm")
+    except Exception:
+        pass
     print(f"Blocked `gh pr create`: {n} ready-but-unmerged PRs (cap {cap}). {where}Waiting work is queue; help it land "
           f"(review, merge, unblock) before starting more. {hint}Priority work: add `# priority: <reason>` to the command. {nums}",
           file=sys.stderr)

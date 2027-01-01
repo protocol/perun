@@ -187,6 +187,8 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     repo = next((a for a in argv if not a.startswith("-")), ".")
     lines, bad = probe(checks(repo), notes())
+    if bad:  # above the verdict, which stays last
+        lines.insert(-1, f"NOTE  a project check these block: the person can run it, see python3 {Path(__file__).with_name('check_runner.py')} -h")
     print("\n".join(lines[-1:] if "--verdict-only" in argv else lines))
     return 1 if bad else 0
 

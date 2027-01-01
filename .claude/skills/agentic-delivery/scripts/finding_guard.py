@@ -135,6 +135,12 @@ def main():
     except Exception:
         return 0
     if msg:
+        if code != 2:  # a deny is recorded once, at the exit below
+            try:  # record that the rail fired; this never changes the verdict
+                import rail_log
+                rail_log.fired("finding_guard", "said")
+            except Exception:
+                pass
         print(msg, file=sys.stderr)
     return code
 

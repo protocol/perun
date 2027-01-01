@@ -10,6 +10,8 @@ import time
 import unittest
 from pathlib import Path
 
+os.environ["PERUN_VALUE_LINE"] = "off"  # a developer's own review record must not reach these tests
+
 ROOT = Path(__file__).resolve().parent.parent
 MODE = str(ROOT / ".claude/skills/deep-code-review/references/security-review-mode.md")
 GATE = ROOT / ".claude/skills/deep-code-review/scripts/audit_report_gate.py"

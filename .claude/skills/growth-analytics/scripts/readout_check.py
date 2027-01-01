@@ -16,6 +16,8 @@ pre-registered input is absent prints SKIP (never a default). Keys:
             from the command line); optional "live": {name: value} constants of the live system
             (the factor itself is ignored there)
 
+`arms` also FAILs when neither arm recorded a single conversion, with or without "factor".
+
 Prints one `PASS|FAIL|SKIP <rule>: <detail>` line per rule in a fixed order; no clock, no network.
 SRM and Holm are standard checks the skill does not name: mechanized conventions, not skill doctrine.
 Exit: 1 any FAIL, 2 bad input (`ERROR <reason>`, no traceback), 3 no FAIL and every rule except `arms`
@@ -132,6 +134,9 @@ def _same(a: object, b: object) -> bool:
 
 def compared(r: dict) -> tuple[str, str]:
     """The `arms` rule: the factor differs between the arms, everything else is equal and live."""
+    a = _arms(r)  # the absolute check: a comparison of two runs that both measured nothing (or both failed) agrees with itself
+    if not any(a[k]["conversions"] for k in ARMS):
+        return "FAIL", "0 conversions in both arms: nothing was measured (both runs may have failed the same way)"
     missing = [k for k in ("factor", "effective") if k not in r]
     if missing:
         a = _arms(r)

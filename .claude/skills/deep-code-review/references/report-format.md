@@ -53,6 +53,7 @@ Counts: Blocker N · Critical N · High N · Medium N · Low N · Nit N
   the correspondence table's row states, `migration-parity.md`)
 - Pipeline/app run: <before-state metrics, or N/A>
 - Not reached: <what this review did not open or run, or `nothing`; offer the same reviewer for a second question>
+- Counts: <each says out of what and what is left out; not "0 missing" from a sample, but "0 of 120 sampled per folder, rest unread">
 - Coverage ledger (`Partial` verdict only): <reviewed: domains done · unreviewed:
   domains + budget spent at stop, e.g. `75%/80% cap` — required non-empty on `Partial`>
 
@@ -178,8 +179,7 @@ as whether it is right.
   allows `Y`; fix: `Z`"). A Blocker is a statement about the code's **risk**, not an accusation;
   severity rates **consequence, not blame**. Use "consider / this could" for a genuine
   suggestion, reserve directive language for a real defect, and label a nit `Nit:` so it can't
-  read as a gate. (This is register, not vocabulary — `communication-structure` governs shape
-  and length, not tone.)
+  read as a gate.
 - **Short, edit-first, nits capped.** A finding is a few sentences plus the edit, not an essay:
   long comments with no concrete edit are the ones authors skip. Cap nits at 5 per review (a
   starting default; a target's committed review config, such as a `max_nits` in `REVIEW.md`,
@@ -220,7 +220,7 @@ Coverage: <N local + M remote branches; PR state via gh | unverified: no forge a
 |--------|-------------|-------|----------------|---------|----------------|---------|
 | feature/x | 3 days ago | unmerged, ready | 4 | none | Open PR → develop | gh pr create -B develop -H feature/x |
 
-_One illustrative row only — the canonical column shape, the `0*`/`unverified` footnote, and the full worked example live in `branch-and-merge-hygiene.md` § Triage table; do not duplicate them here._
+_Column shape and worked example: `branch-and-merge-hygiene.md` § Triage table._
 (Routine cleanup batched here as one Low/Info finding; consequence branches —
 unmerged security fix, only-copy work — escalated in the findings table above.)
 

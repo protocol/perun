@@ -119,6 +119,11 @@ def main():
     if n > cap and (n - cap - 1) % 10 == 0:
         notes.append(MSG.format(n=n))
     if notes:
+        try:  # record that the rail fired; this never changes the verdict
+            import rail_log
+            rail_log.fired("repeat_poll_guard", "said")
+        except Exception:
+            pass
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": " ".join(notes)}}))
     return 0
 

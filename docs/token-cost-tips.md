@@ -17,6 +17,8 @@ measured in this repository; adapt the settings to your own fleet and re-measure
 3. **Default to the cheapest tier that passes its gate.** Mechanical steps get the cheapest tier at
    low effort; build and audit lanes get mid; only verify and judge stages get top at high effort.
    See [`model-tiering.md`](../.claude/skills/deep-code-review/references/model-tiering.md), "Route delivery lanes by work type and stage".
+   The installed `delivery-lane` starts without connected (MCP) tools (`disallowedTools: mcp__*`); the comment
+   above that line in `.claude/agents/delivery-lane.md` says how to allow one service. An existing file is never rewritten.
    Thinking tokens bill as output, so lower the effort level (`/effort low` or `/effort medium`) for routine work and set it at the start of a task, since except on Opus 5.5, Sonnet 5.5, Haiku 5.5 and Fable 5.1 (API key or subscription) a mid-session change re-reads the context uncached;
    `--advise` fires `effort` when main output averages 1,500 or more tokens per turn and is at least 30% of main input-eq plus output with no effort level set (heuristic thresholds, not calibrated on a corpus).
    Docs: [Manage costs](https://code.claude.com/docs/en/costs), [Model configuration](https://code.claude.com/docs/en/model-config), [Prompt caching](https://code.claude.com/docs/en/prompt-caching).
