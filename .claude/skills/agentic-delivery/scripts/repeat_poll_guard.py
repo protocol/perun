@@ -13,7 +13,7 @@ on its completion notice instead.
 It also advises, once per session and kind, when the MAIN session starts a wait in the foreground: `sleep` of 60 s or
 more, `gh run watch`, `gh pr checks --watch`, a `while`/`until` loop that sleeps, or `tail -f`. Silent for a helper (hook
 input has `agent_id`; a helper must stay in the foreground, see references/verification-handback.md), for
-`PERUN_ROLE=off`, with `run_in_background`, and for a command that puts anything in the background with `&`.
+`PERUN_ROLE=off`, with `run_in_background`, for a part under `timeout`, for a `while read` loop, and for a command that puts anything in the background with `&`.
 
 ADVISES ONLY: it always exits 0 and never blocks. Commands under 15 characters (`ls`, `git status`) are not counted.
 Unparseable stdin, a non-Bash tool, a missing session id or an unwritable cache dir -> silent exit 0. Side effects: one
@@ -44,7 +44,10 @@ MSG = (
 
 def wait_kind(command):
     """The kind of foreground wait `command` starts ("sleep", "gh run watch", "gh pr checks --watch", "while/sleep loop",
-    "tail -f"), else None. None too when any part is put in the background with `&`, or the line does not parse."""
+    "tail -f"), else None. None too when any part is put in the background with `&`, or the line does not parse. A part
+    under `timeout` is bounded and a `while read` loop reads its input, so neither counts."""
+    if not re.search("sleep|watch|tail", command):  # every kind names one of these; parsing a very long line is slow
+        return None
     try:
         from heavy_gate import _split, strip_wrappers
         parts = _split(command, ":[]{}+%*$?")
@@ -54,9 +57,9 @@ def wait_kind(command):
         return None
     loop = False
     for raw, _, _ in parts:
-        loop = loop or raw[:1] in (["while"], ["until"])
+        loop = loop or raw[:1] == ["until"] or (raw[:1] == ["while"] and "read" not in raw)
         t = strip_wrappers(raw)
-        if not t:
+        if not t or {"timeout", "gtimeout"} & {os.path.basename(a) for a in raw[:len(raw) - len(t)]}:
             continue
         if t[0] == "sleep":
             if loop:

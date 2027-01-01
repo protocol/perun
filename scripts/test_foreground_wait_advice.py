@@ -7,7 +7,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parent.parent
 S = ROOT / ".claude" / "skills" / "agentic-delivery"
 
@@ -49,6 +51,22 @@ class ForegroundWait(unittest.TestCase):
         self.assertEqual(self.say("sleep 90", top={"agent_id": "a1"}), "")  # a helper waits in the foreground
         self.assertEqual(self.say("sleep 90", env={"PERUN_ROLE": "off"}), "")
         self.assertTrue(self.say("sleep 90"))  # none of the above used up the one advice
+
+    def test_bounded_and_input_loops_stay_silent(self):
+        for cmd in ("timeout 30 tail -f server.log", "gtimeout 5m gh run watch 12",
+                    'while read -r f; do curl -s "$f"; sleep 1; done < urls.txt',
+                    "while IFS= read -r f; do sleep 2; done < list"):
+            self.assertEqual(self.say(cmd), "", cmd)
+
+    def test_a_command_without_a_wait_word_is_not_parsed(self):
+        sys.path.insert(0, str(S / "scripts"))
+        import heavy_gate
+        from repeat_poll_guard import wait_kind
+        with mock.patch.object(heavy_gate, "_split", wraps=heavy_gate._split) as split:
+            self.assertIsNone(wait_kind('python3 -c "' + "print(1)\n" * 12000 + '"'))
+            self.assertEqual(split.call_count, 0)
+            self.assertEqual(wait_kind("sleep 90"), "sleep")
+            self.assertEqual(split.call_count, 1)
 
     def test_the_two_rules_name_each_other(self):
         self.assertIn("repeat_poll_guard.py", (S / "references" / "verification-handback.md").read_text())
