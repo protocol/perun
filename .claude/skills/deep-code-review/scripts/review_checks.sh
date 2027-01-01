@@ -4,6 +4,8 @@
 # stdout: [{"file","line","rule","message","text","tool"}]. `text` ("rule: message") is the key
 # scripts/score_review.py matches on. Findings are LEADS: verify each against the code before reporting.
 # Diff mode (not --full or --history) adds "new": true|false|null to every row: its file+line is on a line REF...HEAD adds (rename-aware; line 0 and file-level rows are false); null for every row in a file whose working copy differs from HEAD (edited, staged or not, or untracked), since most rows read the working tree and the diff reads commits. No row is ever dropped; if a git read for the flags fails, the key is omitted and stderr says so.
+# At a terminal (stdout is one) a person gets the counts per severity, the checks that did not run, the worst ten findings and the path of the JSON instead (lead_summary.py --person); a pipe or a file gets the JSON as before, and so does a terminal under REVIEW_JSON=1.
+# Exit code 0 means the checks ran; it says nothing about the findings.
 # --short (only with --full): the same scan and rows, but all rows go to leads.json and all messages to leads.log in a new private folder below $TMPDIR that is kept;
 # stdout gets at most 9,000 characters (scripts/lead_summary.py). A run that breaks off says SCAN STOPPED on the screen and exits non-zero.
 #
@@ -42,8 +44,8 @@
 # REVIEW_LEASE_WAIT s, default 120) and releases it afterwards. If the lease is still full after the wait the scanners
 # run degraded without the lease (`nice -n 19` when nice works, plus `--jobs 1` for semgrep and `--parallel 1` for trivy,
 # dropped on a crash and retried once) and the summary labels them "(degraded: lease full, ...)"; REVIEW_LEASE_FULL=skip restores the old skip.
-# Rows of two independent scanners on one file within 3 lines with the same CWE carry "tier": "corroborated" and are listed first; no row is dropped.
-# Only bandit, gosec, semgrep and the secret scanners rows carry a CWE today: none for JavaScript/TypeScript (njsscan, CodeQL rows have none).
+# Rows of two independent engines on one file within 3 lines with the same CWE carry "tier": "corroborated" and are listed first; no row is dropped.
+# bandit, gosec, semgrep, njsscan, CodeQL and the secret scanners rows carry a CWE where the tool's own output names one; other rows (eslint-security among them) do not.
 # A summary "N findings; N files excluded; analyzers ran: ...; skipped (not installed): ..." goes to stderr (N counts every row but the not-checked ones, which are surface nobody covered, not findings; lead rows such as `unchanged-sibling-call` and `header-not-found` count in N too; a "K not-checked row(s)" line follows when there are any), then "NOT RUN: <tool> (<why>), ..." (or "none"); a tool
 # that timed out, crashed or (REVIEW_LEASE_FULL=skip) lost the lease is listed there (once, with a not-checked row on stdout) and never under "ran", so it cannot read as zero findings; a tool that is merely not installed stays under "skipped (not installed)". `--tests` also runs the command
 # declared in env REVIEW_TEST_CMD (opt-in; it executes project code). `--fuzz` (or env REVIEW_FUZZ=1; never implied by --full or --full-history) also runs each Go native fuzz target: it executes repo code, so it is explicit opt-in, like --tests. Never installs anything. A missing tool
@@ -95,6 +97,7 @@ while [ $# -gt 0 ]; do
 done
 case "$tmo" in ''|*[!0-9]*) echo "review_checks: --timeout must be an integer" >&2; exit 2 ;; esac
 here=$(cd "$(dirname "$0")" && pwd)
+person=; [ "$short" = 1 ] || [ "${REVIEW_JSON:-}" = 1 ] || [ ! -t 1 ] || person=--person # a terminal: the rows go to a file, as under --short
 if [ "$short" = 1 ]; then
   [ "$wr" = 1 ] || { echo "review_checks: --short needs --full (a diff scan is short already)" >&2; exit 2; }
   trap 'r=$?; echo "review_checks: SCAN STOPPED before its end (exit $r): nothing was scanned" >&2; exit $((r ? r : 1))' EXIT # replaced below, once there is more to clean up
@@ -355,7 +358,8 @@ ended() {
 }
 trap ended EXIT
 # --short: from here on messages go to a file (not earlier: a break in the set-up part must reach the screen).
-if [ "$short" = 1 ]; then ld=$(mktemp -d "${TMPDIR:-/tmp}/review-leads.XXXXXX"); ld=$(cd "$ld" && pwd); exec 2>"$ld/leads.log"; fi
+[ -z "$person" ] || echo "review_checks: running the checks; this can take minutes. The result follows." >&2
+if [ "$short" = 1 ] || [ -n "$person" ]; then ld=$(mktemp -d "${TMPDIR:-/tmp}/review-leads.XXXXXX"); ld=$(cd "$ld" && pwd); exec 2>"$ld/leads.log"; fi
 
 # Findings parsed from $out by a sed script (TSV columns) land via `add`.
 sh_files=$(changed '\.(sh|bash)$')
@@ -500,7 +504,7 @@ for f in filter(None, sys.stdin.read().split("\n")):
   done <<<"$jl"
 fi
 
-# Hygiene tier: low-value rows (trivy LOW, hadolint info/style, checkov ids in HYG below) leave the findings unless --hygiene; sjson counts them in $td/hyg.
+# Hygiene tier: low-value rows (trivy LOW, hadolint info/style, checkov ids in HYG below, a test file's assert, import order) leave the findings unless --hygiene; sjson counts them in $td/hyg.
 export REVIEW_HYGIENE_SHOW=$hyg HYG_COUNT="$td/hyg" REVIEW_FILES="$td/files" REVIEW_IS_FULL=$full
 # Scanner JSON (file $2, may have log lines before the JSON, which starts a line) of kind $1 -> TSV: file, line, rule, message.
 # Fails closed: missing, empty or malformed JSON exits non-zero instead of reading as "no findings".
@@ -883,7 +887,7 @@ elif kind == "njsscan":  # same per-rule severity as mobsfscan, over both the no
             md = r.get("metadata") or {}
             for f in (r.get("files") or []) if md.get("severity") in ("ERROR", "WARNING") else []:
                 ln = (f.get("match_lines") or [0])[0]
-                rows.append((os.path.relpath(f.get("file_path") or "-"), ln if isinstance(ln, int) else 0, cl(rid), cl(f"{md['severity']}: {md.get('description', '')}")))
+                rows.append((os.path.relpath(f.get("file_path") or "-"), ln if isinstance(ln, int) else 0, cl(rid), cl(f"{md['severity']}: {md.get('description', '')}") + ("" if os.environ.get("REVIEW_ROW_KEY") == "1" else cw(md.get("cwe")))))  # the repeat audit keeps the old text, or a known row would be new
 elif kind == "sobelow":  # rows for every finding, the confidence tier in the message; the scan covers the whole app, the shell keeps changed files
     rows = [(os.path.relpath(x["file"]), x["line"] if isinstance(x.get("line"), int) else 0, cl(x["type"]), cl(f"{t} confidence")) for t in ("high", "medium", "low") for x in d["findings"][t + "_confidence"]]
 elif kind == "detect-secrets":  # one row per potential secret; the message never carries the hashed or plain value
@@ -978,6 +982,11 @@ elif kind == "semgrep":
     rows = [x for x in rows if x[2] != "perun.js.express4-async-throw" or ex4(x[0])]  # semgrep cannot read package.json: the rule's rows stand only under Express 4
 elif kind in ("codeql", "flawfinder", "devskim", "tfsec", "ansible-lint", "pmd", "solhint", "slither", "skillspector"):  # SARIF: ruleId, uri, startLine and the query's message text (never source); results with no location raise: unparseable, never dropped
     for run in d["runs"]:
+        cwes = {}  # CodeQL only: rule id -> the CWE numbers its own tags name (the rules sit in the driver or in a query pack listed under extensions)
+        if kind == "codeql" and os.environ.get("REVIEW_ROW_KEY") != "1":
+            tl = run.get("tool") or {}
+            for c in (tl.get("driver") or {}, *(tl.get("extensions") or [])):
+                for q in c.get("rules") or []: cwes[q["id"]] = "".join(f" [CWE-{int(n)}]" for t in (q.get("properties") or {}).get("tags") or [] for n in re.findall(r"^external/cwe/cwe-(\d+)$", t))
         for r in run["results"]:
             p = r["locations"][0]["physicalLocation"]
             u = p["artifactLocation"]["uri"]
@@ -986,7 +995,7 @@ elif kind in ("codeql", "flawfinder", "devskim", "tfsec", "ansible-lint", "pmd",
             # A gap, not a finding: the tool stops at such a playbook, and its text holds paths of this computer. The org audit also deletes the settings that mock such a role.
             if kind == "ansible-lint" and (i in ("internal-error", "syntax-check[unknown-module]") or i == "syntax-check[specific]" and re.match("The role .* was not found in:", m)):
                 i, m = "not-checked", "ansible-lint could not load this playbook here (often a role, module or file is missing on this computer): nothing else in it was checked"
-            rows.append((nf(u), p.get("region", {}).get("startLine", 0), i, m[:200]))
+            rows.append((nf(u), p.get("region", {}).get("startLine", 0), i, m[:200] + cwes.get(r["ruleId"], "")))
 elif kind == "trufflehog":  # only ruleId (the detector), uri and startLine are read; the message is ours. A result with no location raises: unparseable, never dropped
     for run in d["runs"]:
         for r in run["results"]:
@@ -2123,7 +2132,7 @@ if [ -n "$cf" ]; then
   fi
 fi
 
-# Built-in, no tool to install: one-line leads over the changed files (line_leads.py). Rows: tool line-leads, rule stripped-identity|dead-host|not-checked.
+# Built-in, no tool to install: one-line leads over the changed files (line_leads.py). Rows: tool line-leads, rule stripped-identity|token-in-web-storage|plain-http-send|dead-host|not-checked.
 ll="$here/line_leads.py"
 if [ -n "$cf" ]; then
   if [ ! -f "$ll" ]; then skip line-leads "line_leads.py missing"
@@ -2325,6 +2334,13 @@ if [ -f "$here/scanner_settings.tsv" ]; then
 else add review-scope "" 0 not-checked "scanner_settings.tsv is missing: scanner settings files were not named"; fi
 r=; for t in $ran; do case " $failed " in *" ${t%%(*} "*) ;; *) r+=" $t" ;; esac; done; ran=$r
 # --only: a name that no check has (a typing mistake) must not read as a clean scan; such a run is not recorded either, the last whole scan stays on record
+# Hygiene too: an assert in a test file (B101, S101) is how a test checks, and unsorted imports (I001) are style. Other rows of the same file stay.
+if [ "$hyg" = 0 ] && [ -s "$raw" ]; then
+  LC_ALL=C awk -F'\t' -v n="$td/hyg" '
+    ($1=="ruff" && $4=="I001") || (($1=="bandit" && $4=="B101") || ($1=="ruff-security" && $4=="S101")) && $2 ~ /(^|\/)(tests?|__tests__)\/|(^|\/)(test_[^\/]*|[^\/]*_test|conftest)\.py$/ {h++; next}
+    {print}
+    END {if (h) print h >>n}' "$raw" >"$td/raw.kept" && cat "$td/raw.kept" >"$raw"
+fi
 [ -z "$only" ] || case " $ran $nr $( { cut -d' ' -f2 "$td/progress"; cut -f1 "$raw"; } 2>/dev/null | sort -u | tr '\n' ' ')" in *" $only "*|*" $only("*|*" $only-history "*) ;; *) w="no check of that name ran (a mistyped name, see --list-tools, or no file here that it reads)"; p=$only; case $only in go-vet) p=go ;; node-check) p=node ;; ruff) command -v ruff >/dev/null || missing+=" ruff" ;; esac; case " $missing " in *" $p "*) w="$p is not installed" ;; esac; add review-scope "" 0 not-checked "--only $only: $w, so this run says nothing about it" ;; esac
 # "new" flags, diff mode only (a --full or --history row may sit on a line no diff added). Flags are pinned so user git config cannot change the parse:
 # --inter-hunk-context=0 and --no-color keep hunk counts and headers exact, the prefixes fix the "+++ b/" name, and -a gives a text file with a NUL byte (invisible-chars rows) hunks instead of "Binary files differ".
@@ -2691,12 +2707,15 @@ for r in out:
             except Exception: dsc[r["file"]] = set()
         if m[2] in dsc[r["file"]]: r["message"] += " (scope: dev)"; r["text"] += " (scope: dev)"
 # Corroboration: when different tools flag the same normalized file:line, every such row gets a "tools" list and a " [corroborated by: ...]" suffix. No row is dropped or merged. secret-exposure (derived from the gitleaks report, not an independent scan), not-checked, summary, line<=0 and per-file-summary rows are skipped.
+# Tools that are one engine, so their agreeing is no second opinion: ruff-security is bandit's rules ported; njsscan and mobsfscan run semgrep; Opengrep is its fork. docs/tool-coverage.md is written from this line.
+SAME_ENGINE = {"ruff-security": "bandit", "njsscan": "semgrep", "mobsfscan": "semgrep", "opengrep": "semgrep", "gitleaks-history": "gitleaks"}
+def engines(ts): return {SAME_ENGINE.get(t, t) for t in ts}
 cg = {}
 for r in out:
     if r["rule"] != "not-checked" and not r["rule"].endswith("-summary") and r["line"] > 0 and r["file"] not in ("", "-") and "_lines" not in r and r["tool"] != "secret-exposure": cg.setdefault((os.path.normpath(r["file"]), r["line"]), []).append(r)
 for g in cg.values():
     ts = sorted({r["tool"].removesuffix("-history") for r in g})  # gitleaks and gitleaks-history are one scanner
-    if len(ts) > 1:
+    if len(engines(ts)) > 1:
         for r in g: r["tools"] = ts; sfx = f" [corroborated by: {', '.join(ts)}]"; r["message"] += sfx; r["text"] += sfx
 # Reading order, because a host may cut long output: rows about the whole run, access, secret and injection leads, everything unknown, a closed list of style rules, then the other
 # not-checked rows; inside a class a test-path or fixture row goes last. The sort is stable and its key never uses "new" or the line: the recurring sweep numbers equal rows in arrival order.
@@ -2727,20 +2746,23 @@ if ud and os.environ.get("REVIEW_HIST") != "1":  # --history and --full-history 
             ext = [l for l in ml[3:] if l > 0 and any(a <= l < a + c for a, c in adds.get(f, ()))]
             if ext:
                 old = r["message"]; r["message"] += f"; added: {', '.join(map(str, ext))}"; r["text"] = r["text"].replace(old, r["message"], 1)
-# Agreement tier: two independent engines on one file, within 3 lines, with the same CWE (a secret scanner's CWE is 798) make each row "corroborated". ruff-security is bandit's
-# rules ported, so the two are one engine. Corroborated rows are listed first; rows are only tagged and moved, none added or dropped. The suffix is the one audit_sweep.norm strips.
-def engines(ts): return {{"ruff-security": "bandit", "gitleaks-history": "gitleaks"}.get(t, t) for t in ts}
-def cwe(r): return "798" if r["tool"] in ("gitleaks", "gitleaks-history", "trufflehog", "detect-secrets") else (m[1] if (m := re.search(r"\[CWE-(\d+)[],]", r["message"])) else None)
+# Agreement tier: two independent engines (SAME_ENGINE above) on one file, within 3 lines, with a CWE in common (a secret scanner's CWE is 798) make each row "corroborated".
+# Corroborated rows are listed first; rows are only tagged and moved, none added or dropped. The suffix is the one audit_sweep.norm strips.
+def cwes_of(r): return ["798"] if r["tool"] in ("gitleaks", "gitleaks-history", "trufflehog", "detect-secrets") else sorted(set(re.findall(r"\[CWE-(\d+)[],]", r["message"])))
 near = {}
 for r in out:
-    if r["line"] > 0 and "_lines" not in r and not r["rule"].endswith("-summary") and cwe(r): near.setdefault((os.path.normpath(r["file"]), cwe(r)), []).append(r)
+    if r["line"] > 0 and "_lines" not in r and not r["rule"].endswith("-summary"):
+        for c in cwes_of(r): near.setdefault((os.path.normpath(r["file"]), c), []).append(r)
+tiered = {}
 for g in near.values():
     for r in g:
         ts = {t for x in g if abs(x["line"] - r["line"]) <= 3 for t in [x["tool"], *(a["tool"] for a in x.get("also", []))]}  # not "tools": it also counts a same-line row about something else
         if len(engines(ts)) > 1:
             r["tier"], r["tools"] = "corroborated", sorted({t.removesuffix("-history") for t in ts} | set(r.get("tools", ())))
-            if "[corroborated by: " not in r["message"] and "[also reported by: " not in r["message"]:
-                sfx = f" [corroborated by: {', '.join(r['tools'])}]"; r["message"] += sfx; r["text"] += sfx
+            tiered[id(r)] = r
+for r in tiered.values():
+    if "[corroborated by: " not in r["message"] and "[also reported by: " not in r["message"]:
+        sfx = f" [corroborated by: {', '.join(r['tools'])}]"; r["message"] += sfx; r["text"] += sfx
 out.sort(key=lambda r: 0 if r["tool"] == "review-scope" else 1 if r.get("tier") else 2)  # stable
 sys.dont_write_bytecode = True; sys.path.insert(0, os.environ["HERE"])
 try: from dep_risk import redact  # every row of every tool passes here: no sign-in in an address may print
@@ -2782,5 +2804,5 @@ PY
 echo "review_checks: NOT RUN: ${nr:-none}" >&2
 [ ! -s "$td/hyg" ] || echo "review_checks: hygiene: $(awk '{n+=$1} END{print n}' "$td/hyg") rows hidden (--hygiene shows them)" >&2
 [ -z "$gap" ] || echo "review_checks: missing tools: $gap" >&2
-[ -z "$ld" ] || { exec >&3; python3 -I "$here/lead_summary.py" "$ld/leads.json" "$root" "$(grep -c . "$td/files" || true) files$([ "$nex" = 0 ] || echo ", $nex excluded (vendored, build and similar folders)")$([ ! -s "$td/hyg" ] || echo "; $(awk '{n+=$1} END{print n}' "$td/hyg") low-value rows hidden (--hygiene shows them)")" "$ran" "$missing" "$nr"; }
+[ -z "$ld" ] || { exec >&3; python3 -I "$here/lead_summary.py" $person "$ld/leads.json" "$root" "$(grep -c . "$td/files" || true) files$([ "$nex" = 0 ] || echo ", $nex excluded (vendored, build and similar folders)")$([ ! -s "$td/hyg" ] || echo "; $(awk '{n+=$1} END{print n}' "$td/hyg") low-value rows hidden (--hygiene shows them)")" "$ran" "$missing" "$nr"; }
 done_=1

@@ -17,7 +17,7 @@ needs its own harness:
   pull request, never with a branch that has no pull request: such a branch stays behind after the run.
 - The harness's **own scoring logic is pure and unit-tested**, and it
   **fail-fasts on a malformed case** — silently skipping a case inflates the
-  score.
+  score. A grader calls the parser that ships and does not repeat its rules.
 - **Grounding / anti-fabrication checks** where claims reach users: every named
   entity and number in generated text must anchor to the input facts (match
   numbers on digit boundaries so a value can't pass on a fragment); ungrounded

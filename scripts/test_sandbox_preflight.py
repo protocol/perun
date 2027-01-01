@@ -330,7 +330,7 @@ class Behaviour(Base):
         repo = make_repo(self.tmp / "doc", NODE, "https://github.com/acme/widget.git", on=False)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            rc = perun_doctor.main([str(repo), "--home", str(self.home)])
+            rc = perun_doctor.main([str(repo), "--home", str(self.home), "--advice"])
         text = out.getvalue()
         self.assertIn("To run autonomously, add", text)
         self.assertIn('"enabled": true', text)
@@ -338,13 +338,13 @@ class Behaviour(Base):
         self.assertEqual(rc, 1)  # FAIL "installed version" (nothing installed): the advice itself adds no WARN/FAIL
         self.assertRegex(text.splitlines()[0], r"^\d+ things? needs? attention")
 
-    def test_install_prints_the_section(self):
+    def test_install_names_the_command_for_the_section(self):
         repo = make_repo(self.tmp / "inst", NODE, "https://github.com/acme/widget.git", on=False)
         p = subprocess.run(["bash", str(ROOT / "install.sh"), str(repo)], capture_output=True, text=True,
                            env={**os.environ, "DCR_NO_PROBE": "1", "HOME": str(self.home)})
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("To run autonomously, add", p.stdout)
-        self.assertIn('"enabled": true', p.stdout)
+        self.assertIn("sandbox_preflight.py", p.stdout)
+        self.assertNotIn('"enabled": true', p.stdout)  # the list is printed only on request
         self.assertIn("To undo everything", p.stdout.rstrip().splitlines()[-1])  # last-three-lines contract holds
 
 

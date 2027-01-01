@@ -1,1 +1,0 @@
-- With REVIEW_DEAD_HOSTS=1 a review asks the name service about linked host names and points at those that do not exist.

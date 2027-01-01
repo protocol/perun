@@ -1,1 +1,0 @@
-- A broken rule file in an extra semgrep pack (`REVIEW_SEMGREP_EXTRA`) no longer hides the findings of the other files; the report names the broken file.

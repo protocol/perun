@@ -275,7 +275,7 @@ what ships — a runtime major-version difference (Node, Python, JVM, …) betwe
 and the deploy image/`engines` field can change GC behavior, allocator defaults, or a
 dependency's native binding enough to point a leak/perf diagnosis at the wrong cause.
 A figure from another system shows the direction, not the level: measure in the release
-image, with the platform's limits set. **Read the runtime major from
+image, with the platform's limits set, and "memory is safe" needs the daily cycle repeated ten times there. **Read the runtime major from
 the deploy artifact** (the container image's base tag, the platform's `engines`/runtime
 config) and boot the gate on **that** major, not whatever happens to be on the developer's
 machine or CI runner by default. **Check:** the gate's log prints the runtime version it

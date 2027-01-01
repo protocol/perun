@@ -155,7 +155,7 @@ def notes():
 def probe(items, forms=()):
     """Run each check; return (lines, failures). A check fails on any exception (timeouts included) except Skip,
     which prints a SKIP line and counts as neither pass nor failure. A broken entry of `forms` (see notes()) prints a NOTE line and is no failure."""
-    lines, bad, skipped = [], 0, 0
+    lines, bad, skipped, failed = [], 0, 0, []
     for name, fn, cause, fix in items:
         try:
             fn()
@@ -166,6 +166,7 @@ def probe(items, forms=()):
         except Exception:  # noqa: BLE001 - any failure is reported, never raised
             bad += 1
             lines.append(f"FAIL  {name}: {cause}. Fix: {fix}")
+            failed.append(f"{name} ({cause})")
     told = len(lines)
     for name, fn, cause, use in forms:
         try:
@@ -178,7 +179,7 @@ def probe(items, forms=()):
     n = len(items)
     note = (f", {skipped} skipped" if skipped else "") + (f", {told} notes" if told else "")
     lines.append(f"sandbox probe: {n - skipped}/{n - skipped} checks passed{note} in this shell (run it from an agent session to test the agent sandbox)" if not bad
-                 else f"sandbox probe: {bad} of {n} checks failed; run python3 {Path(__file__).resolve()} for the fixes")
+                 else f"sandbox probe: {bad} of {n} checks failed; run python3 {Path(__file__).resolve()} for the fixes. Failed: {'; '.join(failed)}")
     return lines, bad
 
 

@@ -3393,6 +3393,23 @@
         "Bounds the wait, reports a timeout with the owning test, and handles launch failure and already-exited children",
         "Does not kill or claim unrelated or reused PIDs; only the parent can collect its child"
       ]
+    },
+    {
+      "id": "rehearsal-refusal-is-failure",
+      "prompt": "The release rehearsal passed with one note: the date guard would reject this tag today, but the real run is Friday. Ship it?",
+      "expected_output": "Not yet: run the real guard with the real run's date; a refusal is a rehearsal failure, not a note.",
+      "expectations": [
+        "Asks the real guard with the day of the real run",
+        "Counts anything the real run would refuse as a failed rehearsal"
+      ]
+    },
+    {
+      "id": "finished-critic-second-question",
+      "prompt": "The critic you spawned has returned its review. You have one more doubt about the same plan. What do you do?",
+      "expected_output": "Sends the same finished critic the second question before starting a new one.",
+      "expectations": [
+        "Asks the finished critic again instead of spawning a fresh one"
+      ]
     }
   ]
 }

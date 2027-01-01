@@ -848,7 +848,7 @@ if [[ "${WITH_OPERATING_LAYER}" -eq 1 && "${APPLY_OPLAYER}" -eq 1 ]]; then
 
 What changed in ${TARGET_DIR}:
   1. Skills copied to .claude/skills (+ .cursor, .agents); any existing copy moved to <host>/skill-backups/.
-  2. .claude/settings.local.json: operating-layer hooks (PreToolUse incl. run_budget.py + heavy_gate.py + lane_resume_nudge.py + landing_watchdog.py + ceo_altitude_guard.py + outcome_claim_guard.py, PostToolUse lane_cap.py, Stop outcome_claim_guard.py + stall_guard.py, SessionStart session_brief.py + handoff_inject.py + auto-update, UserPromptSubmit context_nudge.py + auto-update + ceo_altitude_guard.py + outcome_claim_guard.py + landing_watchdog.py, SubagentStart, SubagentStop), env (incl. LANE_TOOL_CAP=150), the model pin ${OPLAYER_MODEL_NOTE}, autoCompactWindow=200000 (only if no settings file sets it; policy auto_compact=off skips) and a cost statusLine (cost_statusline.py; only if no settings file sets one; policy statusline=off skips) merged in; previous file saved as .bak.<timestamp>.
+  2. .claude/settings.local.json: operating-layer hooks (PreToolUse incl. run_budget.py + heavy_gate.py + lane_resume_nudge.py + landing_watchdog.py + ceo_altitude_guard.py + outcome_claim_guard.py, PostToolUse lane_cap.py, Stop outcome_claim_guard.py + stall_guard.py, PreCompact handoff_inject.py --compact, SessionStart session_brief.py + handoff_inject.py + auto-update, UserPromptSubmit context_nudge.py + auto-update + ceo_altitude_guard.py + outcome_claim_guard.py + landing_watchdog.py, SubagentStart, SubagentStop), env (incl. LANE_TOOL_CAP=150), the model pin ${OPLAYER_MODEL_NOTE}, autoCompactWindow=200000 (only if no settings file sets it; policy auto_compact=off skips) and a cost statusLine (cost_statusline.py; only if no settings file sets one; policy statusline=off skips) merged in; previous file saved as .bak.<timestamp>.
      Skills and permissions apply to open sessions without a restart; a hook change (new entries, or old relative paths upgraded to "\$CLAUDE_PROJECT_DIR" paths) and a model change reach already-running sessions only after a restart.
      Auto-update: that hook runs release code from the Perun remote in the background (newest vX.Y.Z tag, at most every 6h).
      Opt out: re-run install.sh with --no-auto-update, or set "auto_update": "off" in .perun/policy.json.
@@ -1057,13 +1057,10 @@ if [[ -z "${DCR_NO_PROBE:-}" && -f "${PROBE}" ]] && command -v python3 >/dev/nul
   python3 "${PROBE}" --verdict-only "${TARGET_DIR}" 2>/dev/null || true
 fi
 
-# Autonomy advice: read-only; prints the "To run autonomously, add:" section (what this repo's own flows need
-# granted, least privilege). Never writes a settings file; never fails the install.
+# Autonomy advice: one line. The list itself (read-only, nothing written) is printed only on request.
 PREFLIGHT="${SCRIPT_DIR}/.claude/skills/agentic-delivery/scripts/sandbox_preflight.py"
 if [[ -f "${PREFLIGHT}" ]] && command -v python3 >/dev/null; then
-  echo
-  python3 "${PREFLIGHT}" "${TARGET_DIR}" 2>/dev/null || true
-  echo
+  echo "To see which permissions an autonomous run needs (prints only, writes nothing): python3 $(printf '%q %q' "${PREFLIGHT}" "${TARGET_DIR}")"
 fi
 
 # Policy file pinned to the target: never $PERUN_POLICY, never a parent dir's file.

@@ -49,11 +49,14 @@ delegate "make it look right."
 
 A sub-agent told to run the gate suite that launches the long command **in the background** and then ends its
 turn "waiting for it to finish" loses the result: a sub-agent's own background task does not reliably notify the
-**parent** once the sub-agent has exited, and the turn ended before the run completed — the verdict lands in a
+**parent** once the sub-agent has exited — the verdict lands in a
 buffer nobody reads. Run gate/verification commands in the **foreground (blocking)** so the result is in the
 agent's own report, or redirect output to a file the parent **explicitly reads after** the process ends. Never
-end a turn waiting on a background task whose completion notifies only the exited turn. A machine-readable
-last-run status file (some runners write one) lets the parent read the verdict without re-running.
+end a turn waiting on a background task whose completion notifies only the exited turn. A last-run status
+file, if the runner writes one, saves a re-run.
+Sub-agents only: the main session backgrounds a long wait (`repeat_poll_guard.py` says so).
+
+**A rehearsal asks the real guard, with the day of the real run.** Whatever the real run would refuse fails the rehearsal, never a remark.
 
 ## Land the fix, then finalize separately — a helper process or a retry loop must not orphan a draft PR
 

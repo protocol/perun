@@ -1,14 +1,26 @@
 #!/usr/bin/env python3
 """Compare a reference screenshot with a screenshot of the changed screen and list where they differ.
 
-Usage: shot_diff.py REFERENCE.png SHOT.png [--max-percent P] [--tolerance T]
+Usage: shot_diff.py REFERENCE.png SHOT.png [--before BEFORE.png] [--max-percent P] [--tolerance T]
 
 Exit 0 MATCH (at most P percent of pixels differ; default 0), 1 DIFF, 3 COULD_NOT_COMPARE (never a pass).
 Differing regions are listed in either of the first two cases. A channel counts as different when it is off by
 more than T (default 8, for anti-aliasing). Reads 8-bit RGB or RGBA non-interlaced PNG, which is what browser
-screenshots are. Reads the two files and writes only to stdout.
+screenshots are.
+
+A shot that is the reference file itself proves nothing: COULD_NOT_COMPARE. Another file with the same bytes
+is a MATCH with a line asking for the capture command. --before (the screen before) is only for a change that
+must be visible: a shot with the same pixels as it is COULD_NOT_COMPARE.
+
+A picture pasted into a Claude Code chat has to be a file first: copy it from the session's images/ directory
+under the Claude Code temp directory (CLAUDE_CODE_TMPDIR; older versions: ~/.claude/image-cache/<session>/), or
+ask for the file. Without a reference file there is no comparison: never report the screen as done.
+
+Reads the given files and writes only to stdout.
 """
 import argparse
+import filecmp
+import os
 import struct
 import sys
 import zlib
@@ -93,19 +105,35 @@ def compare(ref, shot, tolerance):
     return count, sorted(regions, key=lambda r: (r[1], r[0]))
 
 
+NO_REFERENCE = ("no reference file: {}. A picture pasted into the chat has to be saved first (Claude Code keeps it in "
+                "the session's images/ directory under its temp directory) or asked for; never report the screen as done")
+
+
 def main(argv=None):
     """Print the verdict and the differing regions; return the exit code from the module docstring."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("reference")
     ap.add_argument("shot")
+    ap.add_argument("--before", help="the same screen before the change; only for a change that must be visible")
     ap.add_argument("--max-percent", type=float, default=0.0)
     ap.add_argument("--tolerance", type=int, default=8)
     args = ap.parse_args(argv)
+    if not os.path.isfile(args.reference):
+        print("COULD_NOT_COMPARE " + NO_REFERENCE.format(args.reference))
+        return 3
     try:
         rw, rh, ref = read_png(args.reference)
         sw, sh, shot = read_png(args.shot)
+        before = read_png(args.before) if args.before else None
+        same_file = os.path.samefile(args.reference, args.shot)
     except (OSError, ValueError, struct.error, zlib.error) as exc:
         print(f"COULD_NOT_COMPARE {exc}")
+        return 3
+    if same_file:
+        print("COULD_NOT_COMPARE the shot is the reference file itself: it proves nothing; capture the built screen")
+        return 3
+    if before == (sw, sh, shot):
+        print("COULD_NOT_COMPARE the shot is the same picture as --before: no change is visible, so it proves nothing (--before is only for a change that must be visible)")
         return 3
     if (rw, rh) != (sw, sh):
         print(f"DIFF size: reference {rw}x{rh}, shot {sw}x{sh}; capture at the reference's viewport and scale")
@@ -118,6 +146,8 @@ def main(argv=None):
         print(f"  x={x} y={y} {w}x{h}")
     if len(regions) > 30:
         print(f"  and {len(regions) - 30} more region(s)")
+    if filecmp.cmp(args.reference, args.shot, shallow=False):
+        print("the two files are byte for byte the same: a match only if this shot was taken from the running screen; name the command that took it")
     return 0 if ok else 1
 
 

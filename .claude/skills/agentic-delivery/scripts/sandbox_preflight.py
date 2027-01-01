@@ -27,7 +27,7 @@ sandbox (writes confined to the repo, network limited to the allowlist), so the 
       settings and /permissions, Codex approval modes). Allow rules are checked against destructive_guard.py (a sample
       call, `*` replaced by an argument): one the guard blocks is dropped and reported.
 Excluded commands get no allow rule: they prompt on each run. `analyze()` returns the data and `advise()` the text;
-perun_doctor.py and install.sh print it.
+`perun_doctor.py --advice` prints it; install.sh names the command.
 
 Precision over recall: a tool counts only at a command position (line start, after `&&` `;` `|` `$(` `then`, after
 sudo/env/npx/yarn, or as the first element of a subprocess/exec call in a .py/.js/.ts script), never inside a path,

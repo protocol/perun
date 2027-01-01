@@ -6,11 +6,18 @@ Output: one TSV row on stdout, flushed per row: `file<TAB>line<TAB>rule<TAB>mess
 
 `stripped-identity`: a line that removes everything but letters and digits from a user, account, owner or tenant name
 and assigns, compares or indexes with the result on that same line.
+`token-in-web-storage`: a line that may write a session or access token to localStorage or sessionStorage.
+Both of these leave comments out; the first also leaves out a write of null or '' and names that only hold the word.
+`plain-http-send`: a call with a body or credentials to a plain http:// address that is not this machine.
+The last two leave test paths out.
 `dead-host` (only with `--hosts`): a web address in a changed readme, code or settings file whose host name the name
 service says does not exist (no address found). Sends each public-looking host name to the
 resolver of this machine and nothing else; no page is requested. One row per host, at its first place, at most 200 hosts.
 A resolver that does not answer gives one `not-checked` row, never a "does not exist".
-Test and fixture paths are read like any other; third_party/, Pods/, bower_components/, *.min.js, files over 2 MB and
+`absent-passes` (test files only): a test says one text comes before another by comparing two positions
+(`indexOf(a) < indexOf(b)`, Python `.find`) and never checks in the same test that `a` was found: a missing `a` is
+position -1 and the test passes. Positions kept in variables and statements split over lines are not read.
+Otherwise test and fixture paths are read like any other; third_party/, Pods/, bower_components/, *.min.js, files over 2 MB and
 lines over 2000 characters are skipped.
 """
 import re
@@ -41,7 +48,118 @@ def stripped_identity(path, line, text):
     return "a name cut down to plain characters is used as an identity: two different names can become one"
 
 
-RULES = (("stripped-identity", stripped_identity),)
+TESTFILE = re.compile(r"(^|/)(tests?|__tests__|e2e|specs?)/|\.(test|spec)\.|(^|/)test_[^/]*$|_test\.py$")
+TESTSTART = re.compile(r"""^\s*(?:(?:async\s+)?def\s|(?:test|it)(?:\.\w+)?\s*\()""")
+_POS = r"""\.(?:indexOf|find)\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`]*`|[\w.]+)\s*\)"""
+# Each pattern captures the two needles; the flag says whether the first one is the earlier side.
+ORDER = (
+    (re.compile(_POS + r"\s*<=?\s*[\w.\[\]]*?" + _POS), True),
+    (re.compile(_POS + r"\s*>=?\s*[\w.\[\]]*?" + _POS), False),
+    (re.compile(_POS + r"[^;]{0,200}?(?:toBeLessThan(?:OrEqual)?\(|assertLess(?:Equal)?\()[^;]{0,200}?" + _POS), True),
+    (re.compile(_POS + r"[^;]{0,200}?toBeGreaterThan(?:OrEqual)?\([^;]{0,200}?" + _POS), False),
+    (re.compile(r"assertLess(?:Equal)?\([^;]{0,200}?" + _POS + r"\s*,[^;]{0,200}?" + _POS), True),
+    (re.compile(r"assertGreater(?:Equal)?\([^;]{0,200}?" + _POS + r"\s*,[^;]{0,200}?" + _POS), False),
+)
+
+
+def _ordered(line):
+    """Yield (earlier needle, later needle) for each comparison of two text positions on the line."""
+    if ".find(" not in line and ".indexOf(" not in line:
+        return
+    for pattern, first_is_earlier in ORDER:
+        for match in pattern.finditer(line):
+            yield match.groups() if first_is_earlier else match.groups()[::-1]
+
+
+def _found(needle, block, later, matched):
+    """True when a line of the test proves that `needle` is in the text, or puts it after another one.
+
+    `later` (every needle that some line puts second) and `matched` (the lines with a regular expression that must match, backslashes removed) are built once per block.
+    """
+    if needle in later:
+        return True
+    # A regular expression that must match is a proof too: `assert.match(text, /name\(x/)`.
+    if needle[0] in "\"'`" and any(needle[1:-1].replace("\\", "") in line for line in matched):
+        return True
+    lines = [line for line in block if needle in line]  # every proof below holds the needle itself, so the other lines are not searched
+    if not lines:
+        return False
+    n = re.escape(needle)
+    proof = re.compile(
+        rf"""(?<!\.not\.)(?:toContain|toMatch|includes|assertIn)\(\s*{n}|{n}\s+in\s|(?:indexOf|find)\(\s*{n}\s*\)\s*\)?\s*"""
+        rf"""(?:>=\s*0|>\s*-1|!==?\s*-1|\.toBeGreaterThan(?:OrEqual)?\(\s*-?[01]\b|\.not\.toBe\(\s*-1|,\s*-1\s*\))"""
+        rf"""|(?:-1\s*<|0\s*<=)\s*[\w.]*(?:indexOf|find)\(\s*{n}"""
+    )
+    return any(proof.search(line) for line in lines)
+
+
+def absent_passes(path, text):
+    """Yield (line number, message) where an order assertion also passes when the earlier text is missing."""
+    if not TESTFILE.search(path):
+        return
+    lines = text.split("\n")
+    starts = [0] + [i for i, line in enumerate(lines) if TESTSTART.match(line)] + [len(lines)]
+    for begin, end in zip(starts, starts[1:]):
+        block = [line for line in lines[begin:end] if len(line) <= 2000]
+        pairs = [(number, list(_ordered(line))) for number, line in enumerate(lines[begin:end], begin + 1) if len(line) <= 2000]
+        later = {second for _, found in pairs for _, second in found}
+        matched = [line.replace("\\", "") for line in block
+                   if ("assert.match(" in line or ".toMatch(" in line) and ".not." not in line and "/" in line]
+        known = {}  # needle -> _found(); each is looked up once per block
+        for number, found in pairs:
+            for earlier, _ in found:
+                if earlier not in known:
+                    known[earlier] = _found(earlier, block, later, matched)
+            if any(not known[earlier] for earlier, _ in found):
+                yield number, "passes when the first text is missing (position -1): also assert that it was found"
+
+
+TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|specs?|e2e|fixtures?|__mocks__)/|(^|/)test_[^/]*$|[._](test|spec)\.[a-z]+$")
+# A write into localStorage or sessionStorage: setItem(key, value), [key] = value or .key = value. Every script on the page can read it.
+STORE = re.compile(r"""\b(?:localStorage|sessionStorage)\??(?:\.setItem\((.*)|\[([^\]]+\]\s*=(?!=).*)|\.(?!setItem\b)(\w+\s*=(?!=).*))""")
+CREDENTIAL = re.compile(r"""(?i)(?<!csrf)(?<!xsrf)(?<!csrf_)(?<!csrf-)(?<!xsrf_)(?<!xsrf-)(?<!max)(?<!max_)token(?!iz|s?_?(?:count|used|usage|limit|budget))|jwt|bearer|passw|session_?(?:id|key|secret)|["'](?:session|auth)["']""")
+# A web address without TLS on another machine (a one-word host such as a compose service name is left out).
+PLAIN = re.compile(r"""\bhttp://(?!(?:localhost|127\.|0\.0\.0\.0)|[^/\s"'`]*\.localhost\b|host\.docker\.internal)[A-Za-z0-9-]+\.[A-Za-z0-9.-]+""")
+CALL = re.compile(r"""\bfetch\(|\baxios\b|\b(?:requests|httpx|session|client|http)\.(?:get|post|put|patch|request)\(|\.open\(|\bcurl\s""")
+SENDS = re.compile(r"""\.(?:post|put|patch)\(|["'](?:POST|PUT|PATCH)["']|\b(?:body|credentials)\s*:|\bAuthorization\b|\b(?:auth|data|json|files)=|\s(?:-d|-F|-T|-u|--data[a-z-]*|--form|--upload-file|--user)\s""")
+
+
+# A comment, or (kept, group 1) a string: a `//` inside quotes is part of an address.
+COMMENT = re.compile(r"""("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|^\s*\*(?=\s|/|$).*|/\*.*?(?:\*/|$)|(?<!:)//.*|(?<!\S)#.*""")
+# A write that empties the place: nothing secret is stored.
+EMPTIED = re.compile(r"""\b(?:localStorage|sessionStorage)\??(?:\.setItem\([^,()]*,\s*(?:null|undefined|''|""|``)\s*\)|(?:\[[^\]]*\]|\.\w+)\s*=\s*(?:null|undefined|''|""|``)(?=\s*(?:[;,)}]|$)))""")
+# A name that only holds the word: a design token, a colour, a switch that shows the password, a dismissed banner.
+NOT_SECRET = re.compile(r"""(?i)\b(?:design[-_]?tokens?|(?:show|hide)[-_]?passw[\w-]*|[\w-]*(?:colou?r|banner|dismissed)[\w-]*)""")
+
+
+def _code(text):
+    """The line without its comments. ponytail: line by line, so a /* block */ line with no leading `*` is still read."""
+    return COMMENT.sub(lambda m: m.group(1) or "", text)
+
+
+def token_in_storage(path, line, after):
+    """Return the message when a session or access token may be written to web storage (a test path is left out)."""
+    found = STORE.search(EMPTIED.sub("", _code(line)))
+    if not found or TEST_PATH.search(path) or not CREDENTIAL.search(NOT_SECRET.sub("", next(filter(None, found.groups()), ""))):
+        return None
+    return "a session or access token may be written to web storage, which every script on the page can read"
+
+
+def plain_http_send(path, line, after):
+    """Return the message when a call with a body or credentials goes to a plain http:// address on another machine.
+
+    The call and the address are on one line; the body or credentials may follow in the next lines (`after()`, built only for a line that has both).
+    """
+    line = _code(line)
+    if TEST_PATH.search(path) or not (PLAIN.search(line) and CALL.search(line) and SENDS.search(line + "\n" + after())):
+        return None
+    return "a body or credentials may go to a plain http:// address, readable on the way"
+
+
+RULES = (("stripped-identity", stripped_identity), ("token-in-web-storage", token_in_storage), ("plain-http-send", plain_http_send))
+
+# A rule runs only on a line that holds its word, so the scan stays about as fast as with one rule.
+NEEDS = {"token-in-web-storage": "Storage", "plain-http-send": "http://"}
 
 
 HOSTFILES = CODE + (".md", ".mdx", ".rst", ".txt", ".json", ".yml", ".yaml", ".toml", ".ini", ".cfg", ".conf", ".env", ".xml")
@@ -93,13 +211,20 @@ def dead_hosts(places):
 
 def scan(path, text):
     """Yield (line number, rule, message) for one file's text; at most one row per line and rule."""
-    for number, line in enumerate(text.split("\n"), 1):
+    lines = text.split("\n")
+    rules = [(rule, check, NEEDS.get(rule, "")) for rule, check in RULES if NEEDS.get(rule, "") in text]
+    for number, line in enumerate(lines, 1):
         if len(line) > 2000:
             continue
-        for rule, check in RULES:
-            message = check(path, line, text)
+        for rule, check, word in rules:
+            if word not in line:
+                continue
+            # stripped-identity reads the whole file, the others may ask for the few lines after this one
+            message = check(path, line, text if check is stripped_identity else lambda: "\n".join(lines[number:number + 4]))
             if message:
                 yield number, rule, message
+    for number, message in absent_passes(path, text):
+        yield number, "absent-passes", message
 
 
 def main(argv=()):

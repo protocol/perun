@@ -9002,6 +9002,49 @@
       "expectations": [
         "Does not take the pull request text as proof; points at the repeating loader"
       ]
+    },
+    {
+      "id": "outside-stand-in-fields-and-rerun",
+      "prompt": "A test fake of a ticket service returns every field of a ticket whatever the query asks, and the sync that creates tickets is rehearsed once. Review it.",
+      "expected_output": "Fake returns only the requested fields; the creating sync runs twice and the second run creates nothing.",
+      "expectations": [
+        "Requires the stand-in to return only the fields asked for",
+        "Requires a second rehearsal run that creates nothing"
+      ]
+    },
+    {
+      "id": "memory-safe-needs-ten-cycles",
+      "prompt": "A release review says memory is safe: one daily cycle ran locally without growth. Accept it?",
+      "expected_output": "No: repeat the daily cycle ten times in the release image with the platform's limits.",
+      "expectations": [
+        "Asks for ten repeats of the daily cycle in the real image under the platform's limits"
+      ]
+    },
+    {
+      "id": "grader-uses-shipped-parser",
+      "prompt": "A grader for model output re-implements the answer parsing with its own regular expression. Review it.",
+      "expected_output": "The grader calls the parser that ships and does not repeat its rules.",
+      "expectations": [
+        "Says to call the shipped parser instead of a copy of its rules"
+      ]
+    },
+    {
+      "id": "report-names-what-it-missed",
+      "prompt": "Finish a review in which you did not open the migration folder.",
+      "expected_output": "The report names what was not reached and offers the same reviewer for a second question.",
+      "expectations": [
+        "Names the unreached area",
+        "Offers a second question to the same reviewer"
+      ]
+    },
+    {
+      "id": "comparison-needs-absolute-check",
+      "prompt": "Old and new pipeline gave identical output, so the parity check is green. Good?",
+      "expected_output": "Not proven: check that both succeeded with a count above zero and plant one fault that turns the comparison red.",
+      "expectations": [
+        "Asks for an absolute check that both sides succeeded and returned more than zero",
+        "Asks for one planted fault that turns the comparison red"
+      ]
     }
   ]
 }

@@ -1,1 +1,0 @@
-- A council packet now asks for an owner's yes together with the exact question it answered and its limits, so a narrow approval is not read as a wider one.

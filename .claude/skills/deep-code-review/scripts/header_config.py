@@ -8,7 +8,7 @@ any vercel.json, netlify.toml or _headers file, or a .conf file with `server {` 
 "header-config: no supported web app found" on stderr, unless a package.json, a .conf file or a directory could not be read: the unread input may be the
 web app, so it prints those not-checked rows and "header-config: web app detection incomplete; N path(s) not read" (N = those rows) instead.
 Otherwise it looks, case-insensitively, for content-security-policy, x-content-type-options, referrer-policy, x-frame-options and strict-transport-security
-in JS/TS files (a quoted name in code, comments ignored), vercel.json, netlify.toml, _headers and nginx .conf files. In JS/TS a quoted name that is only
+in JS/TS files (a quoted name in code, comments ignored; the headers not found share one row that lists them, one row each under REVIEW_ROW_KEY=1), vercel.json, netlify.toml, _headers and nginx .conf files. In JS/TS a quoted name that is only
 read or removed does not count: the first argument of .get(, .has(, .delete(, .getHeader(, .hasHeader( or .removeHeader(, or a subscript key such as
 headers["x-frame-options"] with no assignment after it. Other mentions still count: an object key, .set(, .append(, setHeader(, a one- or two-argument
 header() call, a comparison, a list of two or more names.
@@ -173,7 +173,9 @@ def main(argv):
     if web:
         want = () if middleware else SECURITY_HEADERS + (() if framed else ("x-frame-options",))
         missing = [h for h in want if h not in seen]
-        rows += [(".", 0, "header-not-found", NOT_FOUND % h) for h in missing]
+        # a repeated audit (REVIEW_ROW_KEY=1) keys a finding by its text: one row per header there, so old state files still match
+        names = missing if os.environ.get("REVIEW_ROW_KEY") == "1" or not missing else [", ".join(sorted(missing))]
+        rows += [(".", 0, "header-not-found", NOT_FOUND % n) for n in names]
         note = "web app found; %d not found in repo config; silence is not proof headers are served" % len(missing)
     elif blind:
         rows, note = blind, "web app detection incomplete; %d path(s) not read" % len(blind)

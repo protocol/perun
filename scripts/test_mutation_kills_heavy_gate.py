@@ -12,6 +12,7 @@ import heavy_gate as hg  # noqa: E402
 import perun_policy as pp  # noqa: E402
 
 PAT = hg.DEFAULT_PATTERNS
+os.environ["PERUN_GATE_PS"] = os.devnull  # an empty, readable process list: the exact messages below do not depend on the host's ps
 HEAVY = [
     "pytest", "pytest -q", "pytest tests/", "pytest -k foo", "pytest a.py b.py c.py", "pytest --ignore x a.py", "python -m pytest", "python3 -m pytest tests",
     "python3.11 -m pytest", "uv run pytest", "uv run --with x pytest", "poetry run pytest", "pipx run pytest", "command pytest", "cd x && pytest", "ls; pytest", "ls | pytest",

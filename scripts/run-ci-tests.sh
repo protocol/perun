@@ -31,6 +31,8 @@
 #   edit, one it created is removed; one edited since the rebuild is kept, with a note; any other file is never touched), also on an early
 #   exit or a TERM/INT (deferred until the rebuild ends, so it cannot write after the restore).
 #   Selection, privacy and the receipt's tree hash use the tree as it was before the rebuild. No regen-unlanded.sh or no tree hash: no rebuild.
+#   When it did not run every registered scripts/ci-tests.d entry, it says how many it left out and writes their names to
+#   perun-left-out.txt in the git folder (the last line, or just above the red tests).
 # --list-affected [BASE]: the dry form of --affected: prints "affected: N of M tests" and one "selected: <suite>" line per suite it would run,
 #   then exits 0 without the privacy/trigger gates, any suite or any receipt (lkg.py affected-check re-derives the selection with it).
 set -uo pipefail
@@ -268,6 +270,17 @@ if [ "$affected" -eq 1 ]; then  # a partial run proves nothing about HEAD: a rec
     python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lkg; sys.exit(lkg.record_affected_cli(sys.argv[2:]))' .claude/skills/agentic-delivery/scripts "$base" "$tree" ${res[@]+"${res[@]}"} || echo "run-ci-tests: affected receipt not recorded (ignored)" >&2
   else echo "run-ci-tests: affected receipt not recorded (the suites changed the working tree, or it could not be hashed)" >&2; fi
   printf '%s' "$left"
+  # how much of the registry this run did not cover: selected but not started ("=-", a red gate) counts as left out
+  list="$(git rev-parse --git-path perun-left-out.txt)" registered=0 missed=0 skipped=
+  for t in $tests; do
+    registered=$((registered + 1))
+    case " ${res[*]-} " in *" $t=-"*) ;; *" $t="*) continue ;; esac
+    missed=$((missed + 1)) skipped="$skipped$t"$'\n'
+  done
+  if [ "$missed" -gt 0 ]; then
+    printf '%s' "$skipped" >"$list" 2>/dev/null || list="not written"
+    echo "run-ci-tests: ran $((registered - missed)) of $registered registered test commands; left out: $missed (no changed file reaches them, or a red gate stopped the run; list: $list)"
+  fi
   printf '%s' "$fail" >&2  # every red test again, as the last lines
   exit "$((${#fail} > 0))"
 fi

@@ -1,1 +1,0 @@
-- The local test runner (`run-ci-tests.sh`) now ends with a `LEFT OUT` line for every case a test skipped, naming the tool it blames and whether that tool is installed on this machine.

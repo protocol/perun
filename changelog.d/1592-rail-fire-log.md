@@ -1,1 +1,0 @@
-- Guards now note the day they last fired (one line per guard in `~/.cache/perun/rail-fire.log`: a date and the guard name, nothing else). `python3 rail_log.py` lists the blocking guards that have not fired for 60 days, so stale ones can be retired. Set `PERUN_RAIL_LOG=off` to turn it off.
