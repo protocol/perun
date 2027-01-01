@@ -21,7 +21,7 @@ SCRIPTS = ROOT / "scripts"
 RUNNER = SCRIPTS / "semgrep-live-tests.sh"
 MARK = "# semgrep-live-test"
 FLOOR = 35  # number of live tests today; raise it with a new one, never lower it
-CALLS = re.compile(r"""which\(\s*['"](?:semgrep|opengrep)['"]|\bsemgrep_hits\b|\[\s*['"](?:semgrep|opengrep)['"]\s*,"""
+CALLS = re.compile(r"""which\(\s*['"](?:semgrep|opengrep)['"]|\bsemgrep_hits\b|(?<![\w\])])\[\s*['"](?:semgrep|opengrep)['"]\s*,"""
                    r"""|^\s*from test_(?:g1|semgrep)\w* import""", re.M)
 CALLS_SH = re.compile(r"(?:^\s*|\$\(\s*|\b\w+=\S*[ \t]+)(?:semgrep|opengrep) (?:scan |test |-)|command -v (?:semgrep|opengrep)\b", re.M)
 # (suffix, source line, detected)
@@ -33,6 +33,7 @@ SAMPLES = [
     (".py", 'subprocess.run(["bash", "scripts/scan.sh"])', False),
     (".py", 'subprocess.run(["bash", "review_checks.sh"])', False),
     (".py", "subprocess.run([tool, '--config', cfg])", False),
+    (".py", 'self.assertEqual(got["semgrep", "b.js"], row)', False),
     (".sh", "command -v semgrep || exit 0", True),
     (".sh", 'out=$(semgrep --config "$cfg" .)', True),
     (".sh", "X=1 semgrep scan .", True),
