@@ -1,0 +1,2 @@
+### Added
+- With the operating layer, Perun now asks for a short summary when a session is compacted (12,000 characters; set `compact_summary_max` in your policy, 0 turns it off). It is a request, not a hard limit, and whether summaries get shorter is not measured yet. It does not add its request when you give your own words after `/compact`; `auto_compact: off` turns it off. An older Perun reading the same policy file refuses the new key, so set it only when every copy is at least this version.

@@ -2245,3 +2245,9 @@ IDs, names and the mapped or referenced CWEs the coverage table cites as "via CW
 | trufflehog: license file and README | https://github.com/trufflesecurity/trufflehog/blob/HEAD/LICENSE | License: AGPL-3.0. README read for install and offline notes. |
 | tsc: license file and README | https://github.com/microsoft/TypeScript/blob/HEAD/LICENSE.txt | License: Apache-2.0. README read for install and offline notes. |
 | zizmor: license file and README | https://github.com/zizmorcore/zizmor/blob/HEAD/LICENSE | License: MIT. README read for install and offline notes. |
+
+## Verified by direct fetch (2027-01-01): compaction hooks and the summary
+
+| Source | URL | What it supports |
+|---|---|---|
+| Claude Code, Hooks reference | https://code.claude.com/docs/en/hooks.md | Page text read. PreCompact stdout on exit 0 is used as instructions for the compaction summary (`handoff_inject.py --compact`). |
