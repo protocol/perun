@@ -612,6 +612,11 @@ def check(data):
         notes.append("background_guard: this lane's handback says it is waiting on background work; it must wait in its own turn (lane_guard.py wait) and hand back the result.")
     if notes:  # one JSON line however many findings
         _SENT.append(1)
+        try:  # record that the rail fired; this never changes the verdict
+            import rail_log
+            rail_log.fired("handback_cap", "said")
+        except Exception:
+            pass
         print(json.dumps({"systemMessage": " ".join(notes)}))
     chars, lines, too_long = _shape(msg)  # fields-only and the 400/8 target never block: audit() logs them
     no_status = _require_status() and not STATUS_RE.search(msg)
@@ -901,6 +906,11 @@ def main():
         row = audit(data)
         limit = int(os.environ.get("HANDBACK_NARR_NUDGE", "100"))  # estimated tokens of between-call prose; 0 turns the nudge off
         if row and limit and not row["exempt"] and row["narr_tok"] >= limit and not _SENT:
+            try:  # record that the rail fired; this never changes the verdict
+                import rail_log
+                rail_log.fired("handback_cap", "said")
+            except Exception:
+                pass
             print(json.dumps({"systemMessage": f"narration: lane {row['agent_id']} wrote ~{row['narr_tok']} tokens of prose "
                               f"between {row['calls']} tool calls ({row['narr_rate']}/call). Rule: tool calls only, no narration. "
                               "Measured after the fact, not prevented."}))

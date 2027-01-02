@@ -3,6 +3,67 @@
 All notable changes to this repository are documented here. Format loosely
 follows Keep a Changelog; versioning follows Semantic Versioning.
 
+## [1.705.0] — 2027-01-01
+
+- The message check now warns when a one-line command meant to be pasted is longer than 80 characters, because a copy can lose its end, and suggests a short script file.
+
+- The repository now refuses a test or data file that lists, under a known-gap mark, what one of its own guards still lets through.
+
+- Reviews of apps that hold people's data now ask four things no scanner answers: what stays after a delete, which other route reaches a forbidden state, which view hides less, and whether a late answer overwrites a newer state.
+- Review reports and status messages now say what each count was counted out of and what was left out.
+
+- A reviewer can now check a "this change only moves code" claim for Python: `moved_code.py BASE HEAD` names what moved unchanged, changed, appeared or disappeared, and says "not checked" for other languages.
+
+- A check the agent sandbox blocks can now be handed to you. List it in `.perun/checks.json`, for example:
+
+      {
+        "browser": ["npx", "playwright", "test"]
+      }
+
+  Switch it on once with `python3 .claude/skills/agentic-delivery/scripts/check_runner.py allow`, then run the one line the agent gives you in your own terminal. It shows the command first, and the agent reads the result back only for the same commit. The command runs with your full rights. Without the agent sandbox a receipt proves nothing. Off until you switch it on.
+
+- A review now points out a call that sends a key in a custom header and says nothing about redirects: a redirect to another host keeps that header. It is a lead to check (rule `keyed-redirect`).
+
+- You can now see which guards are noisy and which never fire: `python3 .claude/skills/agentic-delivery/scripts/rail_log.py` lists, per guard, how often it stopped something and how often it only said something in the last 30 days, then the guards that stayed quiet. Each time a guard speaks it adds one line with the day, the guard's name and "stopped" or "said", and a hash of the project folder (never a command, path or text) to `~/.cache/perun/rail-count.log`, beside `rail-fire.log`; the file stays under 2,000 lines and nothing leaves your computer. Set `PERUN_RAIL_LOG=off` to switch both files off. A guard that never fires is not for that reason alone one to remove.
+
+- A review now points out a value put into a `mailto:` link as it is: a `?` or `&` in it adds a subject, a copy or a body. It is a lead to check (rule `mailto-unencoded`).
+
+- A review now points out `value in SOME_CONSTANT` used to allow a value: it is also true for `toString` and `constructor`. It is a lead to check (rule `in-allow-list`).
+
+- The cost advice names the steps that may use the top model tier, leaves planning turns out of its top-tier note and saving estimate, and says that a model you chose yourself stays.
+
+- A full review now reports some regular expressions in server-side JavaScript and TypeScript that take exponential or cubic time. Each one is measured in `node` under a hard time limit before it is listed, and a row says who sends the text when the file shows it; no row is no proof. Files over 300 KB or with a line over 5,000 characters, and files left after 30 seconds, are not read; they are counted and the first three are named (files over 1 MB are only counted). Where your ESLint setup uses `eslint-plugin-regexp`, its super-linear rules are listed too if you set `REVIEW_TEST_CMD`.
+
+- After a fix you can ask about one finding by its fingerprint: `audit_sweep.py --local REPO --recheck REPORT.json --fp FINGERPRINT` (or a file of fingerprints, such as the sweep output). The answer is "still there" with the new line, "moved to" another file (also after a rename or delete), "gone", or "could not run" (was "cannot tell"). The exit code is 0 only when all are gone, 1 when any is still there or moved, and 3 when a tool could not run.
+
+- bandit B608 (SQL text put together from strings) that ruff S608 does not report at the same line is now a lead instead of a finding. The row is still listed, and without ruff it stays a finding. Two real shapes become leads too: SQL over several lines joined with `+`, and a value set by `replace()`. A row with `values(` in the ten lines from its own on stays a finding.
+
+- Semgrep's Flask rule for make_response() with unknown content is now a lead instead of a finding. The row is still listed.
+
+- The public benchmark script writes no page and no numbers when Semgrep, or another analyzer the corpus needs, did not run in full, and names it.
+
+- A weak hash found by bandit (B324) or ruff (S324) is now reported as CWE-328 (weak hash), not CWE-327. A weak hash row from Semgrep alone keeps CWE-327, and weak ciphers stay CWE-327.
+
+- In a plugin install, a review with counted severities is now recorded on your computer (numbers, times and hashes only), and the weekly card (`/perun:perun`) shows the recorded reviews and guard counts of the project. `PERUN_VALUE_LINE=off` switches it off. A one-line summary after each review (findings, checks not run, and for this turn the time and `k tokens (cache reads count a tenth)`) is off: it has not been tried in a live session. `PERUN_VALUE_LINE=on` switches it on. Every `/perun:review` reply (`/review` in a script install) now ends with a `Counts:` line.
+
+- The installed `delivery-lane` file now says in one line how to allow one connected service; the list to copy is in the file itself. An existing lane file is not changed (#2797).
+
+- A check that could not run (a tool is missing, the disk is full, a train lock is held) now says "COULD NOT RUN" with its own exit code (69 for stages and local tests, 4 for a train that could not take its lock) instead of looking like a failed test.
+
+- `run-ci-tests.sh` with an empty argument (an empty selection) now says "nothing selected, stop" instead of starting the whole suite.
+
+- In delivery work the agent is told to review its own suggested patch like any change, to take a change out after two failed rechecks, and to compare old and new per role when a repair narrows access. The hand-over note separates changes of rules, and "what people will notice" comes from comparing the two versions.
+
+- A lock that another run had taken over as stale is no longer removed by the run that held it before.
+
+- When the hand-back check accepts a "tests passed" claim, it now names the result file it read.
+
+- Python: request data in an lxml, elementpath or ElementTree XPath expression is now reported. It stays silent, though unsafe, for example where `'` is refused but the value stands between `"`, at an unquoted position, and for a value extended after the check. The three request sources added with it also reach the `eval` and deserialize rules, so `eval(request.query_string)`, `eval` of a value from `request.args.keys()` and `pickle.loads(request.query_string)` are new, right findings.
+
+- The A/B readout check now fails when neither arm recorded a single conversion: nothing was measured, or both runs failed the same way.
+
+**Test on hidden cases: not run for this version.** Results so far: [Does it work?](https://github.com/protocol/perun/blob/v1.705.0/README.md#does-it-work)
+
 ## [1.704.0] — 2027-01-01
 
 - The check before a push (`run-ci-tests.sh --affected`) now ends by saying how many registered test commands it ran and how many it left out, with their names in a file in the git folder.

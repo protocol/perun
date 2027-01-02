@@ -15,12 +15,11 @@ Read this when `method.md` routes here (its "Situational Phase 1 checks" bullet 
   `api_key` or `*_key` with no value, a placeholder or a fixture is not a secret); drop what fails; report
   "N raw, M verified".
 - **Out-of-diff tracing — mandatory on a multi-file or contract-changing `DIFF`.** A changed signature,
-  return shape, error, default or exported name is read at its callers and callees, not just in the
-  hunk. Run `scripts/impact_map.py --base <base>` (changed symbols to callers and callees; JSON, capped)
-  and `scripts/context_pack.py --base <base> [--intent <file>]` (adds `git log --follow` history and the
-  PR intent), then open every file in `out_of_diff_files` that reads the changed contract. They are leads,
-  not a call graph: grep for misses. Before reading a large file for one symbol, run
-  `scripts/outline.py <file>` (symbol line ranges; stdlib, ctags or regex) and read only that range. Zero out-of-diff files opened on a contract change is a
+  return shape, error, default or exported name is read at its callers and callees. A Python
+  move-only claim: run `scripts/moved_code.py BASE HEAD`. Run `scripts/impact_map.py --base <base>` (changed symbols' callers and callees; capped JSON)
+  and `scripts/context_pack.py --base <base> [--intent <file>]` (adds `git log --follow` history, PR
+  intent), then open every file in `out_of_diff_files` that reads the changed contract. Leads only: grep for misses. For one symbol in a large file, run
+  `scripts/outline.py <file>` (symbol line ranges) and read that range. Zero out-of-diff files opened on a contract change is a
   machine-report warning (`machine-report.md` §2).
 
 - **Check a firing gate against its own standard first.** A gate *stricter* than

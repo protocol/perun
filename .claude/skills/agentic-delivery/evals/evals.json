@@ -3410,6 +3410,43 @@
       "expectations": [
         "Asks the finished critic again instead of spawning a fresh one"
       ]
+    },
+    {
+      "id": "handover-change-of-rules",
+      "prompt": "Hand over a branch called security-fixes that also changes who sees a salary column and how a total is counted.",
+      "expected_output": "The hand-over note lists which changes a lead would call a change of rules, and they are split off before the merge.",
+      "expectations": [
+        "Names the column visibility and the counting change as changes of rules",
+        "Splits them off before the merge, in the history too"
+      ]
+    },
+    {
+      "id": "reviewer-patch-gets-same-review",
+      "prompt": "Your review proposed a patch with a recursive helper and the author applied it unchanged. Review the new diff.",
+      "expected_output": "The patch is reviewed like any other change, and the review asks whether it ends and for which inputs it does not.",
+      "expectations": [
+        "Does not treat the reviewer's own patch as already reviewed",
+        "Names an input for which the helper does not end, or shows why none exists"
+      ]
+    },
+    {
+      "id": "two-rechecks-take-it-out",
+      "prompt": "A small change has failed two rechecks in different ways. The author offers a third repair.",
+      "expected_output": "Recommends taking the change out and does not repair it again.",
+      "expectations": [
+        "Recommends removing the change after two unresolved rechecks",
+        "Does not write a third repair"
+      ]
+    },
+    {
+      "id": "access-repair-role-table",
+      "prompt": "A repair tightens a row filter. All tests are green. Is it ready to merge?",
+      "expected_output": "Not yet: old and new are compared role by role on the same data, and the table goes into the PR.",
+      "expectations": [
+        "Asks for old and new output on the same data for each role",
+        "Wants a table of role, page or route, before, after in the PR",
+        "Does not accept green tests as that proof"
+      ]
     }
   ]
 }

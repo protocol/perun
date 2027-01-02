@@ -2,6 +2,7 @@
 # run-ci-tests.sh — local full ci-tests suite (every scripts/ci-tests.d/*.sh, as the CI "Per-PR tests" step runs them).
 # Also runs the privacy gate and the trigger lint (CI's "Prose lessons carry a mechanism") before the tests.
 # A red test does not stop the run: it is reported at once, the rest still run, and the last lines name every red one.
+# A test that could not run (exit 126/127, or no space left on device) is listed as COULD NOT RUN; exit 69 when no test failed otherwise.
 # Exit 0 only when all pass; then records the last-known-good pointer (lkg.py record, HEAD). A failure records nothing.
 # PERUN_TEST_TIMEOUT_S: wall-clock seconds each test may run (default 900; a missing, non-numeric or non-positive value means 900). A test past it
 #   is killed and fails with "run-ci-tests: FAIL <test> (timed out after <secs>s)", like any other failure (a receipt records its rc, 142).
@@ -41,7 +42,7 @@ affected=0 list=0 base="${RUN_CI_BASE:-}" arg=
 case "${1:-}" in
   --affected) affected=1; arg="${2:-}" ;;
   --list-affected) affected=1 list=1; arg="${2:-}" ;;
-  "") ;;
+  "") [ "$#" -eq 0 ] || { echo "run-ci-tests: nothing selected, stop: an empty argument is not a request for the whole suite" >&2; exit 2; } ;;
   *) echo "usage: run-ci-tests.sh [--affected [BASE] | --list-affected [BASE]]" >&2; exit 2 ;;
 esac
 [ "$affected" -eq 1 ] || [ -n "$base" ] || base="$(git merge-base HEAD origin/main 2>/dev/null)"
@@ -221,7 +222,7 @@ bound=(perl -e '$s = shift; $p = fork // exit 127;
   $SIG{ALRM} = sub { k(); exit 142 }; alarm $s; waitpid $p, 0; $r = $?; kill "KILL", -$p;
   exit(($r & 127) ? 128 + ($r & 127) : $r >> 8)' "$secs")
 # Many tests never remove their temporary folders: they all get one folder made here, removed when the run ends.
-own="$(mktemp -d "${TMPDIR:-/tmp}/run-ci-tests-tmp.XXXXXX")" && [ -n "$own" ] || { echo "run-ci-tests: FAIL mktemp" >&2; exit 1; }
+own="$(mktemp -d "${TMPDIR:-/tmp}/run-ci-tests-tmp.XXXXXX")" && [ -n "$own" ] || { echo "run-ci-tests: COULD NOT RUN: mktemp failed (disk full?)" >&2; exit 69; }
 trap '[ "$affected" -eq 0 ] || { unregen; rm -f "$chg" "$tsv"; }; rm -rf "$own"' EXIT
 # A test that starts itself again without end must hit a process limit of its own, not the user's: soft limit = the user's processes
 # when that test starts (threads on Linux, which counts them) + 800 (PERUN_TEST_NPROC_EXTRA), only ever lowering the present one. Root is exempt on Linux.
@@ -229,7 +230,7 @@ extra="${PERUN_TEST_NPROC_EXTRA:-}"
 case "$extra" in ''|*[!0-9]*|??????*) extra=800 ;; *) extra=$((10#$extra)) ;; esac
 threads=; [ "$(uname -s)" != Linux ] || threads=-L
 export PERUN_RAIL_LOG=off  # a test that trips a guard is not a fire: it must not make a dead guard look alive (rail_log.py)
-i=0 fail= told= gated=0 left=
+i=0 fail= told= gated=0 left= red=
 [ "$affected" -eq 0 ] || gated="$(echo $al | wc -w)"  # the whole-tree gates lead $sel
 for t in $sel; do
   [ -z "$fail" ] || [ "$i" -ne "$gated" ] || break  # a red gate: every gate ran, no suite starts
@@ -261,7 +262,11 @@ for t in $sel; do
   done < <(grep -aE '^SKIP($|[^A-Za-z])|installed.*: SKIP ' "$own/.out")
   [ "$affected" -eq 0 ] || res[$i]="$t=$r"
   i=$((i + 1))
-  [ "$r" -eq 0 ] || { line="run-ci-tests: FAIL $t$([ "$r" -ne 142 ] || echo " (timed out after ${secs}s)")${lim:+ (process limit $lim, PERUN_TEST_NPROC_EXTRA)}"; echo "$line" >&2; fail="$fail$line"$'\n'; }
+  [ "$r" -eq 0 ] || { what=FAIL why=
+    case "$r" in 126|127) what="COULD NOT RUN" why=" (a command is missing or not executable)" ;; esac
+    ! grep -q 'No space left on device' "$own/.out" || what="COULD NOT RUN" why=" (no space left on device)"
+    [ "$what" != FAIL ] || red=1
+    line="run-ci-tests: $what $t$why$([ "$r" -ne 142 ] || echo " (timed out after ${secs}s)")${lim:+ (process limit $lim, PERUN_TEST_NPROC_EXTRA)}"; echo "$line" >&2; fail="$fail$line"$'\n'; }
 done
 if [ "$affected" -eq 1 ]; then  # a partial run proves nothing about HEAD: a receipt for the tree, never the last-known-good pointer
   unregen  # the receipt keys on the pre-rebuild tree
@@ -282,9 +287,10 @@ if [ "$affected" -eq 1 ]; then  # a partial run proves nothing about HEAD: a rec
     echo "run-ci-tests: ran $((registered - missed)) of $registered registered test commands; left out: $missed (no changed file reaches them, or a red gate stopped the run; list: $list)"
   fi
   printf '%s' "$fail" >&2  # every red test again, as the last lines
-  exit "$((${#fail} > 0))"
+  [ -z "$fail" ] || exit "${red:-69}"
+  exit 0
 fi
 printf '%s' "$left"
-[ -z "$fail" ] || { printf '%s' "$fail" >&2; exit 1; }
+[ -z "$fail" ] || { printf '%s' "$fail" >&2; [ -n "$red" ] || exit 69; exit 1; }
 python3 .claude/skills/agentic-delivery/scripts/lkg.py record >/dev/null || echo "run-ci-tests: lkg record failed (ignored)" >&2
 python3 .claude/skills/agentic-delivery/scripts/lkg.py verdict "$(python3 .claude/skills/agentic-delivery/scripts/lkg.py path)" >/dev/null || echo "run-ci-tests: lkg receipt does not verify against HEAD (ignored)" >&2

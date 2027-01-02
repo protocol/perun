@@ -23,6 +23,8 @@ ROWS = [
     row(7, "semgrep", "xss", 79), row(8, "semgrep", "xss", 79), row(8, "semgrep", "xss", 79),
     row(2, "ruff-security", "S608"),  # no CWE of its own: bandit's B608
     row(3, "bandit", "B101", 703),  # another class: T3 stays missed
+    {**row(3, "bandit", "B608", 89), "message": "lead: made up [CWE-89, HIGH]"},  # a lead: T3 stays missed, counted apart
+    {**row(1, "semgrep", "xss", 89), "message": "lead: made up [CWE-89, HIGH]"},  # T1 has a finding too: not lead-only
     {"file": "helpers/a.py", "line": 1, "tool": "bandit", "rule": "B101", "message": "m", "text": "m"},
     {"file": "", "line": 0, "tool": "not-checked", "rule": "codeql", "message": f"codeql not run, see {Path.home()}/x and BenchmarkTest00001", "text": "m"},
 ]
@@ -65,6 +67,7 @@ def main():
         r = {k: (v["right"], v["wrong"], v["missed"]) for k, v in n["per_rule"].items()}
         assert r == {"bandit:B608": (2, 1, 1), "bandit:B703": (1, 0, 1), "ruff-security:S608": (1, 0, 2),
                      "semgrep:sql": (1, 0, 2), "semgrep:xss": (1, 2, 1)}, r
+        assert n["lead_only"] == {"right": 1, "wrong": 0}, n["lead_only"]
         assert n["other_class_cases_per_rule"] == {"bandit:B101": 1}, n["other_class_cases_per_rule"]
         assert n["rows_outside_test_cases"] == 1 and n["not_checked"] == ["codeql not run, see ~/x and <case>"], n
         page = (t / "pages/tiny.md").read_text()
@@ -76,6 +79,16 @@ def main():
         (t / "b/result.json").write_text(json.dumps(other))
         with contextlib.redirect_stdout(out):
             assert pb.main(["check", str(t / "a"), str(t / "b")]) == 1
+        for ran, gone in (("bandit", "semgrep"), ("semgrep(errors), bandit", "semgrep"), ("semgrep(bundled-only)", "semgrep")):
+            meta = json.loads((t / "a/meta.json").read_text())
+            (t / "a/meta.json").write_text(json.dumps({**meta, "analyzers_ran": ran}))
+            try:
+                pb.main(["score", "tiny", "--dir", str(corpus), "--out", str(t / "a"), "--pages", str(t / "none")])
+            except SystemExit as e:
+                assert f"nothing written: {gone} did not run" in str(e), e
+            else:
+                raise AssertionError(f"scored with {ran}")
+            assert not (t / "none").exists()
         (corpus / "extra.py").write_text("pass\n")  # a changed corpus is refused
         try:
             pb.main(["score", "tiny", "--dir", str(corpus), "--out", str(t / "a")])

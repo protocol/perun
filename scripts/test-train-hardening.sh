@@ -44,11 +44,11 @@ out=$(VERIFY_CMD="$RED" UNION_DIRS="$R" LOG_DIR="$WORK" bash "$SC/train_land.sh"
 LOCK="$R/.git/train-land.lock"; sleep 300 & P=$!
 mkdir "$LOCK"; echo "$P" >"$LOCK/pid"
 out=$(VERIFY_CMD="$RED" UNION_DIRS="$R" LOG_DIR="$WORK" bash "$SC/train_land.sh" t2 1 2 2>&1); rc=$?
-[ $rc -eq 1 ] && grep -q "lock held by pid $P" <<<"$out" && [ -d "$LOCK" ]; ok $? "train_land: a live lock holder refuses a second train and keeps the lock"
+[ $rc -eq 4 ] && grep -q "lock held by pid $P" <<<"$out" && [ -d "$LOCK" ]; ok $? "train_land: a live lock holder refuses a second train and keeps the lock"
 kill "$P" 2>/dev/null; wait "$P" 2>/dev/null
 echo 1 >"$LOCK/ts"  # old record: a pid-only lock counts as young (owner may be mid-write)
 out=$(VERIFY_CMD="$RED" UNION_DIRS="$R" LOG_DIR="$WORK" bash "$SC/train_land.sh" t3 1 2 2>&1); rc=$?
-[ $rc -eq 1 ] && grep -q "STALE-LOCK" <<<"$out" && [ -d "$LOCK" ]; ok $? "train_land: a dead holder's lock is reported with a clear command, never auto-reclaimed"
+[ $rc -eq 4 ] && grep -q "STALE-LOCK" <<<"$out" && [ -d "$LOCK" ]; ok $? "train_land: a dead holder's lock is reported with a clear command, never auto-reclaimed"
 rm -f "$LOCK/pid" "$LOCK/ts"; rmdir "$LOCK"
 out=$(VERIFY_CMD="$RED" UNION_DIRS="$R" LOG_DIR="$WORK" bash "$SC/train_land.sh" t4 1 2 2>&1); rc=$?
 [ $rc -eq 3 ] && [ ! -e "$LOCK" ]; ok $? "train_land: after the hand clear the lock is taken and released on exit"

@@ -138,6 +138,8 @@ rows of two pages can be compared only when both print the same Perun version an
 
 Scanners are optional: in your project folder, `bash .claude/skills/deep-code-review/scripts/provision_tools.sh --print` prints one line that installs the missing ones, and you run it yourself. On Linux x86_64 without Homebrew it installs gitleaks, trufflehog, semgrep, trivy, osv-scanner, bandit and ruff; the list above the line names the rest.
 
+In a plugin install each review is recorded on your computer for the weekly card (`/perun:perun`). `PERUN_VALUE_LINE=off` (for example under `env` in `.claude/settings.json`) switches the record off; `PERUN_VALUE_LINE=on` also prints one line after each review.
+
 ### Write down your priorities (optional)
 
 Put a `PRIORITIES.md` in the project folder: best first, `Not now` last, `#N` is

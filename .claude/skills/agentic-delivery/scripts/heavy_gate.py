@@ -437,6 +437,11 @@ def main() -> int:
             return 0
         gate = "gate running" in reason  # the exclusive train lease is never bypassed
         if not gate and _bypass(cmd, str(data.get("cwd") or ""), deny=False):
+            try:  # record that the rail fired; this never changes the verdict
+                import rail_log
+                rail_log.fired("heavy_gate", "said")
+            except Exception:
+                pass
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext":
                   f"WARN: machine busy ({reason}) but this command was denied {MAX_DENIES} times in 30 min; "
                   "allowing it per the retry-3-then-proceed rule. Say so in your report."}}))

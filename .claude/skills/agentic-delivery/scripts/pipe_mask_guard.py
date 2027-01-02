@@ -166,6 +166,11 @@ def main():
     if g is None or SAFE.search(cmd):
         return 0
     msg = MSG + (GH_MSG if re.search(GHWRITE, g) else "")
+    try:  # record that the rail fired; this never changes the verdict
+        import rail_log
+        rail_log.fired("pipe_mask_guard", "stopped" if os.environ.get("PIPE_MASK_MODE") == "block" else "said")
+    except Exception:
+        pass
     if os.environ.get("PIPE_MASK_MODE") == "block":
         print(msg, file=sys.stderr)
         return 2

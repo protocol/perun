@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests: audit_sweep --recheck. A stored report row is checked again by (tool, rule, file) counts, never by line number: "gone" needs zero,
 the file still committed in place and proof that the tool ran; a renamed file, a tool that did not run, a gap row or a failed run is
-"cannot tell". The scan is faked (AUDIT_SWEEP_CHECKS); the last case runs the shipped review_checks.sh with --only."""
+"could not run" (exit 3). The scan is faked (AUDIT_SWEEP_CHECKS); the last case runs the shipped review_checks.sh with --only."""
 import json, os, subprocess, sys, tempfile
 
 D = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".claude", "skills", "deep-code-review", "scripts")
@@ -60,20 +60,20 @@ def main():
         check("--only bandit" in flags and "--full" in flags, f"only the finding's tool, whole tree: {flags}")
         check("noise=." in flags, f"no fixtures/ skip on a re-check: {flags}")
         rc, out, _ = recheck(t, p, [row(3, tool="trivy")], [], ran="trivy, trivy(secret-only)")
-        check(rc == 1 and "cannot tell: only a partial run: trivy(secret-only)" in out, f"partial run: {rc} {out}")
+        check(rc == 3 and "could not run: only a partial run: trivy(secret-only)" in out, f"partial run: {rc} {out}")
         rc, out, _ = recheck(t, p, [dict(row(3, tool="route-auth"), new=True)], [], ran="route-auth")
-        check(rc == 1 and "cannot tell: a route-auth row" in out, f"diff-review route rows: {rc} {out}")
+        check(rc == 3 and "could not run: a route-auth row" in out, f"diff-review route rows: {rc} {out}")
         rc, out, _ = recheck(t, p, two, [])
         check(rc == 0 and "2 before, 0 now: gone" in out, f"all fixed: {rc} {out}")
         rc, out, _ = recheck(t, p, two, [], ran="semgrep")
-        check(rc == 1 and "cannot tell: bandit did not run" in out, f"tool did not run: {rc} {out}")
+        check(rc == 3 and "could not run: bandit did not run" in out, f"tool did not run: {rc} {out}")
         gap = {"file": "", "line": 0, "rule": "not-checked", "message": "timeout 600s", "text": "not-checked: timeout 600s", "tool": "bandit"}
         rc, out, _ = recheck(t, p, two, [gap])
-        check(rc == 1 and "cannot tell: timeout 600s" in out and "gone" not in out, f"cut off: {rc} {out}")
+        check(rc == 3 and "could not run: timeout 600s" in out and "gone" not in out, f"cut off: {rc} {out}")
         rc, out, _ = recheck(t, p, two, [], code=1)
-        check(rc == 1 and "cannot tell: scanner exit 1" in out, f"failed run: {rc} {out}")
+        check(rc == 3 and "could not run: scanner exit 1" in out, f"failed run: {rc} {out}")
         rc, out, _ = recheck(t, p, [row(1, message="(showing 3 of 9; REVIEW_FIXTURE_ROWS=all for every row)")], [])
-        check(rc == 1 and "cannot tell" in out, f"summary row: {rc} {out}")
+        check(rc == 3 and "could not run" in out, f"summary row: {rc} {out}")
         rc, out, _ = recheck(t, p, [row(3), row(4, file="gone.py")], [], "bandit", 0, "--file", "app.py")
         check(rc == 0 and "gone.py" not in out, f"--file selects one finding: {rc} {out}")
         rc, out, _ = recheck(t, p, two, [], "bandit", 0, "--rule", "B999")
@@ -85,26 +85,26 @@ def main():
             if "nosec" in text:
                 commit(p)
             rc, out, _ = recheck(t, p, two, [])
-            check(rc == 1 and f"cannot tell: " in out and want in out and "gone" not in out, f"{want}: {rc} {out}")
+            check(rc == 3 and f"could not run: " in out and want in out and "gone" not in out, f"{want}: {rc} {out}")
         with open(app, "w") as fh:
             fh.write("x = 1\n")
         commit(p)
         with open(os.path.join(p, ".bandit"), "w") as fh:
             fh.write("[bandit]\nskips: B602\n")
         rc, out, _ = recheck(t, p, two, [])
-        check(rc == 1 and ".bandit is not committed" in out and "gone" not in out, f"new tool config, uncommitted: {rc} {out}")
+        check(rc == 3 and ".bandit is not committed" in out and "gone" not in out, f"new tool config, uncommitted: {rc} {out}")
         commit(p)
         rc, out, _ = recheck(t, p, two, [])
-        check(rc == 1 and ".bandit changed since the report" in out and "gone" not in out, f"tool config committed after the report: {rc} {out}")
+        check(rc == 3 and ".bandit changed since the report" in out and "gone" not in out, f"tool config committed after the report: {rc} {out}")
         with open(os.path.join(p, "new.py"), "w") as fh:
             fh.write("x = 1\n")
         subprocess.run(["git", "-C", p, "add", "-A"], check=True)
         rc, out, _ = recheck(t, p, [row(1, file="new.py")], [])
-        check(rc == 1 and "cannot tell: new.py" in out, f"never committed, so never scanned: {rc} {out}")
+        check(rc == 3 and "could not run: new.py" in out, f"never committed, so never scanned: {rc} {out}")
         os.rename(os.path.join(p, "app.py"), os.path.join(p, "main.py"))
         subprocess.run(["git", "-C", p, "add", "-A"], check=True)
         rc, out, _ = recheck(t, p, two, [])
-        check(rc == 1 and "cannot tell: app.py" in out, f"renamed file: {rc} {out}")
+        check(rc == 3 and "could not run: app.py" in out, f"renamed file: {rc} {out}")
 
         # the shipped hub: --only runs that one tool and no other
         with open(os.path.join(p, "a.sh"), "w") as fh:

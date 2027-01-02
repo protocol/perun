@@ -79,7 +79,7 @@ rm -f "$WORK/hv/heavy.exclusive"
 # --- (2) one serial push queue: a live holder of the push lock stops the landing, never lands in parallel ---
 PQ="$R/.git/train-push.lock"; mkdir "$PQ"; echo $$ >"$PQ/pid"; date +%s >"$PQ/ts"
 out=$(VERIFY_CMD="bash $WORK/verify.sh \"\$@\"" UNION_DIRS="$R" LOG_DIR="$WORK" BROWSER_CMD=skip PUSH_WAIT_SECS=0 bash "$SC/train_land.sh" t9 1 3 2>&1); rc=$?
-[ $rc -eq 1 ] && grep -q "lock held by pid $$" <<<"$out" && [ ! -s "$WORK/merged.log" ]; ok $? "push queue: a held push lock blocks landing"
+[ $rc -eq 4 ] && grep -q "lock held by pid $$" <<<"$out" && [ ! -s "$WORK/merged.log" ]; ok $? "push queue: a held push lock blocks landing"
 rm -f "$PQ/pid" "$PQ/ts"; rmdir "$PQ"
 
 # --- (3) mkdir lock: atomic; a stale-looking lock is reported with the hand-clear command, never touched; no pgrep/ps ---

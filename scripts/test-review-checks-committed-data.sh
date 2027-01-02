@@ -68,6 +68,9 @@ PATH="$T/bin" bash "$RC" --base base --full 2>"$T/err1" >"$T/out1" || true
 
 PATH="$T/bin" bash "$T/nopd/review_checks.sh" --base base 2>"$T/err2" >"$T/out2" || true
 jq -e '[.[] | select(.tool=="committed-data")] | length == 1 and .[0].rule=="not-checked" and .[0].file=="" and (.[0].message|contains("committed_personal_data.py missing"))' "$T/out2" >/dev/null && ok "script missing gives one not-checked row" || bad "missing-script row"
+mkdir "$T/norg"; cp "$(dirname "$RC")"/*.* "$T/norg/"; mv "$T/norg/row_grade.py" "$T/norg/row_grade.gone"  # a half updated installation
+PATH="$T/bin" bash "$T/norg/review_checks.sh" --base base 2>"$T/err3" >"$T/out3" || true
+[ "$(rows "$T/out3")" = "$(rows "$T/out")" ] && grep -q 'not run: row-grade' "$T/err3" && ok "without row_grade.py every row stays and one line says so" || bad "row_grade.py missing: $(rows "$T/out3")"
 grep -q 'not run: committed-data' "$T/err2" && ! grep -Eq 'analyzers ran:.* committed-data' "$T/err2" && ok "missing script reported on stderr, not listed as ran" || bad "missing-script stderr"
 
 [ "$fail" = 0 ]

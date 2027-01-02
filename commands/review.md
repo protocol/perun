@@ -16,3 +16,5 @@ skill and follow its method, report template and definition of done.
 
 Model: the normal review is one pass on the efficient model (Sonnet). With `--high-stakes`, run the same single pass on
 Opus; do not add a second pass. This stays allowed when `tokens=efficient`, because the change is explicitly high-stakes.
+
+End the reply with one last line, numbers filled in: `Counts: Critical N · High N · Medium N · Low N`.

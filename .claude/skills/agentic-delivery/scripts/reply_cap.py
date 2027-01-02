@@ -125,6 +125,11 @@ def main():
     except Exception:
         return 0
     if msg:
+        try:  # record that the rail fired; this never changes the verdict
+            import rail_log
+            rail_log.fired("reply_cap", "stopped" if code == 2 else "said")
+        except Exception:
+            pass
         print(msg, file=sys.stderr)
     return code
 

@@ -6,7 +6,8 @@ Purpose: about half of agentic whole-app audits skip the template in references/
 report_contract_lint.py check, and hand-write a free-form table that loses findings. Prose did not fix it, so this
 hook runs the same lint on the final message and, on violations, asks the model to redo the report.
 Usage: `--mark` reads PostToolUse JSON and creates $TMPDIR/perun-audit-mode-<session_id> when the mode file was Read (Bash does not count) (fallback for runs whose transcript file is never written); otherwise stdin is the Claude Code Stop hook JSON (last_assistant_message, transcript_path, cwd, stop_hook_active).
-Output: nothing (allow the stop), or `{"decision":"block","reason":...}` on stdout; always exit 0.
+When the stop is allowed, value_line.line() may add `{"systemMessage": ...}` about a finished review (only with PERUN_VALUE_LINE=on).
+Output: nothing (allow the stop), that message, or `{"decision":"block","reason":...}` on stdout; always exit 0.
 Edge cases: malformed stdin or stop_hook_active true -> allow (the block is bounded to one extra turn). A message with
 fewer than 5 `path.ext:line` cites is not an audit report -> allow, without reading the transcript. A session whose
 transcript shows no Read of this skill's references/security-review-mode.md since the last human prompt did not run the audit mode -> allow. Any exception (lint crash,
@@ -107,9 +108,29 @@ def reason(viol, root):
 
 
 def main():
+    """Stop hook: the block decision when the report fails the contract, else the one line about a finished review."""
     try:
         d = json.load(sys.stdin)
-        if not isinstance(d, dict) or d.get("stop_hook_active"):
+    except ValueError as e:
+        print(f"audit_report_gate: skipped ({type(e).__name__}: {e})", file=sys.stderr)
+        return
+    if not isinstance(d, dict) or gate(d):
+        return
+    try:  # a blocked report is not final, so the line comes only here
+        sys.path.insert(0, HERE)
+        import value_line
+
+        text = value_line.line(d)
+        if text:
+            print(json.dumps({"systemMessage": text}))  # shown to the user, not added to the model's context
+    except BaseException as e:
+        print(f"audit_report_gate: value line skipped ({type(e).__name__}: {e})", file=sys.stderr)
+
+
+def gate(d):
+    """Print the block decision and return True when an audit report fails the contract."""
+    try:
+        if d.get("stop_hook_active"):
             return
         tp = d.get("transcript_path")
         msg = d.get("last_assistant_message")
@@ -134,7 +155,14 @@ def main():
         if mk and os.path.exists(mk):
             os.remove(mk)
         if viol:
+            try:  # record that the rail fired (the log ships with agentic-delivery); never changes the verdict
+                sys.path.append(os.path.join(HERE, "..", "..", "agentic-delivery", "scripts"))
+                import rail_log
+                rail_log.fired("audit_report_gate")
+            except Exception:
+                pass
             print(json.dumps({"decision": "block", "reason": reason(viol, root)}))
+            return True
     except BaseException as e:  # fail open: a gate bug must never trap the session
         print(f"audit_report_gate: skipped ({type(e).__name__}: {e})", file=sys.stderr)
 

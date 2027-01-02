@@ -32,7 +32,7 @@ def sweep_env(gap, tool, file=""):
 
 NA = {"tenant-scope": "SKIPPED: no *.prisma", "route-auth": "SKIPPED: no HTTP handlers", "header-config": "SKIPPED: no supported web app",
       "attempt-limit": "SKIPPED: no credential check or sign-in route", "cost-limit": "SKIPPED: no HTTP handler",
-      "insecure-defaults": "SKIPPED: no source files", "http-timeout": "SKIPPED: no source files", "migration-lock": "SKIPPED: no migration SQL", "sql-policy": "SKIPPED: no SQL files", "csrf-cookie": "SKIPPED: no HTTP handler or cookie", "pii-data": "SKIPPED: no source file"}
+      "insecure-defaults": "SKIPPED: no source files", "http-timeout": "SKIPPED: no source files", "redos": "SKIPPED: no source files", "migration-lock": "SKIPPED: no migration SQL", "sql-policy": "SKIPPED: no SQL files", "csrf-cookie": "SKIPPED: no HTTP handler or cookie", "pii-data": "SKIPPED: no source file"}
 
 
 def modes(r):
@@ -119,10 +119,10 @@ def test_forged_not_installed_blocks():
 
 
 def test_skip_words_in_a_path():
-    """A path that contains the words of a skip line keeps the findings; each of the nine skip lines is matched as a whole line, exactly as the check prints it."""
+    """A path that contains the words of a skip line keeps the findings; each of the ten skip lines is matched as a whole line, exactly as the check prints it."""
     with tempfile.TemporaryDirectory() as t:
         lines = dict(re.findall(r"grep -qx '(([a-z-]+): no [^']*)'", open(D + "/review_checks.sh").read()))
-        assert len(lines) == 9, lines
+        assert len(lines) == 10, lines
         empty = os.path.join(t, "empty")
         os.mkdir(empty)
         for line, tool in lines.items():

@@ -491,6 +491,9 @@ rules:
       - pattern: request.$A[...]
       - pattern: flask.request.$A.get(...)
       - pattern: flask.request.$A.getlist(...)
+      - pattern: request.$A.keys()
+      - pattern: request.$A.get_all(...)
+      - pattern: request.query_string
       - pattern: request.get_json(...)
       - pattern: request.json
       - pattern: request.stream
@@ -701,6 +704,85 @@ rules:
         ...
         <... HttpResponseRedirect(<... $G ...>, ...) ...>
     - focus-metavariable: $S
+# XPath built from request data. Values passed as XPath variables (`xpath("...$id", id=x)`) are not part of the expression and stay silent.
+- id: perun.py.xpath-injection
+  mode: taint
+  languages: [python]
+  severity: ERROR
+  message: Untrusted data reaches an XPath expression. Keep the expression fixed and pass the value as an XPath variable, or take it from a fixed table. Sources are the same as perun.py.deserialize.
+  metadata:
+    cwe: "CWE-643"
+  pattern-sources:
+  - *py_req_sources
+  pattern-sinks:
+  - patterns:
+    - pattern-either:
+      - pattern: $DOC.xpath($Q, ...)
+      - pattern: lxml.etree.XPath($Q, ...)
+      - pattern: lxml.etree.ETXPath($Q, ...)
+      - pattern: elementpath.select($DOC, $Q, ...)
+      - pattern: elementpath.iter_select($DOC, $Q, ...)
+      - pattern: elementpath.Selector($Q, ...)
+      # find/findall are common names, so only a document this function parsed counts.
+      - patterns:
+        - pattern-either:
+          - pattern-inside: |
+              $DOC = xml.etree.ElementTree.$LOAD(...)
+              ...
+          - pattern-inside: |
+              $DOC = lxml.etree.$LOAD(...)
+              ...
+          - pattern-inside: |
+              $DOC = xml.etree.ElementTree.$LOAD(...).getroot()
+              ...
+          - pattern-inside: |
+              $DOC = lxml.etree.$LOAD(...).getroot()
+              ...
+        - metavariable-regex:
+            metavariable: $LOAD
+            regex: ^(?:parse|fromstring|XML)$
+        - pattern-either:
+          - pattern: $DOC.find($Q, ...)
+          - pattern: $DOC.findall($Q, ...)
+          - pattern: $DOC.findtext($Q, ...)
+          - pattern: $DOC.iterfind($Q, ...)
+    - focus-metavariable: $Q
+  # A value refused when it holds a quote, or with its quotes replaced, stays inside the quoted literal around it.
+  # ponytail: the rule does not see whether the value is inside quotes; an unquoted position with this cleaning is missed.
+  pattern-sanitizers:
+  - patterns:
+    - pattern-either:
+      - pattern-inside: |
+          if $QUOTE in $G:
+            ...
+            return ...
+          ...
+      - pattern-inside: |
+          if $QUOTE in $G:
+            ...
+            raise ...
+          ...
+      - pattern-inside: |
+          if $QUOTE in $G:
+            abort(...)
+          ...
+    - metavariable-regex:
+        metavariable: $QUOTE
+        regex: &quote ^(?:"'"|'\\''|'"'|"\\"")$
+    - pattern: $G
+  - patterns:
+    - pattern: $V.replace($QUOTE, $NEW)
+    - metavariable-regex:
+        metavariable: $QUOTE
+        regex: *quote
+  - patterns:
+    - pattern-either:
+      - pattern: $M[...]
+      - pattern: $M.get($K)
+      - pattern: $M.get($K, "...")
+    - metavariable-regex:
+        metavariable: $M
+        regex: ^[A-Z][A-Z0-9_]*$
 - id: perun.py.xxe-lxml
   languages: [python]
   severity: ERROR

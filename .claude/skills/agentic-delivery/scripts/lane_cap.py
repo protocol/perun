@@ -119,6 +119,11 @@ def main():
         counted = None  # never wedge a lane on an unwritable state dir
     line = " ".join(x for x in (said, counted) if x)
     if line:
+        try:  # record that the rail fired; this never changes the verdict
+            import rail_log
+            rail_log.fired("lane_cap", "said")
+        except Exception:
+            pass
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": line}}))
     return 0
 

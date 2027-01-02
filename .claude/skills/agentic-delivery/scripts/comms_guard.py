@@ -215,6 +215,11 @@ def main():
         note = (f"Comms check on the {res['kind']} you just sent (advisory, the write went ahead):\n{report}\n"
                 "Fix the text if you edit it again; template: .claude/skills/communication-structure/references/artifact-templates.md. "
                 "Add nothing the source lacks, and never write a stand-in for an owner or date the input does not give.")
+        try:  # record that the rail fired; this never changes the verdict
+            import rail_log
+            rail_log.fired("comms_guard", "said")
+        except Exception:
+            pass
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": note}}))
     except Exception:  # fail open: a broken quality hook must never block work
         return 0

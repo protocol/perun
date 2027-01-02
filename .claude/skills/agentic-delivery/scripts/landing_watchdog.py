@@ -700,6 +700,11 @@ def main():
         data = json.load(sys.stdin)
         line = hook(data)
         if line:
+            try:  # record that the rail fired; this never changes the verdict
+                import rail_log
+                rail_log.fired("landing_watchdog", "said")
+            except Exception:
+                pass
             print(json.dumps({"hookSpecificOutput": {"hookEventName": _event(data), "additionalContext": line}}))
     except Exception:  # fail open: a broken watchdog must never block a prompt
         pass

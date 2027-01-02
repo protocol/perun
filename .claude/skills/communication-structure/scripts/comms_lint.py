@@ -12,7 +12,7 @@ numbers (a figure in the first 4 content lines), verified, timezone, looked (kin
 person for a fact, a file, access or a name and nowhere says what was looked at; a request for approval, merge or
 review is not one), and ask (runs only with --source, only when the
 source has an ask, and flags a missing owner or date only if the source gives one: nothing demands what the input
-lacks). Optional per kind: vocab (status_vocab_lint), timezone
+lacks), and longcommand (a one-line command to paste that is longer than 80 characters). Optional per kind: vocab (status_vocab_lint), timezone
 (clock times carry a zone), structure (status_update_lint, leadership form), verified (PR: a check with a result),
 command (README: a command). `meeting-notes` drops lead and checks table (open items are rows of Item | Needs | Notes |
 Next steps, never bullets above it), numeric (short numeric top-level lines, no emoji, status key or repeated fact),
@@ -53,7 +53,9 @@ REFERENCE = os.path.join(os.path.dirname(HERE), "references", "artifact-template
 MIN_WORDS = 60  # below this the structural rules would demand ceremony from a one-line body
 LEAD_WORDS, SENTENCE_WORDS, LONG_FORM_LABELS = 60, 35, 4
 STRUCTURAL = ("numbers", "ask", "markers", "verified", "command")
-ADVISORY = ("looked", "hedge", "ask", "markers", "length", "numbers", "verified", "timezone")  # WARN, never below the bar: a rule that demands what the input lacks taught stand-ins ("owner unassigned") that readers rejected
+ADVISORY = ("longcommand", "looked", "hedge", "ask", "markers", "length", "numbers", "verified", "timezone")  # WARN, never below the bar: a rule that demands what the input lacks taught stand-ins ("owner unassigned") that readers rejected
+PASTE_WIDTH = 80  # a longer one-line command can lose its end between a chat and a terminal
+PASTE_SPAN = re.compile(r"\b(?:run|paste|type)\b:?\s+(?:this:?\s+)?`([^`]+)`", re.I)
 BUDGET_SLACK = 1.5  # budget fails only above this multiple of the table value; between 1x and the slack it is a WARN (length)
 AUDIT_SECTIONS = ("Summary", "What changes for reviewers and users", "Changes by area", "How to verify", "Not fixed")  # the one home of the audit-pr heading names; the template in artifact-templates.md spells them out
 _, S_BEHAVIOR, S_AREAS, _, S_NOT_FIXED = AUDIT_SECTIONS
@@ -152,6 +154,28 @@ def _prose(text):
             fence = not fence
         elif not fence and ln.strip():
             out.append((i, ln))
+    return out
+
+
+def _long_commands(text):
+    """Line numbers of one-line commands to paste that exceed PASTE_WIDTH, which a copy can cut: the only line of a shell
+    fence, a `! command` line, or a backticked command after run/paste/type. Other fences and multi-line blocks are skipped."""
+    out, fence, block = [], None, []
+    for i, ln in enumerate(text.splitlines(), 1):
+        s = ln.strip()
+        if s.startswith("```"):
+            if fence is None:
+                fence, block = s.lstrip("`").strip().lower(), []
+            else:
+                if fence in ("bash", "sh", "shell", "zsh") and len(block) == 1:
+                    out += [n for n, cmd in block if len(cmd) > PASTE_WIDTH and " " in cmd]
+                fence = None
+        elif fence is not None:
+            if s and not s.startswith("#"):
+                block.append((i, s[2:] if s.startswith("$ ") else s))
+        else:
+            cmds = [s[2:]] if s.startswith("! ") else PASTE_SPAN.findall(s)
+            out += [i for cmd in cmds if len(cmd) > PASTE_WIDTH and " " in cmd]
     return out
 
 
@@ -510,8 +534,12 @@ def lint(kind, text, source=None, files=None):
         if hit:
             res["looked"] = [_hit(hit, "asks a person for something, and nothing says what was looked at",
                                   "before sending, look in the repository, closed tickets and pull requests, and the team chat; note it in your own notes and send the message as it is")]
+    long = _long_commands(text)
+    if long:  # like `looked`: in `res` only on a hit
+        res["longcommand"] = [_hit(n, f"command to paste is longer than {PASTE_WIDTH} characters and can be cut when copied",
+                                   "put it in a short script file and give that path (sh /tmp/step.sh)") for n in long]
     order = ("lead", "sections", "table", "numeric", "dri", "links", "budget", "length", "dates", "numbers", "ask", "markers", "verified", "structure", "command", "vocab", "timezone", "filler",
-             "placeholder", "vague", "grounded", "hedge", "looked")
+             "placeholder", "vague", "grounded", "hedge", "looked", "longcommand")
     rules = [{"rule": r, "ok": not res[r], "advisory": r in ADVISORY, "hits": res[r]} for r in order if r in res]
     return {"kind": kind, "ok": all(r["ok"] or r["advisory"] for r in rules), "score": [sum(r["ok"] for r in rules), len(rules)],
             "words": cwords, "lines": len(counted), "budget": [max_words, max_lines], "rules": rules}

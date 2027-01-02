@@ -26,7 +26,7 @@ USAGE = re.compile(r"(?im)^\s*usage:(?!\s*git )|unrecognized arguments|arguments
 RUN = {name: args for args, names in {
     ".": "attempt_limit_map ci_cost_advisor ci_cost_lint committed_personal_data context_audit cost_limit_map csrf_cookie_map derived_numbers "
          "design_drift gate_map header_config http_timeout_map insecure_defaults invisible_chars lint_ui_slop migration_lock_map "
-         "ownership_sibling_check pii_data_map reaper_lint route_auth_map sandbox_probe source_scan_tests sql_policy_map tenant_scope_check "
+         "ownership_sibling_check pii_data_map reaper_lint redos_map route_auth_map sandbox_probe source_scan_tests sql_policy_map tenant_scope_check "
          "vendor_drift binaries_gate",
     "--root .": "clock_lint env_lint dependency_currency measure_preflight pipeline_hub",
     "--repo . --base HEAD": "context_pack impact_map sibling_sweep union_overlap",
@@ -36,7 +36,7 @@ RUN = {name: args for args, names in {
     "--base HEAD --source input.json": "doc_figures",
     "--since HEAD": "review_digest",
     "HEAD": "conflict_graph",
-    "HEAD HEAD": "flake_holder freeze_gate",
+    "HEAD HEAD": "flake_holder freeze_gate moved_code",
     "HEAD HEAD --root .": "wired_check",
     "input.json": "finding_ground_check finding_verdict findings_register_check merge_findings outline prevention_lint "
                   "readout_check roadmap_rank security_verify",
@@ -73,8 +73,8 @@ NO_VERDICT = {
         "org_audit_driver org_inventory org_settings_audit partial_pass post_review.sh pr_asks pr_findings pr_state premise_check "
         "repo_settings_audit review_gate review_status surface_check tracker_check tracker_weekly_update train_land.sh post_deploy_check "
         "share_learning",
-    "shared library, imported by other scripts": "file_count.py shell_text.py",
-    "runs, admits or records work; no verdict on the folder": "admission_check baseline_guard bg_admit branch_notrack "
+    "shared library, imported by other scripts": "file_count.py row_grade.py shell_text.py",
+    "runs, admits or records work; no verdict on the folder": "admission_check baseline_guard bg_admit branch_notrack check_runner value_line "
         "clean_finished.sh escaped_defects feedback_ledger feeder_order fitness_tick flake_ledger focus_gate focus_kit gate_cache "
         "handback heavy_gate host_accept host_installer host_probe host_safety job_lease lane_guard lane_liveness lane_patch "
         "lane_worktree.sh like_for_like lkg merge_checkpoint.sh peer_ack perf_compare.sh perun_policy pipeline_profile preflight "

@@ -178,6 +178,11 @@ def main():
     except Exception:
         return 0  # fail open
     if line:
+        try:  # record that the rail fired; this never changes the verdict
+            import rail_log
+            rail_log.fired("context_nudge", "said")
+        except Exception:
+            pass
         print(line)
     return 0
 

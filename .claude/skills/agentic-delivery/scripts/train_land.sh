@@ -47,7 +47,7 @@
 # Self-limit (no outside stop needed): TRAIN_BUDGET_MIN (policy train_budget_min, default 90, 0 = off) is the whole train's wall clock and TRAIN_MAX_BISECT_ROUNDS (policy
 # train_max_bisect_rounds, default 8, 0 = off) caps whole gate rounds (a split re-gates halves; per-PR bisect steps are not counted, only the clock bounds them); each stage timeout is clamped to the budget left. On exhaustion it prints
 # "DEFER: train budget spent ...; culprit suspects #...", exits 5 (the EXIT trap frees locks and leases; 5 is not 4, which means the lease was held and nothing was built), lands nothing more. A red base ends the train at once with BASE_RED_FAILFAST=enforce (default shadow: logs only).
-# Exit: 0 landed, 1 base/browser red or lock held, 4 DEFER (lease still held after LEASE_WAIT_SECS; nothing built), 5 DEFER (own budget spent; see Self-limit), 6 STALE (this script changed on disk and STALE_SELF_EXIT=enforce: checked only before a gate starts, a running gate drains and lands; or `touch $LOG.cancel` once the train runs = urgent stop at the next tick, file consumed; one left from an earlier run of the tag is cleared at start), 2 usage/refused (also a live tag, TRAIN_UNIQUE_RUN=enforce), 7 UI DATA refused (UI_DATA_GLOBS matched and BROWSER_CMD unset or skip; nothing built), 3 something not landed (see the SPLIT done line; some PRs may have landed): no GREEN union or CANT
+# Exit: 0 landed, 1 base/browser red, 4 DEFER or COULD NOT RUN (lease still held after LEASE_WAIT_SECS, or a train/push lock not taken), 5 DEFER (own budget spent; see Self-limit), 6 STALE (this script changed on disk and STALE_SELF_EXIT=enforce: checked only before a gate starts, a running gate drains and lands; or `touch $LOG.cancel` once the train runs = urgent stop at the next tick, file consumed; one left from an earlier run of the tag is cleared at start), 2 usage/refused (also a live tag, TRAIN_UNIQUE_RUN=enforce), 7 UI DATA refused (UI_DATA_GLOBS matched and BROWSER_CMD unset or skip; nothing built), 3 something not landed (see the SPLIT done line; some PRs may have landed): no GREEN union or CANT
 # (CANT = a real browser failure not attributed: not re-failing alone, pre-existing on the base, or not pinned to a culprit PR; flaky-only bisects print FLAKY, never blame). Without a split, 3 means nothing landed.
 # Every started train (a gate ran) is appended to the yield ledger on exit (train_yield.py; landing_watchdog.py alarms on low yield or a PR that re-rides). A train ended by BASE RED or CULPRIT is recorded as red and left out of both. A train that ends on its own wall-clock budget (tick -> defer, exit 5) is recorded with outcome "timeout" (counts as a ride; train_yield.py report shows the share).
 # Optional: CLEAN_ROOT (your own worktree tree: runs reap_own.sh and clean_finished.sh on it first), BASE_AUDIT_CMD (run via bash -c on the bare fresh base before verifying; non-zero prints
@@ -119,7 +119,8 @@ LOCK=$(git rev-parse --git-dir)/train-land.lock
 LT=${LOCK_TIMEOUT_MIN:-30}
 TB=${TRAIN_BUDGET_MIN:-$(python3 "$HERE/perun_policy.py" get train_budget_min)} TR=${TRAIN_MAX_BISECT_ROUNDS:-$(python3 "$HERE/perun_policy.py" get train_max_bisect_rounds)} T0=$SECONDS START=$(date +%s) UN=${TRAIN_BUDGET_UNIT_SECS:-60}  # UN: seconds per budget minute (a test seam)
 [[ $TB =~ ^[0-9]+$ && $TR =~ ^[0-9]+$ ]] || { echo "train_land: TRAIN_BUDGET_MIN / TRAIN_MAX_BISECT_ROUNDS must be integers >= 0" >&2; exit 2; }
-lock_take "$LOCK" 0 "$LT" || exit 1
+norun() { echo "train_land: COULD NOT RUN: $1 lock not taken (cause above); not a RED" >&2; exit 4; }
+lock_take "$LOCK" 0 "$LT" || norun train
 # Exclusive machine-wide heavy lease while the gate runs: heavy_gate.py denies other heavy commands ("gate running: wait").
 # Held by another gate: wait for it (up to LEASE_WAIT_SECS), then DEFER with nothing built.
 qn=${PERUN_QUEUE_NOTE_SECS:-120}; [[ $qn =~ ^[0-9]+$ ]] && [ "$qn" -gt 0 ] || qn=120  # queue-line gap in seconds; a bad value falls back to 120
@@ -151,7 +152,7 @@ stage() { { [ "${TRAIN_STAGES:-1}" != 0 ] && [ $# -ge 3 ]; } || return 0; python
 stage_end() { case $1 in 0) stage done "" $landed; stage skipped "" $(unl) ;; 4|5) stage deferred "" $(unl) ;; *) stage failed "" $(unl) ;; esac; }  # EXIT: landed = done; rc 0 with PRs unlanded (SKIP/REFUSE) = skipped; DEFER = deferred; else failed
 trap 'stage_end $?; kill "$HB" 2>/dev/null; rm -f "$TRAIN_LAND_COPY"; [ -z "$OWNP" ] || rm -f "$LOG.pid"; [ "$gates" -eq 0 ] || python3 "$HERE/train_yield.py" record "$T" "$ALL" "$landed" "$(if [ -e "$LOG.red" ]; then echo red; elif [ -e "$LOG.flaky" ]; then cat "$LOG.flaky"; elif [ -e "$LOG.wall" ]; then echo timeout; fi)" "$HEADS" "$START" || true; rm -f "$LOG.red" "$LOG.flaky" "$LOG.wall"; split_report; clean_union_dirs; lock_drop "$PQ" || true; python3 "$HERE/perun_policy.py" heavy-exclusive-release >/dev/null 2>&1 || true; lock_drop "$LOCK" || true' EXIT  # a loud foreign-claim drop must not abort the rest of the cleanup
 # A landing train holds the push lock and is moving the base: wait it out before any gate work (a union composed mid-land is stale at its own land).
-lock_take "$PQ" "$PW" "$LT" || exit 1; lock_drop "$PQ"
+lock_take "$PQ" "$PW" "$LT" || norun push; lock_drop "$PQ"
 if [ -n "${CLEAN_ROOT:-}" ]; then  # start-of-train cleanup of your own finished work; never blocks the train
   ROOT=$CLEAN_ROOT bash "$HERE/reap_own.sh" || true; ROOT=$CLEAN_ROOT bash "$HERE/clean_finished.sh" || true
 fi
@@ -196,7 +197,7 @@ for n in $cand; do  # at most ONE solo landing per train: the first eligible PR;
 done
 if [ -n "$sol" ]; then
   echo "train_land: #$sol rode >= ${TRAIN_SOLO_AFTER:-3} trains lost to flaky-only or unpinned browser reds; landing alone on all-green CI of the exact head, no union" >&2
-  lock_take "$PQ" "$PW" "$LT" || exit 1
+  lock_take "$PQ" "$PW" "$LT" || norun push
   python3 "$HERE/perun_policy.py" heavy-exclusive-release >/dev/null 2>&1 || true  # as the disjoint path: landing needs no gate lease, so other gates may run
   lrc=0; LAND_PRS="$pins" bash "$HERE/land_train.sh" "$(git rev-parse HEAD)" - >"$LOG.land" || lrc=$?
   cat "$LOG.land"; landed="$landed $(sed -nE '/: FAILED rc=/!s/^#([0-9]+)\(.*/\1/p' "$LOG.land" | paste -sd' ' -)"
@@ -220,7 +221,7 @@ if [ "${TRAIN_UNION:-auto}" != always ] && [ -z "$UI_DATA_PATHS" ] && disjoint "
   PQ=$(git rev-parse --git-common-dir)/train-push.lock
   if [ $# -eq 1 ]; then echo "train_land: #$1 is a one-PR train; landing it with no union proof and no VERIFY_CMD (CI on its exact head is the gate; TRAIN_UNION=always forces one)" >&2
   else echo "train_land: #$* touch disjoint paths and share no generated file; landing back-to-back, no union proof (CI on each exact head is the gate; TRAIN_UNION=always forces one)" >&2; fi
-  lock_take "$PQ" "${PUSH_WAIT_SECS:-$((LT * 60))}" "$LT" || exit 1
+  lock_take "$PQ" "${PUSH_WAIT_SECS:-$((LT * 60))}" "$LT" || norun push
   python3 "$HERE/perun_policy.py" heavy-exclusive-release >/dev/null 2>&1 || true
   lrc=0; LAND_PRS="$*" bash "$HERE/land_train.sh" "$(git rev-parse HEAD)" - || lrc=$?
   lock_drop "$PQ"; [ "$lrc" -ne 0 ] || landed=" $*"; exit "$lrc"
@@ -278,8 +279,9 @@ renew; tick
 stage gating "$(stg | awk '{printf "%d", $1 * 60}')" "${PRS[@]}"
 rc=0; slot train-verify || rc=$?
 [ "$rc" -ne 0 ] || "$HERE/scrub_env.sh" python3 "$HERE/stage_run.py" --name train-verify --timeout "$(stg)" --wait "${TRAIN_SLOT_RECHECK_SECS:-60}" -- bash -c "$VERIFY_CMD" _ "$T" "${PRS[@]}" >"$LOG" 2>&1 </dev/null || rc=$?
-# stage_run 75 = no heavy slot freed in time, 124 = stage timeout: the verify never gave a verdict, so it is not RED (no ratchet culprit hunt).
-case $rc in 75|124) tick; echo "stage did not complete (train-verify rc=$rc: $([ "$rc" = 75 ] && echo 'no heavy slot' || echo 'timed out'); last log line: $(tail -1 "$LOG" 2>/dev/null)); nothing landed" >&2; exit 3 ;; esac
+why() { case $1 in 75) echo 'no heavy slot' ;; 69) echo 'could not run' ;; *) echo 'timed out' ;; esac; }
+# stage_run 75 = no heavy slot freed in time, 69 = could not run, 124 = stage timeout: the verify never gave a verdict, so it is not RED (no ratchet culprit hunt).
+case $rc in 75|69|124) tick; echo "stage did not complete (train-verify rc=$rc: $(why "$rc"); last log line: $(tail -1 "$LOG" 2>/dev/null)); nothing landed" >&2; exit 3 ;; esac
 # Filter by verdict prefix, never by position; `|| true` keeps pipefail from aborting on no match.
 grep -E '^(DEFER|DROP|GREEN|RED|STALE|CONFLICT)' "$LOG" | tail -4 || true
 L=$(grep -E '^GREEN' "$LOG" | tail -1 || true)
@@ -292,7 +294,7 @@ if [ -z "$L" ]; then
       tick; git checkout -q --detach "$base"
       if git fetch -q "$REMOTE" "pull/$n/head" && git merge -q --no-edit FETCH_HEAD >/dev/null 2>&1; then
         rr=0; PR=$n python3 "$HERE/stage_run.py" --name train-ratchet --timeout "${TRAIN_RATCHET_TIMEOUT_MIN:-30}" --wait "${TRAIN_SLOT_RECHECK_SECS:-60}" -- bash -c "$RATCHET_CMD" >/dev/null 2>&1 </dev/null || rr=$?
-        case $rr in 0) ;; 75|124) echo "could not check: ratchet for #$n did not complete (stage rc=$rr: $([ "$rr" = 75 ] && echo 'no heavy slot' || echo 'timed out')); no culprit named" >&2 ;;
+        case $rr in 0) ;; 75|69|124) echo "could not check: ratchet for #$n did not complete (stage rc=$rr: $(why "$rr")); no culprit named" >&2 ;;
           *) : >"$LOG.red"; echo "CULPRIT #$n fails the ratchet alone on the base" ;; esac
       fi
       git merge --abort 2>/dev/null || true
@@ -310,7 +312,7 @@ renew; git checkout -q --detach "$U"
 rc=0; slot train-browser || rc=$?
 [ "$rc" -ne 0 ] || UNION_SHA=$U BASE_SHA=$B python3 "$HERE/stage_run.py" --name train-browser --timeout "$(stg)" --wait "${TRAIN_SLOT_RECHECK_SECS:-60}" -- bash -c "$BROWSER_CMD" >"$LOG.browser" 2>&1 </dev/null || rc=$?
 if [ $rc -eq 0 ]; then git checkout -q --detach "$REMOTE/$BASE_BRANCH"; green; fi
-case $rc in 75|124) tick; git checkout -q --detach "$REMOTE/$BASE_BRANCH"; echo "stage did not complete (train-browser rc=$rc: $([ "$rc" = 75 ] && echo 'no heavy slot' || echo 'timed out')); not a browser RED; nothing landed" >&2; exit 3 ;; esac
+case $rc in 75|69|124) tick; git checkout -q --detach "$REMOTE/$BASE_BRANCH"; echo "stage did not complete (train-browser rc=$rc: $(why "$rc")); not a browser RED; nothing landed" >&2; exit 3 ;; esac
 # Red browser gate. With RERUN_CMD, "FAIL <id>" lines (minus BASELINE_FAILS) are re-run alone; flakes never block, only
 # REAL failures do, and only the PR(s) that fail them alone on the base are dropped. Without RERUN_CMD it stays all-or-nothing.
 BR="BROWSER RED: union $U fails browser specs (see $LOG.browser); nothing landed"
@@ -416,7 +418,7 @@ while [ -n "$Q" ]; do
   stale
   it=${Q%%$'\n'*}; Q=${Q#"$it"}; Q=${Q#$'\n'}; SPLITD=${it%%:*}; read -ra PRS <<<"${it#*:}"
   if [ "$gates" -gt 0 ]; then  # a later half: the same waits as the first gate (push lock, then lease), then the base it left
-    lock_take "$PQ" "$PW" "$LT" || exit 1; lock_drop "$PQ"
+    lock_take "$PQ" "$PW" "$LT" || norun push; lock_drop "$PQ"
     take_lease || { echo "DEFER: another gate holds the exclusive heavy lease; split stopped, retry the unlanded PRs later" >&2; exit 4; }
     git fetch -q "$REMOTE" "$BASE_BRANCH"; git checkout -q --detach "$REMOTE/$BASE_BRANCH"
   fi
@@ -434,7 +436,7 @@ while [ -n "$Q" ]; do
   fi
   read -r B U <"$LOG.gu"
   # Pushes go through one serial queue across worktrees (mkdir lock under the git common dir).
-  lock_take "$PQ" "$PW" "$LT" || exit 1
+  lock_take "$PQ" "$PW" "$LT" || norun push
   if [ "$split" -eq 1 ]; then  # a half is proven only against the base it was gated on (stacking): if main moved, it is a CANT leaf
     git fetch -q "$REMOTE" "$BASE_BRANCH"
     [ "$(git rev-parse "$REMOTE/$BASE_BRANCH")" = "$(git rev-parse "$B^{commit}" 2>/dev/null)" ] \

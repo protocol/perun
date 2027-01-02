@@ -3,7 +3,7 @@
 
 Usage: audit_sweep.py --state FILE --org ORG [--token-env VAR]
        audit_sweep.py --state FILE --local REPO      (no network; used by the test)
-       audit_sweep.py --local REPO --recheck REPORT [--file F] [--rule R]   (after a fix; see `recheck`)
+       audit_sweep.py --local REPO --recheck REPORT [--file F] [--rule R] [--fp F|LIST]   (after a fix; see `recheck`)
 
 Per repo the `--state` JSON keeps the last scanned HEAD sha and the fingerprints already reported
 (see `fingerprint()`). Each run, per repo:
@@ -76,6 +76,9 @@ def norm(t):
     csrf-samesite-only row (its counts stay), and the line numbers and the places of the package row of the two limit maps (its count and routes stay). Other digits stay, so rows differing only by digits stay distinct."""
     t = re.sub(r" \[corroborated by: [^\]]*\]| \[test-path\]| \(add --data JSON for a POST endpoint\)", "", t)
     t = re.sub(r"; added: \d+(?:, \d+)*", "", t)
+    # row_grade.py: a row recorded before it turned into a lead, or before weak hashes moved to CWE-328, stays the same finding
+    t = re.sub(r"^(B608|\S+\.make-response-with-unknown-content): lead: ", r"\1: ", t)
+    if "B324" in t or "S324" in t: t = t.replace(" [CWE-328]", "").replace("[CWE-328", "[CWE-327")  # the bare tag is one row_grade added
     t = re.sub(r"^((?:\S+: )?\d+ state-changing handler\(s\) with no CSRF check of their own are not listed only because of SameSite(?:=\w+| \([^()]*\)) on this cookie \(first: .+?):\d+(?= [A-Z])", r"\1:#", t)
     if re.match(r"(?:\S+: )?\d+ (?:sign-in check|costly route)s? with no limit code of their own found: ", t): t = re.sub(r":\d+(?=\)(?:,|$))", ":#", t.split("; limit code elsewhere in this package: ")[0])
     t = re.sub(r"\d+ commits since", "# commits since", t)
@@ -220,7 +223,7 @@ def not_installed(x):
 # (guarddog unparseable, wrong version) are real misses and stay blocking.
 NA = {"tenant-scope": "SKIPPED: no *.prisma", "route-auth": "SKIPPED: no HTTP handlers", "header-config": "SKIPPED: no supported web app",
       "attempt-limit": "SKIPPED: no credential check or sign-in route", "cost-limit": "SKIPPED: no HTTP handler",
-      "insecure-defaults": "SKIPPED: no source files", "http-timeout": "SKIPPED: no source files", "migration-lock": "SKIPPED: no migration SQL", "sql-policy": "SKIPPED: no SQL files", "csrf-cookie": "SKIPPED: no HTTP handler or cookie", "pii-data": "SKIPPED: no source file",
+      "insecure-defaults": "SKIPPED: no source files", "http-timeout": "SKIPPED: no source files", "redos": "SKIPPED: no source files", "migration-lock": "SKIPPED: no migration SQL", "sql-policy": "SKIPPED: no SQL files", "csrf-cookie": "SKIPPED: no HTTP handler or cookie", "pii-data": "SKIPPED: no source file",
       "guarddog": "SKIPPED: --full has no base to find newly added packages against"}
 # review_checks.sh `nskip`, any tool, one row per skipped folder: a --full scan never reads mocks/, fixtures/, e2e/, __mocks__/ or testdata/
 # (REVIEW_NOISE_RE) while a diff scan does. A gap by design that no rescan closes: counted in COVERAGE, never blocking.
@@ -260,6 +263,8 @@ ENV = {"osv-scanner": (re.compile(lit("REVIEW_OSV not set; osv-scanner queries t
        "go-vet": (lit("a package could not be loaded, so nothing was checked"), True),
        "gosec": (lit("no go.mod at repo root"), True), "govulncheck": (lit("no go.mod at repo root", "go toolchain missing"), True),
        "staticcheck": (lit("no go.mod at repo root", "go toolchain missing"), True),
+       # a computer without node, a pattern this node does not take, the time limit, or a file too big to read: a rescan cannot close them
+       "redos": (re.compile(r"\d+ of \d+ regular expressions were not measured \((?:no node|time limit)\)|\d+ file\(s\) not read for size .+"), False),
        "migration-lock": (re.compile(r"\d+ migration file\(s\) not read: in a folder named for MySQL or SQLite"), False),
        "retire": (lit("REVIEW_RETIRE_JSREPO names no local jsrepository.json (never fetched)"), True),
        "cargo-deny": (lit("cargo toolchain missing"), True),
@@ -462,6 +467,8 @@ def hidden(repo, tool, f, since):
     changed = git(repo, "log", f"--since=@{since}", "--format=", "--name-only", "--", *cfg).stdout.strip().splitlines()
     if changed:
         return f"{changed[0]} changed since the report and can hide a finding"
+    if not os.path.isfile(os.path.join(repo, f)):
+        return ""
     with open(os.path.join(repo, f), errors="replace") as fh:
         for n, line in enumerate(fh, 1):
             if HUSH.search(line):
@@ -469,35 +476,68 @@ def hidden(repo, tool, f, since):
     return ""
 
 
-def recheck(repo, report, file=None, rule=None):
-    """Runs again only the tools of the findings in `report` (a JSON array of review_checks.sh rows; `file`/`rule` narrow it) over
-    `repo` with `--full --only TOOL`, and prints per tool, rule and file: "N before, M now". Line numbers are never compared.
-    With several findings there and some left, each gets its own line, matched by `fingerprint` (the report's line number only labels it); rows
-    that read the same are not told apart, and no such line is printed when a row reads unlike the report or `hidden` gives a reason.
-    "gone" needs zero rows, the file still committed and in place, the tool named under "analyzers ran" and no not-checked row of it for that
-    file or the repo, and nothing that can hide a row (see `hidden`); a summary row, a partial run, a run that failed or was cut off, or a missing tool is "cannot tell". Writes nothing.
-    Still read as "gone": a file the tool skips without saying so, a switch-off the list above does not know, and an ignore entry whose commit is
-    older than the report file (a merged older branch, or a report copied without its date).
-    Returns 0 when all are gone, 1 otherwise, 2 when the report cannot be read or holds no matching finding."""
+def recheck(repo, report, file=None, rule=None, fps=()):
+    """Runs again only the tools of the findings in `report` (a JSON array of review_checks.sh rows; `file`/`rule`/`fps` narrow it) over
+    `repo` with `--full --only TOOL`, and prints per tool, rule and file: "N before, M now" and one of four answers. Line numbers are never
+    compared. `fps`: fingerprints (12+ hex digits each) or files holding them (the sweep's TSV will do); each named finding then gets its
+    own line. Without `fps`, several findings there with some left each get a line, matched by `fingerprint`.
+    "still there (line N)"; "moved to F:N": the same rule and text in a file committed to since the report file's date that the report did
+    not list there; "gone": zero rows, the tool named under "analyzers ran", no not-checked row of it, nothing that can hide a row (see
+    `hidden`); "could not run": a summary row, a partial, failed or cut-off run, a missing tool, uncommitted work, or rows that read the
+    same and cannot be told apart. A deleted or renamed file needs a clean working tree. Writes nothing.
+    Still read as "gone": a file the tool skips without saying so, a switch-off the list above does not know, an ignore entry whose commit is
+    older than the report file, and moved code whose text changed while the old file stayed.
+    Returns 0 when all are gone, 1 when any is still there or moved, 3 when none is but some could not run, 2 when the report cannot be
+    read or holds no matching finding."""
+    def text(x):
+        return norm(x.get("text", ""))
+
+    def key(x):
+        return (x.get("tool", ""), x.get("rule", ""), x.get("file", ""))
+
     try:
         since = int(os.path.getmtime(report))
         with open(report) as fh:
-            want = {}
-            for x in json.load(fh):
-                k = (x.get("tool", ""), x.get("rule", ""), x.get("file", ""))
-                if k[1] != "not-checked" and file in (None, k[2]) and rule in (None, k[1]):
-                    want.setdefault(k, []).append(x)
+            stored = tag(json.load(fh))
+        named = []
+        for v in fps:
+            if os.path.isfile(v):
+                with open(v) as fh:
+                    v = fh.read()
+            named += re.findall(r"\b[0-9a-f]{12,64}\b", v)
+        want, found = {}, set()
+        for x in stored:
+            k = key(x)
+            if k[1] == "not-checked" or file not in (None, k[2]) or rule not in (None, k[1]):
+                continue
+            if fps:
+                fp = fingerprint(repo, x, x["_occ"])
+                hit = {n for n in named if fp.startswith(n)}
+                if not hit:
+                    continue
+                found |= hit
+                k += (fp,)
+            want.setdefault(k, []).append(x)
     except (OSError, ValueError, TypeError, AttributeError) as e:
         print(f"audit_sweep: cannot read the report: {type(e).__name__}", file=sys.stderr)
+        return 2
+    if fps and (not named or set(named) - found):
+        print(f"audit_sweep: {len(set(named) - found)} of {len(set(named))} fingerprint(s) not in the report", file=sys.stderr)
         return 2
     if not want:
         print("audit_sweep: no matching finding in the report", file=sys.stderr)
         return 2
-    runs, gone = {}, 0
-    for (tool, r, f), before in sorted(want.items()):
-        why, now = "", []
-        if not f or not os.path.isfile(os.path.join(repo, f)) or git(repo, "cat-file", "-e", f"HEAD:{f}").returncode:  # --full reads committed paths only
-            why = f"{f or 'the finding'} is not a committed file here (deleted, renamed or no file named)"
+    runs, gone, there = {}, 0, 0
+    changed = set(git(repo, "-c", "core.quotePath=false", "log", f"--since=@{since}", "--format=", "--name-only", "--no-renames").stdout.splitlines())
+    for (tool, r, f, *fp), before in sorted(want.items()):
+        why, now, moved = "", [], []
+        committed = bool(f) and not git(repo, "cat-file", "-e", f"HEAD:{f}").returncode  # --full reads committed paths only
+        removed = bool(f) and not committed and not os.path.lexists(os.path.join(repo, f)) and bool(git(repo, "log", "-1", "--format=%H", "--", f":(literal){f}").stdout)
+        own = os.path.relpath(os.path.realpath(report), os.path.realpath(repo))
+        if not (removed or committed and os.path.isfile(os.path.join(repo, f))):
+            why = f"{f or 'the finding'} is not a committed file here (not committed, or no file named)"
+        elif removed and any(x[3:] != own for x in git(repo, "status", "--porcelain", "--untracked-files=all").stdout.splitlines()):
+            why = f"{f} is deleted or renamed and the working tree is not clean; commit first"
         elif any(re.search(r"\(showing 3 of |^(?:\S+: )?\d+ \S+ hits ", t) for t in (x.get("text", "") for x in before)):
             why = "the stored row sums up several places"
         elif tool == "route-auth" and any("new" in x for x in before):  # a diff review lists one row per handler, --full groups them
@@ -512,14 +552,41 @@ def recheck(repo, report, file=None, rule=None):
                 except (RuntimeError, ValueError) as e:
                     runs[tool] = ([], set(), str(e))
             rows, ran, why = runs[tool]
-            now = [x for x in rows if (x.get("tool", ""), x.get("rule", ""), x.get("file", "")) == (tool, r, f)]
+            now = [x for x in rows if key(x) == (tool, r, f)]
+            listed = [x for x in stored if key(x)[:2] == (tool, r)]
+            if fp:  # the other findings of the report at this place are not asked about
+                for t in {text(x) for x in listed if x.get("file", "") == f}:
+                    all_ = sum(text(x) == t and x.get("file", "") == f for x in listed)
+                    mine, left = sum(text(x) == t for x in before), [x for x in now if text(x) == t]
+                    if mine < all_:
+                        why = why or ("cannot tell which of the rows that read the same" if mine and 0 < len(left) < all_ else "")
+                        now = [x for x in now if text(x) != t] + (left[:mine] if len(left) >= all_ else [])
+            new = [x for x in rows if key(x)[:2] == (tool, r) and x.get("file", "") != f and x.get("file", "") in changed]
+            for t in {text(x) for x in before}:
+                for g in sorted({x.get("file", "") for x in new if text(x) == t}):
+                    here = [x for x in new if x.get("file", "") == g and text(x) == t]
+                    moved += here[sum(x.get("file", "") == g and text(x) == t for x in listed):]
+            moved = moved[:max(0, len(before) - len(now))]
             gaps = [msg(x) for x in rows if x.get("rule") == "not-checked" and x.get("tool") in (tool, f"{tool}-history") and x.get("file", "") in ("", f)]
             part = sorted(t for t in ran if t.startswith(f"{tool}("))  # a fallback or errored run is listed beside the plain name
             why = why or (gaps[0] if gaps else f"only a partial run: {part[0]}" if part else "" if tool in ran else f"{tool} did not run")
-        why = why or ("" if now else hidden(repo, tool, f, since))
-        answer = f"cannot tell: {why}" if why else f"{len(now)} now: {'still there' if now else 'gone'}"
-        gone += not why and not now
-        out = [f"{tool} {r} {f}: {len(before)} before, {answer}"]
+        if not (why or now or moved):
+            if removed:  # the code may live on under another name
+                odd = next((x.get("file", "") for x in new if not any(key(y) == key(x) and text(y) == text(x) for y in listed)), "")
+                why = f"the rule fires in {odd}, changed since the report, with another text" if odd else ""
+                why = why or next((w for g in sorted(changed) if os.path.isfile(os.path.join(repo, g)) for w in [hidden(repo, tool, g, since)] if w), "")
+            why = why or hidden(repo, tool, f, since)
+        if why:
+            answer = f"could not run: {why}"
+        elif now:
+            answer = f"{len(now)} now: still there (line {', '.join(str(x.get('line')) for x in now)})"
+        elif moved:
+            answer = f"0 now: moved to {', '.join(str(x.get('file')) + ':' + str(x.get('line')) for x in moved)}"
+        else:
+            answer = "0 now: gone"
+        gone += not why and not now and not moved
+        there += not why and bool(now or moved)
+        out = [f"{tool} {r} {f}{f' ({fp[0][:12]})' if fp else ''}: {len(before)} before, {answer}"]
         had = [fingerprint(repo, x) for x in before]
         left = [fingerprint(repo, x) for x in now]
         if len(had) > 1 and left and not why and set(left) <= set(had) and not hidden(repo, tool, f, since):
@@ -528,7 +595,7 @@ def recheck(repo, report, file=None, rule=None):
                 out.append(f"  report line {x.get('line')} ({fp[:12]}): {state}")
         for line in out:
             print("".join(ch if ch.isprintable() else " " for ch in line))
-    return 0 if gone == len(want) else 1
+    return 0 if gone == len(want) else 1 if there else 3
 
 
 def main():
@@ -537,9 +604,10 @@ def main():
     g.add_argument("--org")
     g.add_argument("--local", help="sweep this one local repo, no network")
     ap.add_argument("--state", help="needed for a sweep")
-    ap.add_argument("--recheck", metavar="REPORT", help="with --local: run again only the tools of the findings in this JSON report (commit the fix first; a file the tool skips silently also reads as gone)")
+    ap.add_argument("--recheck", metavar="REPORT", help="with --local: run again only the tools of the findings in this JSON report (commit the fix first; a file the tool skips silently also reads as gone); exit 0 all gone, 1 still there or moved, 3 could not run")
     ap.add_argument("--file", help="with --recheck: only findings in this file")
     ap.add_argument("--rule", help="with --recheck: only findings of this rule")
+    ap.add_argument("--fp", action="append", default=[], help="with --recheck: only these findings, by fingerprint or a file holding fingerprints (repeatable)")
     ap.add_argument("--token-env", help="env var holding a token; default `gh auth token`")
     a = ap.parse_args()
     if a.token_env:
@@ -547,7 +615,7 @@ def main():
     if a.recheck:
         if not a.local:
             ap.error("--recheck needs --local")
-        return recheck(os.path.abspath(a.local), a.recheck, a.file, a.rule)
+        return recheck(os.path.abspath(a.local), a.recheck, a.file, a.rule, a.fp)
     if not a.state:
         ap.error("the following arguments are required: --state")
     print("repo\tmode\tfile\trule\ttool\tfingerprint")

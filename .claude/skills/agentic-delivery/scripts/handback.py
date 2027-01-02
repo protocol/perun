@@ -115,10 +115,13 @@ def test_claim_gaps(path, sha, cwd, base=None):
         except (OSError, RuntimeError, subprocess.SubprocessError) as e:
             ok, why = None, f"could not verify: {lkg.tilde(e)}"
     try:
-        ok = lkg.check(sha, cwd)[0] or ok  # the full suite at this exact head backs it too
+        full, said = lkg.check(sha, cwd)  # the full suite at this exact head backs it too
+        if full and not ok:
+            ok, why = True, f"{said}, result file {lkg.tilde(lkg.path(cwd))}"
     except (OSError, RuntimeError):  # no readable pointer (e.g. ~/.cache denied in the sandbox) just means it does not back the claim
         pass
-    if ok:
+    if ok:  # a verdict that says "passed" names what it read
+        print(f"test claim L{', L'.join(map(str, hits))} backed: {why}")
         return [], []
     if ok is None:
         return [], [f"L{n}: test claim could not be verified ({why})" for n in hits]

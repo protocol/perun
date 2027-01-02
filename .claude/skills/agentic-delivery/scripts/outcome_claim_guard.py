@@ -358,7 +358,7 @@ def handle(data, mode, globs):
             snip, reason = ui[0], UI_REASON.format(snip=ui[0], why=ui[1])
         try:  # record that the rail fired; this never changes the verdict
             import rail_log
-            rail_log.fired("outcome_claim_guard")
+            rail_log.fired("outcome_claim_guard", "stopped" if mode == "block" else "said")
         except Exception:
             pass
         if mode == "block":

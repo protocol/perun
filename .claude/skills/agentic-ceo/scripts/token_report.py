@@ -2002,11 +2002,39 @@ def _r_tier(f):
                 f"(mostly mechanical): {', '.join(s['file'] for s in hit)}"), _stake(merge_by_model([s["by_model"] for s in hit]), f["rates"])
 
 
+# The steps that may use the top tier; the same list stands in cost-quality-guardrails.md section 7.
+NAMED_STEPS = ("planning or design", "a security or enforcement change", "a bug that survived two fixes",
+               "an irreversible step such as a release or a data migration")
+
+
+def planning_spans(path: str) -> list:
+    """[(start, end)] of the main session's plan-mode stretches, the one named step a transcript shows by tool name.
+
+    A span runs from `EnterPlanMode` to the next `ExitPlanMode`. An exit with no enter (the user switched plan mode on)
+    reaches back to the previous exit or the session start, which can only credit too much and so keeps the note quiet.
+    """
+    spans, start, floor = [], None, datetime.min.replace(tzinfo=timezone.utc)
+    for e in read_jsonl(path):
+        msg = e.get("message")
+        if e.get("type") != "assistant" or e.get("isSidechain") or not isinstance(msg, dict) or not isinstance(msg.get("content"), list):
+            continue
+        for b in msg["content"]:
+            name = b.get("name") if isinstance(b, dict) and b.get("type") == "tool_use" else None
+            ts = parse_timestamp(e.get("timestamp")) if name in ("EnterPlanMode", "ExitPlanMode") else None
+            if ts and name == "EnterPlanMode":
+                start = ts
+            elif ts:
+                spans.append((start or floor, ts))
+                start, floor = None, ts
+    return spans
+
+
 def _r_main_tier(f):
     # Decided from the main's measured per-model usage, not from the model setting (it may name the top tier itself).
     if f["share"] <= ORCHESTRATION_FLAG_THRESHOLD:
         return None
-    top = _top_turns_by_model(f["turns"])
+    planned = lambda t: t["timestamp"] is not None and any(a <= t["timestamp"] <= b for a, b in f["planning"])  # noqa: E731
+    top = _top_turns_by_model([t for t in f["turns"] if not planned(t)])
     usd, miss = _stake(top, f["rates"])
     total, _ = _stake(model_stats(f["turns"])[2], f["rates"])
     # Unpriced top-tier or total spend: no share can be computed, stay silent (never guess).
@@ -2014,7 +2042,11 @@ def _r_main_tier(f):
         return None
     saving = mid_tier_saving(top, f["rates"])
     label = None if f["rates"] is DEFAULT_RATES else "--rates file"
-    return (f"main-session turns on a top tier carry {usd / total:.0%} of the priced spend of this session's main turns; "
+    chosen = any(k in str(m) for m in (f["env"].get("ANTHROPIC_MODEL"), os.environ.get("ANTHROPIC_MODEL"), f["cfg"].get("model")) for k in TOP_TIER)
+    return (f"main-session turns on a top tier outside a named step carry {usd / total:.0%} of the priced spend of this session's main turns "
+            "(the transcript shows only planning as a named step; the others cannot be seen in it); "
+            + ("your model setting names a top tier: that is your choice and it stands; " if chosen else "")
+            +
             f"orchestration share {f['share']:.0%}; "
             + (mid_tier_text(saving, label) if saving else "saving not stated: the price table has no cheaper middle model"), (usd, miss))
 
@@ -2092,7 +2124,8 @@ def _r_consults(f):
 ADVICE_RULES = [
     ("tier", _r_tier, "Route mechanical lanes to the cheapest tier at low effort; keep top tier for verify and judge stages. Quality check: the lane's own gate must still pass.",
      "model-tiering.md, 'Route delivery lanes by work type and stage'; " + TIPS + " tip 3"),
-    ("main-tier", _r_main_tier, "Default the main session to a mid tier (change the `model` setting, or /model at the start of a task) and escalate to the top tier only for a named hard step.",
+    ("main-tier", _r_main_tier, "Default the main session to a mid tier (change the `model` setting, or /model at the start of a task) and escalate to the top tier only for a named step: "
+     + "; ".join(NAMED_STEPS) + ". A model you chose yourself stays.",
      "model-tiering.md, 'Route delivery lanes by work type and stage'; " + TIPS + " tip 3"),
     ("consults", _r_consults, "Omit the consult tool from lane toolsets; let the main agent consult once.",
      TIPS + " tip 5"),
@@ -2137,7 +2170,7 @@ def advise(report: dict, since, rates, project: str = ".") -> dict:
     cfg, env, mcp, bad = load_settings(project)
     f = {"turns": turns, "rates": rates, "cfg": cfg, "env": env, "mcp": mcp, "bad": bad,
          "ctx": [t["input_tokens"] + t["cache_write_5m"] + t["cache_write_1h"] + t["cache_read"] for t in turns],
-         "share": report["orchestration_share"], "compact": report["auto_compact"], "lanes": report["all_subagents"], "used": _mcp_servers_used(report["session"]),
+         "planning": planning_spans(report["session"]), "share": report["orchestration_share"], "compact": report["auto_compact"], "lanes": report["all_subagents"], "used": _mcp_servers_used(report["session"]),
          "isset": lambda *names: bool(bad) or any(n in cfg or n in env for n in names)}
     fired = []
     for i, (rid, check, rec, doc) in enumerate(ADVICE_RULES):

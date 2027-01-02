@@ -3,18 +3,19 @@
 Read this when you draft a status update, PR body, release note, decision memo or executive summary, incident
 summary, README section, or a tracker or PR comment. Each artifact has one shape, a word and line budget, and a check:
 `python3 .claude/skills/communication-structure/scripts/comms_lint.py --kind <kind> --file <draft.md> [--source <notes.md>]`
-scores every rule and prints the exact fix per failure (exit 1 = below the bar). With the operating layer installed,
+prints the exact fix per failed rule (exit 1 = below the bar). With the operating layer installed,
 `agentic-delivery/scripts/comms_guard.py` runs the same check before a PR or tracker write and warns with the fixes; it never blocks.
 
 ## Every artifact
 
 1. **Line 1 is the answer:** outcome, the number, the ask; 30 words or fewer. No greeting, background or "This PR..." opener.
 2. **Numbers before adjectives:** `p95 1.8 s → 35 ms`, not "much faster". An unknown figure is named as unknown ("insert overhead: not measured").
-3. **An ask names its owner and date when the source gives them:** `Ask: Priya to approve by Tue 2026-10-20.` Speaking to the reader, address them ("Dana, please pick A or B by Tuesday"), not in the third person. The source gives no owner or date: leave that part out. Never write a stand-in such as `owner unassigned`, `no deadline` or `not stated`; readers rejected them as clutter (the lint fails them as placeholders).
+3. **An ask names its owner and date when the source gives them:** `Ask: Priya to approve by Tue 2026-10-20.` Speaking to the reader, address them ("Dana, please pick A or B by Tuesday"), not in the third person. The source gives no owner or date: leave that part out. Never write a stand-in such as `owner unassigned`, `no deadline` or `not stated`; readers rejected them (the lint fails them).
 4. **Status marks:** ✅ = verified, name the surface; ⏳ = pending. "Merged, unverified" is ⏳. Leave neutral facts (churn, risks) unmarked.
 5. **Add nothing the source lacks:** no number, date, owner, recommendation, rationale, command or promise the author did not give. Keep an author's lean at the strength stated ("leaning B"), not "I recommend B". A derived figure shows its basis: `~15 min (11 min x 1.4)`. A weekday must fit its date (the lint computes it): if the source gets one wrong, say so instead of repeating it. Pass `--source` to check figures.
 6. **Match the genre:** a PR body reads like a PR (headings are fine, never "Reply A or B"); a tracker comment is 2-4 lines; incident text is plain enough for a customer admin.
-7. **Cut:** greetings, thanks, process narration, restated questions, filler adjectives, a closing summary. Keep every fact the reader needs to act on: a budget is a target, and the lint fails only above 1.5 times it.
+7. **Cut:** greetings, thanks, process narration, restated questions, filler adjectives, a closing summary. Keep every fact needed to act: the lint fails only above 1.5 times a budget.
+8. **"What people will notice":** from comparing both versions, not memory.
 
 ## Budgets (comms_lint.py parses this table; edit here only)
 

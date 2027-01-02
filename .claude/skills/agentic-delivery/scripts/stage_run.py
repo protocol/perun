@@ -17,7 +17,9 @@ and SIGHUP (handled from before the slot wait; the stage's group is killed, exit
 (noticed within 2s: the stage's group is killed, exit 129). A timeout or wait that is nan, inf or negative exits 2 (fail closed).
 --probe runs no command: it waits for a free slot, gives it straight back and exits 0 (75 when none freed in --wait).
 Exit codes: 75 = deferred and 124 = timed out are infrastructure results, never a verdict on CMD, so callers must not read
-them as RED. To keep them unambiguous, a CMD that itself exits 75 or 124 is reported as 1. Any other exit is CMD's.
+them as RED. To keep them unambiguous, a CMD that itself exits 75 or 124 is reported as 1. 69 = COULD NOT RUN (CMD could not be
+started, or exited 126/127: a command missing or not executable; a CMD's own 69 passes through and means the same), never a verdict
+either. Any other exit is CMD's.
 --hook (git hooks): no heavy lease; past the timeout it exits 124 with "COULD-NOT-CHECK: hook exceeded Ns; index.lock holder:
 <pid cmd | unknown>" (the holder is only reported, never signalled; the commit is not allowed through).
 The timeout is stretched by max(1, load1/cores) (capped 3x) measured when the stage starts, so a busy host does not kill a healthy
@@ -58,7 +60,7 @@ import perun_policy as pp  # noqa: E402
 import serial_gate  # noqa: E402  (QUEUE_NOTE_SECS: the one definition of the queue-line interval)
 import train_yield  # noqa: E402  (record_wait: the one wait-ledger writer)
 
-DEFER, TIMEOUT = 75, 124
+DEFER, TIMEOUT, NORUN = 75, 124, 69
 
 
 def stage_env(name: str):
@@ -262,7 +264,11 @@ def main(argv=None) -> int:
     if leased:
         stamp(d, pid, own, kind=kind)
     try:
-        p = subprocess.Popen(cmd, start_new_session=True, env=stage_env(a.name))
+        try:
+            p = subprocess.Popen(cmd, start_new_session=True, env=stage_env(a.name))
+        except OSError as e:
+            print(f"stage_run: stage {a.name}: COULD NOT RUN: {e.strerror}: {cmd[0]} (exit {NORUN}, not a RED)", file=sys.stderr)
+            return NORUN
         kid[0] = p
         child = pp.pstart(p.pid) or "-"
         if leased:
@@ -287,6 +293,9 @@ def main(argv=None) -> int:
                     return 129
                 try:
                     rc = p.wait(min(left, 2))
+                    if rc in (126, 127):  # the shell's own codes: a command was not found or could not be executed
+                        print(f"stage_run: stage {a.name}: COULD NOT RUN: a command is missing or not executable (exit {rc} -> {NORUN}, not a RED)", file=sys.stderr)
+                        return NORUN
                     return 1 if rc in (DEFER, TIMEOUT) else rc
                 except subprocess.TimeoutExpired:
                     if leased and time.time() - beat >= BEAT_SECS:

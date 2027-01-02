@@ -65,6 +65,11 @@ def advice(prompt):
 
 
 def _context(msg):
+    try:  # record that the rail fired; this never changes the verdict
+        import rail_log
+        rail_log.fired("subagent_brief_lint", "said")
+    except Exception:
+        pass
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": msg}}))
 
 

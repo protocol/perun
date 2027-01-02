@@ -8,7 +8,8 @@ Every line names its source. Anything not supplied or not readable prints "unkno
 Merged pull requests, lead time and gate pass rate stand next to the --days before. They are read from the GitHub
 repository of --repo's origin with your own `gh` login (read-only), through agentic-delivery's pipeline_hub.py.
 Opt-in primitive: nothing calls it automatically except `/perun:perun-run` at its end, and no tool writes the
---findings / --holds files for you (one finding / hold per non-blank line). Exit 0 always except bad arguments.
+--findings / --holds files for you (one finding / hold per non-blank line). Below the card stand at most six lines
+from the local records of this project (deep-code-review value_line.py; off with PERUN_VALUE_LINE=off). Exit 0 always except bad arguments.
 """
 import argparse
 import json
@@ -29,6 +30,11 @@ try:
     hub.window_stats
 except (ImportError, AttributeError):  # sibling skill absent or from an older release: the GitHub values are unknown
     hub = None
+sys.path.append(str(HERE.parent.parent / "deep-code-review/scripts"))
+try:
+    import value_line  # noqa: E402
+except ImportError:  # sibling skill absent or older: no recorded reviews
+    value_line = None
 
 
 def _run(cmd):
@@ -136,7 +142,8 @@ def card(a, get=None):
     lead = compared(windows, "merged", a.days,
                     lambda m: lead_time(m) + (" median, opened to merged" if m["prs"] else ""), lead_time)
     gates = compared(windows, "runs", a.days, lambda r: pass_rate(r, " finished runs on pull requests"), pass_rate)
-    return "\n".join([
+    own = value_line.week(a.repo, a.days) if value_line else []
+    text = "\n".join([
         f"Perun weekly receipt - last {a.days} days",
         f"PRs landed:         {landed}   [source: {source}]",
         f"PR lead time:       {lead}   [source: the same pull requests]",
@@ -147,6 +154,9 @@ def card(a, get=None):
         f"Heavy-job holds:    {u(holds)}   [source: --holds file, one per line]",
         "unknown = no data supplied or readable; nothing here is guessed.",
     ])
+    if not a.findings and any(ln.startswith("Reviews recorded") for ln in own):  # the record answers that line
+        text = "\n".join(ln for ln in text.split("\n") if not ln.startswith("Review findings:"))
+    return "\n".join([text, "", *own]) if own else text
 
 
 def main(argv=None):
